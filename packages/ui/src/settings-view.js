@@ -80,14 +80,13 @@ export const ROWS = [
     note: "开启后，Agent 将不再就此询问您" },
   // 规避目录是一个真编辑器：它不是一个独立端点 —— 就是把 `settings.json`
   //   里的那一格（一个字符串数组）读出来、写回去（`POST /api/settings`）。
-  //   空列表不等于没有规避目录 —— `GET /api/settings` 会把默认那一批
-  //   （系统目录 / AppData / 开发缓存）并回来，「还原默认」就是存一个空表。
+  //   2026-11-30 起默认表是空的：新装就是空列表，「还原默认」也回到空表。
   { id: "forbidden", section: "work", kind: "list", key: "forbidden_directories",
     needs: "cross_zone_enabled",
     label: "规避目录",
     note: "此类目录不会被搜索",
     ph: "完整路径，例如 D:\\Games\\saves",
-    empty: "（列表为空：系统默认目录仍然生效）" },
+    empty: "（列表为空）" },
   // 没有「工作组」开关：工作区列表恒生效
   // （`core/workspace.py::load_from_settings`）。
   // 不要再加回来：它 ON 那半的语义（"允许跨工作区执行操作"）归跨区那一条，
@@ -117,14 +116,20 @@ export const ROWS = [
     label: "diff 留存周期", unit: "天", min: 1, max: 365,
     note: "改动前备份的保留时长（到期自动清理）" },
   { id: "diff_prune", section: "work", kind: "act", act: "prune_history",
-    label: "立即清理", note: "按上面的周期清一次留档", button: "清理" },
+    label: "立即清理", note: "按预设周期立即清理一次留档", button: "清理" },
   { id: "subagent", section: "work", kind: "choice", key: "subagent_model",
     label: "子代理模型设置", from: "subagent_model_options", emptyLabel: "沿用当前会话的模型",
     note: "更改子代理的模型选择" },
+  // 「保持运行」—— 桌面壳的 `powerSaveBlocker`（`apps/desktop/main.cjs`）。
+  //   值存服务端（`keep_awake`，跨重启），前端读到后经 preload 同步给壳；
+  //   壳没接（浏览器调试 / 旧壳）时静默跳过，不影响其它设置。
+  //   默认关：防休眠是"改机器行为"的那一类，不该替用户默认打开。
+  { id: "keep_awake", section: "work", kind: "toggle", key: "keep_awake",
+    label: "保持运行", note: "Crannia 运行期间保持电脑不休眠" },
 
   // ── 对话设置 ──────────────────────────────────────────────────────
   { id: "stream", section: "chat", kind: "toggle", key: "stream_output",
-    label: "逐字输出", note: "仅影响观感，不影响任何功能" },
+    label: "逐字输出", note: "仅影响观感，不对框架或模型能力产生影响" },
   // 模型回答语言。
   //   只管模型写什么语言，不改界面文字（界面 i18n 是另一条线）。
   //   空选项 = 没设过（跟随系统）—— 它不是"中文"，这一点由后端原样下发
@@ -132,7 +137,7 @@ export const ROWS = [
   { id: "response_language", section: "chat", kind: "choice",
     key: "response_language", from: "response_languages",
     emptyLabel: "跟随系统", label: "模型回答语言",
-    note: "只改模型的回答，不改界面文字；对话里可用 /language 临时改这一段" },
+    note: "仅更改模型回答文字，在对话内使用 /language 以临时更改" },
   // 界面语言—— 与上面那一条是两条轴：
   //   这个只管按钮 / 标签 / 通知 / 命令回话，回答语言只管模型写什么。互不影响。
   // 有「跟随系统」（非中文用户也得能用）：
@@ -141,7 +146,7 @@ export const ROWS = [
   { id: "interface_language", section: "chat", kind: "choice",
     key: "interface_language", from: "interface_languages",
     emptyLabel: "跟随系统", label: "界面语言",
-    note: "按钮、提示与命令回话用哪种语言；不影响模型的回答语言" },
+    note: "仅更改框架显示语言，不影响模型回复语言" },
   // 逐条轨迹（参数全文 / 思考 / 结果实质）。
   //   2026-11-28：GUI 先不放出去（`core/trace.py::PAUSED`）—— 右侧竖栏那一格
   //   与这个开关一起隐去，记录侧同时恒关。优化后再放回来。
@@ -189,14 +194,14 @@ export const ROWS = [
     note: "使用 /rewind 时是否回退文件改动" },
   { id: "memory_continuity", section: "chat", kind: "choice", key: "memory_continuity",
     label: "记忆接续", from: "memory_continuity_options",
-    note: "每次注入多少记忆" },
+    note: "恢复会话时注入的记忆量" },
   { id: "memory_write", section: "chat", kind: "toggle", key: "memory_write",
     label: "记忆写入", note: "Agent 会自行写入记忆" },
   { id: "memory_organize", section: "chat", kind: "toggle", key: "memory_organize",
     label: "记忆巩固", note: "Agent 会自行维护记忆" },
   { id: "memory_extract", section: "chat", kind: "number", key: "memory_extract_every_n_turns",
     label: "记忆抽取频率", unit: "轮/次", min: 0, max: 50,
-    note: "0 = 不自动抽取（只靠模型自己判断要不要记）" },
+    note: "设为 0 时，框架将不再自动抽取，仅依靠模型自行记忆" },
   // 记忆库的独立页（用户）：点开之后设置弹窗的画面整个换成
   //    列表 / 改写 / 删除 / 封条管理，左上角返回。放在「清空」上面 ——
   //    先能看见"有什么"，再决定要不要一把清掉。
@@ -251,7 +256,7 @@ export const ROWS = [
   //:   会塌成一个键（英文界面上这颗按钮会变成 "Resume"实见）。
   { id: "notice_reset", section: "safe", kind: "act", act: "reset_notices", local: true,
     label: "恢复安全提示", button: "恢复提示",
-    note: "恢复弹窗提醒（下次会重新提醒；只影响提示，完全权限仍每次询问）" },
+    note: "恢复被关闭的弹窗提醒" },
   { id: "net_all", section: "safe", kind: "toggle", key: "allowlist_egress_all",
     allowlist: "egress", label: "网络策略 · 全部放行",
     note: "开启后，出网审批会移交自动审查，绝大部分情况下，Agent 将不再就此询问您" },
@@ -298,7 +303,7 @@ export const ROWS = [
   { id: "cmd_relax", section: "safe", kind: "toggle", key: "relax_command_tier",
     label: "危险命令降级", note: "危险档的指令保护降级，归为普通命令防护" },
   { id: "cmd_noask_readonly", section: "safe", kind: "toggle", key: "no_ask_readonly",
-    label: "只读命令免问", note: "不再询问只读类型命令" },
+    label: "只读命令免问", note: "不再询问只读类型的命令" },
   // 命令白名单是一个真编辑器，与 `net_list` 同一套 `kind:"allowlist"`：
   //   渲染、加、删、走 `/api/allowlist`。
   //   `note` 里那句是用户面：命令是整条精确匹配、不是前缀 ——
@@ -317,7 +322,7 @@ export const ROWS = [
   //     "看起来危险就忽略" —— 只验形状（段名 / 条数 / 长度 / 单行）。
   { id: "auto_rules", section: "safe", kind: "act", act: "open_auto_rules",
     label: "自动审查配置", button: "配置",
-    note: "允许 / 禁止 / 环境三段规则；限位闸（出网命令族、受保护路径）不受它影响" },
+    note: "更精确地配置自动审查，限位闸不受此处影响" },
   // 工作区钩子的信任门。
   //   读侧是 `data/hooks.json` 与 `~/.claude/settings.json`（不需要这个开关），
   //   写进仓库的那几份（`.crannia/hooks.json` / `.claude/settings.json`）才要它。
@@ -336,7 +341,7 @@ export const ROWS = [
   //   改完当场生效（`core.code_intel._project_allowed()` 每次现读）。
   { id: "lsp_project", section: "safe", kind: "toggle",
     key: "lsp_allow_project", label: "工作区 LSP 配置",
-    note: "允许工作区里的 lsp.json 启动语言服务器（它会按那份文件里的命令起进程）" },
+    note: "允许工作区里的 lsp.json 启动语言服务器" },
   // 工作区插件包的信任门。
   //   判据同上：包根 `plugins/` 与 `.agents/plugins` 是相对工作区的，
   //   跟着仓库走；而包里能带 hooks（执行命令）与 `.mcp.json`（启动进程）。
@@ -358,7 +363,7 @@ export const ROWS = [
   //:而运行时 `t(row.note)` 查的是拼好的整句，永远查不到、永远回落中文
   //:   （英文界面截图：这一行的说明是中文）。
   { id: "del_guard", section: "safe", kind: "info", label: "删除保护",
-    note: "对删除动作存档：框架自己的文件删除会进系统回收站（恒定生效；命令行里的删除不受它管）" },
+    note: "对删除动作存档：文件删除会进入系统回收站；请注意，命令行里的删除不受此处限制" },
 
   // ── 其他设置 ──────────────────────────────────────────────────────
   // 配色自定义是一个真编辑器。
@@ -381,7 +386,7 @@ export const ROWS = [
   { id: "onboarding_replay", section: "other", kind: "act",
     act: "onboarding_replay", local: true,
     label: "重新运行新手引导", button: "重新运行",
-    note: "重新走一遍首次配置流程；不会删除已保存的工作区、模型和通道配置" },
+    note: "仅重新进入引导流程，不会删除已保存的工作区、模型和通道配置" },
   { id: "update_auto", section: "other", kind: "toggle", key: "update_auto_check",
     label: "自动更新" },
   { id: "update_manual", section: "other", kind: "act", act: "check_update",
@@ -389,7 +394,7 @@ export const ROWS = [
   //: 更新链自己的日志（跨重启，落 `data/updates/update.log`）——
   //:   与「运行日志」分开：那个是进程内的环形缓冲，重启就没了。
   { id: "update_log", section: "other", kind: "act", act: "open_update_log",
-    label: "更新日志", note: "检查与下载失败的原因记在这里", button: "查看" },
+    label: "更新日志", note: "查看更新日志以判断更新流程是否正常", button: "查看" },
   { id: "logs", section: "other", kind: "act", act: "open_logs",
     label: "运行日志", note: "仅供测试反馈，请不要对外泄露您的运行日志",
     button: "查看" },
@@ -398,10 +403,10 @@ export const ROWS = [
   //   用户要在卸载之前把东西捞走，前提是他知道东西在哪、并且点得开。
   { id: "data_dir", section: "other", kind: "act", act: "open_data_dir",
     label: "数据目录",
-    note: "对话、长期记忆、模型配置与凭据都在这里；卸载程序会连同它一起删除，请先备份",
+    note: "查看对话、长期记忆、模型配置与凭据的存储目录；请注意，卸载程序会对此处进行删除操作，如有必要请优先备份",
     button: "打开" },
   { id: "restart", section: "other", kind: "act", act: "restart",
-    label: "重启框架", note: "动过端配置之后要重启一次才生效", button: "重启" },
+    label: "重启框架", button: "重启" },
   //:对外文档的唯一入口：以后所有说明页都当条目
   //:放在这里。条目清单是 `HelpPanel.jsx::HELP_DOCS`（一处定义），
   //:   正文在 `docs/help/*.md`（改措辞改那儿，重新构建即生效）。
@@ -415,7 +420,7 @@ export const ROWS = [
   { id: "update_notices", section: "other", kind: "act", act: "open_notices",
     local: true,
     label: "往期公告", button: "查看",
-    note: "历次版本更新了哪些内容" },
+    note: "查看历史公告" },
   // 恢复默认是一个真按钮，端点是 `POST /api/settings/restore-default`。
   { id: "reset", section: "other", kind: "act", act: "restore_defaults",
     label: "恢复默认", button: "恢复默认", danger: true,
@@ -571,7 +576,7 @@ export function allowlistBody(row, on) {
  *  它们照样画（有真键、有真行为，藏起来只会让人以为没这功能），
  *    但界面上要说清"这是额外的一格"。
  */
-export const EXTRA_IDS = ["approval_wait", "cmd_noask_readonly"];
+export const EXTRA_IDS = [];
 
 /** 这一格是不是标准清单之外的额外项。
  *  判据只有一处：`row.extra` 或 `EXTRA_IDS` —— 组件只问这一个函数。 */

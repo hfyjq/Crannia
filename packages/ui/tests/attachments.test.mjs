@@ -154,6 +154,24 @@ function check(label, cond) {
     r.attachments.length === 1 && r.attachments[0].kind === "text");
 }
 
+// ── ⑫ 框架提示（上一轮被打断）整段剥掉 —— 只给模型看，不进气泡 ────
+{
+  const hint = "（框架提示：上一轮在"
+    + "**执行某个工具的过程中**"
+    + "被用户主动打断了"
+    + " —— 那一步可能"
+    + "**只做了一半**，不要假定它"
+    + "完成了。下面这条是用户的"
+    + "新消息。）\n\n";
+  const r = parseAttachments(hint + "real text");
+  check("framework hint: stripped from the bubble",
+    r.text === "real text" && r.attachments.length === 0);
+  const r2 = parseAttachments(hint
+    + "[附件] a.pdf（12 字节）：D:/w/a.pdf\n  说明\n\n看看这个");
+  check("framework hint: attachments after it still parse",
+    r2.attachments.length === 1 && r2.text === "看看这个");
+}
+
 if (failed.length) {
   console.log("FAILED:");
   for (const f of failed) console.log("  - " + f);

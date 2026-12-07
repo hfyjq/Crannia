@@ -10,7 +10,8 @@
 import assert from "node:assert/strict";
 import {
   apiHint, blankConfig, buildCreatePayload, buildUpdatePayload, canAdd,
-  capModeVerdict, cardSubtitle, entryToForm, testVerdict, validateConfig,
+  capModeVerdict, cardSubtitle, entryToForm, hasModeSwitch, jumpState,
+  modeIdOf, rowsForMode, switchFormMode, testVerdict, validateConfig,
   windowVerdict,
 } from "../src/endpoint-form.js";
 
@@ -148,6 +149,79 @@ check("★★ 有覆盖时**自动展开**高级区（否则改过的档看不�
       e2.advanced === true);
 check("★ 没覆盖、没窗口 -> 还是收着",
       entryToForm({ card: "gpt", name: "x", model: "m", window: null }).advanced === false);
+
+// ── 9. 端配置页的上下回跳 ───────────────────────────────────
+const frame = { frameTop: 100, frameBottom: 700 };
+check("通道在屏幕外 -> 显示向下",
+      jumpState({ ...frame, channelTop: 900, topTop: 120 }).down === true);
+check("通道已经露出来 -> 不显示向下",
+      jumpState({ ...frame, channelTop: 600, topTop: 120 }).down === false);
+check("端配置标题被滚上去 -> 显示向上",
+      jumpState({ ...frame, channelTop: 900, topTop: 20 }).up === true);
+check("两端都在屏内 -> 两颗都不显示",
+      JSON.stringify(jumpState({ ...frame, channelTop: 500, topTop: 120 }))
+        === JSON.stringify({ down: false, up: false }));
+check("容差：压在边上 39px 不算露出来",
+      jumpState({ ...frame, channelTop: 661, topTop: 120 }).down === true);
+
+// ── 10. 计费方式切换与自定义请求头 ─────────────────────────────
+const MODES = [
+  { id: "api", label: "按量", base_url: "https://api.stepfun.com/v1",
+    model: "step-5-preview", hint: "", note: "" },
+  { id: "plan", label: "套餐", base_url: "https://api.stepfun.com/step_plan/v1",
+    model: "step-5-preview", hint: "", note: "套餐 Key 与按量不通用" },
+];
+check("★ 有两条通道才摆切换（一条的不摆空开关）",
+      hasModeSwitch(MODES) === true && hasModeSwitch([MODES[0]]) === false);
+check("★ 新表单默认走第一条通道",
+      blankConfig("stepfun", "plan").mode === "plan");
+check("★ 条目没有 mode 时落回默认通道",
+      modeIdOf({ mode: "" }, MODES) === "api");
+check("★ 认不出来的 mode 也落回默认（不把整条配置变成不可用）",
+      modeIdOf({ mode: "gone" }, MODES) === "api");
+check("★ 列表按通道过滤",
+      rowsForMode([{ id: 1, mode: "api" }, { id: 2, mode: "plan" }], "plan")
+        .map((r) => r.id).join(",") === "2");
+
+const switched = switchFormMode(
+  { ...blankConfig("stepfun"), mode: "api", base_url: "https://api.stepfun.com/v1",
+    model: "custom-model", name: "我的" }, "plan", MODES);
+check("★★ 切通道时，恰好等于旧默认的地址让出来（用户自己填的不动）",
+      switched.base_url === "" && switched.model === "custom-model" &&
+      switched.name === "我的", JSON.stringify(switched));
+const custom = switchFormMode(
+  { ...blankConfig("stepfun"), mode: "api", base_url: "https://relay.example/v1",
+    model: "my-model" }, "plan", MODES);
+check("★★ 自定义地址/模型一个字不动",
+      custom.base_url === "https://relay.example/v1" && custom.model === "my-model");
+
+const withHeaders = {
+  ...blankConfig("other"), model: "m", advanced: true,
+  headers: [{ name: "x-api-key", value: " abc " }, { name: "", value: "" }],
+};
+check("★★ 建配置把请求头带上（空行丢掉、值去空白）",
+      JSON.stringify(buildCreatePayload(withHeaders, LIMITS).headers)
+        === JSON.stringify([{ name: "x-api-key", value: "abc" }]),
+      JSON.stringify(buildCreatePayload(withHeaders, LIMITS).headers));
+check("★★ 改配置保留空值行（后端据此按名字保留旧值）",
+      JSON.stringify(buildUpdatePayload("m1", withHeaders, LIMITS).headers)
+        === JSON.stringify([{ name: "x-api-key", value: "abc" }]));
+const keep = { ...withHeaders, headers: [{ name: "x-api-key", value: "" }] };
+check("★★ 编辑时值留空 -> 仍然发这一行（不是删掉）",
+      JSON.stringify(buildUpdatePayload("m1", keep, LIMITS).headers)
+        === JSON.stringify([{ name: "x-api-key", value: "" }]));
+check("★ 有值却没名字 -> 拦",
+      !validateConfig({ ...withHeaders, headers: [{ name: "", value: "v" }] }, LIMITS).ok);
+check("★ 高级区收着时不拿看不见的请求头拦提交",
+      validateConfig({ ...blankConfig("other"), model: "m", advanced: false,
+                       headers: [{ name: "", value: "v" }] }, LIMITS).ok);
+const hForm = entryToForm({ card: "other", name: "x", model: "m", window: null,
+                            headers: [{ name: "x-api-key", value_tail: "abcd" }] });
+check("★★ 编辑时回填请求头的名字、值留空（拿不到明文）",
+      hForm.headers.length === 1 && hForm.headers[0].name === "x-api-key"
+      && hForm.headers[0].value === "");
+check("★ 有请求头时自动展开高级区",
+      hForm.advanced === true);
 
 console.log(`\n${failed.length === 0 ? "OK" : "FAILED: " + failed.join(", ")}`);
 assert.equal(failed.length, 0);

@@ -159,8 +159,9 @@ def current(session_id: str = "") -> str:
 #: 那两句逐字（实际 +44 tokens）。
 #: 加一门语言 = 加一行；别写成函数或模板。
 _LINES: dict[str, str] = {
-    "zh": "回答语言：简体中文。技术领域的术语与代码标识符保持原样；其余照常翻译。",
-    "en": "回答语言：English. Technical terms and code identifiers stay as-is; "
+    "zh": "Reply language: Simplified Chinese. Technical terms and code identifiers "
+          "stay as-is; translate everything else.",
+    "en": "Reply language: English. Technical terms and code identifiers stay as-is; "
           "translate everything else.",
 }
 

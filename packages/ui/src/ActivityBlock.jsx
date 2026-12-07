@@ -127,6 +127,10 @@ export function ActivityBlock({ data, onCancel, open = false, onToggle }) {
   }
 
   // ── 进行中：完整尺寸 ──
+  //: 顶部横幅那一句（「思考中」/「正在执行命令」）。
+  //:   `key` 绑在内容上：换一步 => React 重挂载 => `ui-pop` 动画重播。
+  //:   不绑 key 的话同一个 DOM 节点只改文字，动画一次都不会重跑。
+  const label = data.stepLabel || t("正在执行");
   return (
     <section className="activity">
       <header className="activity-head">
@@ -134,7 +138,7 @@ export function ActivityBlock({ data, onCancel, open = false, onToggle }) {
         {/* 这里是当前这一步（「思考中」/「正在执行命令」），
             由 `App.jsx` 在每个 `tool.start` / `tool.end` 上翻 —— 不是一个写死的词。
             具体是哪个工具在下面那一行（`lines` 里的 `step`），这里只说阶段。 */}
-        <b>{data.stepLabel || t("正在执行")}</b>
+        <b key={label}>{label}</b>
         <span className="activity-elapsed">{fmt(stepMs)}</span>
         <button className="activity-cancel" onClick={onCancel} title={t("打断这一轮")}>
           <X size={13} />{t("打断")}

@@ -1,0 +1,16 @@
+kind: provider
+name: deepinfra
+version: 0.2.0
+description: DeepInfra — 开源权重模型推理
+api_mode: openai_compat
+config:
+  base_url: https://api.deepinfra.com/v1/openai
+  default_model: meta-llama/Meta-Llama-3.1-70B-Instruct
+  context_window: 131072
+  supports_function_calling: true
+  supports_streaming: true
+  tokenizer_encoding: cl100k_base
+  creator: deepinfra
+  website: https://deepinfra.com/
+env_keys:
+- DEEPINFRA_API_KEY

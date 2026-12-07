@@ -33,8 +33,8 @@ import sys
 import time
 from pathlib import Path
 
-__all__ = ["app_root", "is_installed", "data_root", "config_path",
-           "user_skills_dir", "default_workspace_dir",
+__all__ = ["app_root", "resources_root", "is_installed", "data_root",
+           "config_path", "user_skills_dir", "default_workspace_dir",
            "asset_dir", "prepare", "migration_report"]
 
 # 首次运行要搬过来的东西（相对安装目录）。只读资产不在其中，它们本来就该跟着
@@ -70,12 +70,29 @@ def app_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def resources_root() -> Path | None:
+    """安装版的 `<…>/resources`；开发树 `None`。
+
+    判据不是"父目录叫不叫 resources"——新版布局是
+    `<安装>/resources/payload/<版本>/app`（版本化 payload + `current.json` 指针），
+    代码根与 resources 之间隔了两层。所以往上找第一个名为 `resources` 的祖先。
+    """
+    for p in app_root().parents:
+        if p.name.lower() == "resources":
+            return p
+    return None
+
+
 def is_installed() -> bool:
-    """是不是安装版。判据：代码根在 `<…>/resources/app` 下，或环境变量强制。"""
+    """是不是安装版。判据：代码根在某个 `resources/` 之下，或环境变量强制。
+
+    兼容两种布局：老的 `resources/app` 与新的 `resources/payload/<v>/app`
+    （`current.json` 指向后者）。
+    """
     forced = _env("CRANNIA_INSTALLED")
     if forced in ("0", "1"):
         return forced == "1"
-    return app_root().parent.name.lower() == "resources"
+    return resources_root() is not None
 
 
 def data_root() -> Path:

@@ -185,6 +185,64 @@ _CATALOG = (
     {"id": "json",
      "commands": (("vscode-json-language-server", ("--stdio",)),),
      "ext_map": {".json": "json"}},
+    # 覆盖面按语言而不是按"我们现在用什么"：内置表只是探测入口，
+    # 没装服务器的机器不会为它付任何代价（`_find_binary` 找不到就不进表）。
+    {"id": "java", "commands": (("jdtls", ()),),
+     "ext_map": {".java": "java"}},
+    {"id": "csharp",
+     "commands": (("csharp-ls", ()), ("OmniSharp", ("-lsp",)),
+                  ("omnisharp", ("-lsp",))),
+     "ext_map": {".cs": "csharp"}},
+    {"id": "fsharp", "commands": (("fsautocomplete", ()),),
+     "ext_map": {".fs": "fsharp", ".fsi": "fsharp", ".fsx": "fsharp"}},
+    {"id": "kotlin", "commands": (("kotlin-language-server", ()),),
+     "ext_map": {".kt": "kotlin", ".kts": "kotlin"}},
+    {"id": "scala", "commands": (("metals", ()),),
+     "ext_map": {".scala": "scala", ".sbt": "scala"}},
+    {"id": "swift", "commands": (("sourcekit-lsp", ()),),
+     "ext_map": {".swift": "swift"}},
+    {"id": "dart", "commands": (("dart", ("language-server",)),),
+     "ext_map": {".dart": "dart"}},
+    {"id": "zig", "commands": (("zls", ()),), "ext_map": {".zig": "zig"}},
+    {"id": "ocaml", "commands": (("ocamllsp", ()),),
+     "ext_map": {".ml": "ocaml", ".mli": "ocaml"}},
+    {"id": "haskell",
+     "commands": (("haskell-language-server-wrapper", ("--lsp",)),),
+     "ext_map": {".hs": "haskell"}},
+    {"id": "gleam", "commands": (("gleam", ("lsp",)),),
+     "ext_map": {".gleam": "gleam"}},
+    {"id": "erlang", "commands": (("erlang_ls", ()),),
+     "ext_map": {".erl": "erlang", ".hrl": "erlang"}},
+    {"id": "elixir",
+     "commands": (("elixir-ls", ()), ("language_server.sh", ()),
+                  ("language_server.bat", ())),
+     "ext_map": {".ex": "elixir", ".exs": "elixir"}},
+    {"id": "nix", "commands": (("nil", ()), ("rnix-lsp", ()),),
+     "ext_map": {".nix": "nix"}},
+    {"id": "terraform", "commands": (("terraform-ls", ("serve",)),),
+     "ext_map": {".tf": "terraform", ".tfvars": "terraform"}},
+    {"id": "cmake", "commands": (("cmake-language-server", ()),),
+     "ext_map": {".cmake": "cmake"}},
+    {"id": "latex", "commands": (("texlab", ()),),
+     "ext_map": {".tex": "latex"}},
+    {"id": "markdown", "commands": (("marksman", ("server",)),),
+     "ext_map": {".md": "markdown", ".markdown": "markdown"}},
+    {"id": "toml", "commands": (("taplo", ("lsp", "stdio")),),
+     "ext_map": {".toml": "toml"}},
+    {"id": "html", "commands": (("vscode-html-language-server", ("--stdio",)),),
+     "ext_map": {".html": "html", ".htm": "html"}},
+    {"id": "css", "commands": (("vscode-css-language-server", ("--stdio",)),),
+     "ext_map": {".css": "css", ".scss": "scss", ".less": "less"}},
+    {"id": "vue", "commands": (("vue-language-server", ("--stdio",)),),
+     "ext_map": {".vue": "vue"}},
+    {"id": "svelte", "commands": (("svelteserver", ("--stdio",)),),
+     "ext_map": {".svelte": "svelte"}},
+    {"id": "sql",
+     "commands": (("sql-language-server", ("up", "--method", "stdio")),),
+     "ext_map": {".sql": "sql"}},
+    {"id": "verilog", "commands": (("verible-verilog-ls", ()),),
+     "ext_map": {".v": "verilog", ".sv": "systemverilog",
+                 ".svh": "systemverilog"}},
 )
 
 _catalog_cache: dict = {}
@@ -813,7 +871,7 @@ def _fmt_locations(locs, root: Path) -> str:
 def _shown_path(path: Path, root: Path) -> str:
     """回执里的路径：先相对工作区根，再相对进程 cwd，都不在才给绝对路径。
 
-    模型问的是 `core/x.py`，回的若是 `d:/OPD/.../core/x.py`，同一个文件就有了
+    模型问的是 `core/x.py`，回的若是 `D:/项目/.../core/x.py`，同一个文件就有了
     两种写法 —— `read_file` 那边是相对写法，两边对不上。
     """
     #: `root` 可能是 8.3 短名（`C:\Users\RUNNER~1\…`），而文件路径是解析后的长名
@@ -973,6 +1031,26 @@ def _pick_server(specs: list[dict], path: Path):
         "加一条，要么换一个能查的文件。" % (ext or "无扩展名", want, CONFIG_NAME))
 
 
+def _syntax_fallback(operation: str, root: Path, file_path: str,
+                     query: str) -> str:
+    """没有语言服务器时能做的两件事：列大纲、按名字扫工作区。"""
+    from core import code_intel_fallback as FB
+
+    if operation == "workspace_symbols":
+        return FB.format_workspace(FB.workspace(root, query), root)
+    if operation == "symbols":
+        if not file_path:
+            return "错误：这次操作需要 `file_path`。"
+        path = _resolve_file(file_path, root)
+        if not path.is_file():
+            return "错误：找不到 `%s`。" % file_path
+        return FB.format_outline(FB.outline(path))
+    return ("没有配置语言服务器；这台机器只能做 `symbols` / "
+            "`workspace_symbols`（语法兜底）。`%s` 需要真正的语言服务器："
+            "在项目根写一份 `%s`，或在 `data/lsp.json` 里声明。"
+            % (operation, CONFIG_NAME))
+
+
 def run_operation(operation: str, file_path: str = "", line=1, character=1,
                   query: str = "") -> str:
     """一次符号查询。返回纯文本（错误也是文本，不抛给循环）。"""
@@ -982,8 +1060,7 @@ def run_operation(operation: str, file_path: str = "", line=1, character=1,
         root = _workspace_root()
         specs = load_servers(root)
         if not specs:
-            return ("没有配置语言服务器。在项目根写一份 `%s`，"
-                    "或在 `data/lsp.json` 里声明。" % CONFIG_NAME)
+            return _syntax_fallback(operation, root, file_path, query)
         if not file_path:
             # 按名字全局找符号不需要一个具体文件；只有多服务器并存时才无从选择。
             if operation == "workspace_symbols":
@@ -1000,7 +1077,12 @@ def run_operation(operation: str, file_path: str = "", line=1, character=1,
         path = _resolve_file(file_path, root)
         if not path.is_file():
             return "错误：找不到 `%s`。" % file_path
-        spec, _lang = _pick_server(specs, path)
+        try:
+            spec, _lang = _pick_server(specs, path)
+        except CodeIntelError:
+            if operation in ("symbols", "workspace_symbols"):
+                return _syntax_fallback(operation, root, file_path, query)
+            raise
         client = _client_for(spec, root)
         client.start()
         client.open_file(path)
@@ -1183,8 +1265,10 @@ SCHEMA = {
         "`symbols` 列本文件符号 · `workspace_symbols` 全项目按名字搜 · "
         "`implementation` 找实现 · `prepare_call_hierarchy` 取调用层级条目 · "
         "`incoming_calls` 谁在调它 · `outgoing_calls` 它在调谁。"
-        "位置用**编辑器的数法**（行、列都从 1 起）。需要项目里已配置语言服务器"
-        "（`lsp.json`），没配就用不了。"
+        "位置用**编辑器的数法**（行、列都从 1 起）。语言服务器由本机自动探测"
+        "（常见语言装好即用），也可以在 `lsp.json` 里显式声明；"
+        "一个都找不到时仍可用 `symbols` / `workspace_symbols`（语法兜底，"
+        "只列类与函数，不提供跨文件语义）。"
     ),
     "inputSchema": {
         "type": "object",

@@ -193,13 +193,17 @@ def test_model_apis_ride_in_the_encrypted_section_only():
     _reset_model_configs()
     try:
         e = MC.create(card="gpt", name="我的中转", model="gpt-4o",
-                      base_url="https://api.example.com/v1", api=SENTINEL)
+                      base_url="https://api.example.com/v1", api=SENTINEL,
+                      headers={"x-api-key": SENTINEL + "-H"})
         plain = ST.build_bundle({})
         #: 判据是键里没有 `api`，不是子串 —— `base_url` 里就带 "api"。
         _entries = (plain.get("model_configs") or {}).get("configs") or {}
         check("★★ 默认包的 `model_configs` 段**不含 api**"
               "（结构上拿不到，不是靠记得剔）",
               bool(_entries) and all("api" not in e for e in _entries.values()),
+              repr(_entries))
+        check("★★ 默认包的条目里也没有 `headers` 这一格",
+              all("headers" not in e for e in _entries.values()),
               repr(_entries))
         check("★ 默认包全域搜不到哨兵串", SENTINEL not in json.dumps(plain))
         enc = ST.build_bundle({}, include_credentials=True, password="pw")
@@ -391,7 +395,9 @@ def test_the_endpoints_need_a_token_and_default_to_dry_run():
     check("★★ 勾了凭据不给口令 -> 400（不是默默不带）",
           r.status_code == 400, str(r.status_code))
 
-    b = _minimal_bundle(settings={"stream_output": True},
+    # stream_output 取 false：当前没有设置文件，所以生效值就是出厂默认
+    # （1.2.1 起是 true）。导入一份与默认不同的值，这条才验得到"真的落盘"。
+    b = _minimal_bundle(settings={"stream_output": False},
                         model_configs={"configs": {}, "default": ""},
                         allowlist={"egress": [], "command": [], "email_to": [],
                                    "computer_app": []})
@@ -407,7 +413,7 @@ def test_the_endpoints_need_a_token_and_default_to_dry_run():
     d = r.get_json() or {}
     check("★ 确认之后落盘", d.get("applied") is True, repr(d.get("error")))
     now = json.loads(tmp.read_text(encoding="utf-8")) if tmp.exists() else {}
-    check("★ 设置真的写进去了", now.get("stream_output") is True, repr(now))
+    check("★ 设置真的写进去了", now.get("stream_output") is False, repr(now))
 
     r = c.post("/api/settings/import?token=" + token,
                json={"bundle": {"kind": "nope"}, "dry_run": False})

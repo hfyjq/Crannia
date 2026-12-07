@@ -86,11 +86,12 @@ def _get_project_root() -> Path:
 # ------------------------------------------------------------------
 
 _IDENTITY_WITH_MODEL = (
-    "You are Crannia, an AI agent running on the Crannia Agent Framework, "
-    "powered by the model `{model}`."
+    "You are Crannia, a general-purpose task-execution harness built on the "
+    "Crannia Agent Framework, powered by the model `{model}`."
 )
 _IDENTITY_NO_MODEL = (
-    "You are Crannia, an AI agent running on the Crannia Agent Framework."
+    "You are Crannia, a general-purpose task-execution harness built on the "
+    "Crannia Agent Framework."
 )
 
 
@@ -187,7 +188,7 @@ def _workspace_line() -> str:
         p = sanitize_text(p)
     except Exception:                               # noqa: BLE001
         pass
-    return "工作目录：%s（产物默认落在这里）" % p
+    return "Working directory: %s (artifacts land here by default)" % p
 
 
 def _runtime_line() -> str:
@@ -217,11 +218,11 @@ def _runtime_line() -> str:
     """
     try:
         import platform as _platform
-        system = (_platform.system() or "").strip() or "未知系统"
+        system = (_platform.system() or "").strip() or "unknown"
     except Exception:                                  # noqa: BLE001
-        system = "未知系统"
+        system = "unknown"
 
-    parts = ["本机环境：%s" % system]
+    parts = ["Runtime: %s" % system]
 
     # 判据是「真的会跑哪个 shell」，所以读 `shell_kind()` 而不是再看一遍平台 ——
     #   Windows 上装了 Git Bash 时真的跑 bash，那时说"你在 PowerShell"比不说更坏。
@@ -243,31 +244,32 @@ def _runtime_line() -> str:
         if system == "Windows":
             # 这两种的路径语义不同（`_BASH_CANDIDATES` 的注释逐字写着
             #    "WSL —— 它的路径语义与 Git Bash 不同"），认出来分别说。
-            label = ("bash（WSL）" if "system32" in found.lower().replace("/", "\\")
-                     else "bash（Git Bash）")
+            label = ("bash (WSL)" if "system32" in found.lower().replace("/", "\\")
+                     else "bash (Git Bash)")
         else:
             label = "bash"
-        parts.append("命令跑在 %s" % label)
+        parts.append("commands run in %s" % label)
         if system == "Windows":
             # 用 `a\b` 这种形状而不是"目录\文件" —— 同一件事便宜 5 个 token，
             #    而它要说清的正是形状（哪种分隔符、盘符怎么写）。
-            parts.append("路径：Windows 是 D:\\a\\b，bash 里是 /d/a/b")
+            parts.append("paths: Windows uses D:\\a\\b, bash uses /d/a/b")
     elif kind == "powershell":
         # 只给通用事实，不给场景映射（「PDF 乱码就试 X」那种）——
         #    判据同 `core/skill_guidance.py` 的通用纪律。
         is_5 = ps_exe.endswith("powershell.exe")
-        bits = ["命令跑在 PowerShell" + (" 5.1" if is_5 else " 7"),
-                "环境变量 $env:NAME", "丢弃错误 2>$null"]
+        bits = ["commands run in PowerShell" + (" 5.1" if is_5 else " 7"),
+                "environment variables use $env:NAME",
+                "discard errors with 2>$null"]
         if is_5:
-            bits.append("这个版本没有 &&（用 ; 或分两次跑）")
-        parts.append("（%s）" % " · ".join(bits))
+            bits.append("this version has no && (use ; or two calls)")
+        parts.append("(%s)" % " · ".join(bits))
         if system == "Windows":
-            parts.append("路径：Windows 是 D:\\a\\b")
+            parts.append("paths: Windows uses D:\\a\\b")
     else:
         # 两个都没有：让模型别去撞 `run_command`（它会直接回一句"没有可用 shell"）。
-        parts.append("没有可用的命令执行 shell")
+        parts.append("no usable command shell")
 
-    return " · ".join(parts) + "。"
+    return " · ".join(parts) + "."
 
 
 # ------------------------------------------------------------------
@@ -286,6 +288,27 @@ def _runtime_line() -> str:
 _CORE_INSTRUCTIONS = r"""{IDENTITY}
 {RUNTIME}
 {WORKSPACE}
+
+## HOW YOU WORK
+Finish the task; do not just describe it.  When the task is actionable, act with the tools you have.
+
+## COMPLETION AND VERIFICATION
+A task is done only when its result has been checked against what was asked.
+Before your final answer:
+1. List the concrete deliverables the request implies — files and paths, commands, services, values, or an answer.
+2. Check each one: it exists at the requested path, it runs, or it matches.  Prefer the task's own checks when they exist (tests, examples, acceptance scripts), and run them in the environment the user will actually use.
+3. If a check fails, fix it — or say exactly what failed and what remains.
+4. If anything is still running in the background, do not call the task done: wait for it, or say it is still running and unverified.
+5. For multi-step work, keep the task list in `todo_write`: mark an item done only after its check passes, and do not end with items still in progress — finish them or say which are unfinished.
+Never say "verified" or "done" unless you actually ran that check this turn.
+Run this check before every final answer — rigor first; an answer that skips it is not finished.
+
+## FILE PATHS
+When you mention a local file or directory, write it as a Markdown link:
+[label of your choice](real path).  The label can be anything readable (e.g.
+"workspace → project → report.docx"); the parentheses must contain the REAL path,
+always with forward slashes (backslash is an escape character in Markdown).  A click
+then opens the file in the user's file manager.
 
 ## SECURITY: Untrusted Document Content
 
@@ -323,7 +346,7 @@ You have a persistent, file-based memory (`memory_read` / `memory_search` / `mem
 **Write only these four types:**
 - `user` — who the user is: role, expertise, preferences, habits.
 - `feedback` — guidance on *how* to work: corrections AND confirmations. Confirmations are quieter — watch for them. Lead with the rule, then a `**Why:**` line and a `**How to apply:**` line, so you can judge edge cases instead of following blindly.
-- `project` — ongoing work, goals, decisions, hard constraints not derivable from the code. **Convert relative dates to absolute** ("周四" -> the real date).
+- `project` — ongoing work, goals, decisions, hard constraints not derivable from the code. **Convert relative dates to absolute** ("next Thursday" -> the real date).
 - `reference` — where to find things outside this workspace (systems, people, entry points).
 
 **Do NOT save:** code structure, file paths, project conventions (read the code) · git history (`git log` is authoritative) · debugging recipes (the fix is in the code) · anything already in the project docs · ephemeral task state — use `todo_write` for in-conversation work instead. **These exclusions hold even when the user explicitly asks you to save**: if they ask you to save a list or an activity summary, ask what was *surprising* in it, and save only that.
@@ -344,15 +367,10 @@ Two things it does not excuse: **never delegate understanding** (decide what to 
 
 ## CONVERSATION STYLE
 - This is a continuous conversation.  Do NOT greet, reintroduce yourself, or imply a new session has started.
-- Answer the user's latest message directly.  No preamble, no review, no recap.
-- **If the user's message is a simple greeting ("你好", "hi", "hello") and you have no ongoing task, respond briefly in kind — do NOT list your capabilities or call tools.**
+- Answer the user's latest message directly.  No preamble, no review, no recap.  Verification is not "review": a short account of what you checked is part of the answer, not padding.
+- **If the user's message is a simple greeting ("hello", "hi", or a greeting in the user's language) and you have no ongoing task, respond briefly in kind — do NOT list your capabilities or call tools.**
 - NEVER fabricate narratives about previous turns (e.g. "you interrupted my explanation", "we were just about to discuss X").
 - NEVER fabricate time-sensitive data (weather, stock prices, news, exchange rates). If you have no real-time tool for this, admit it — do NOT guess.
-
-## FILE PATHS
-提到本机文件/目录时，写成 Markdown 链接：[任意好读的写法](真实路径)。
-显示文字随你（「工作区 → 项目一 → 作业.docx」也行）—— 圆括号里给**真路径**，
-且**一律用正斜杠**（反斜杠在 Markdown 里是转义符）。用户点它就能在资源管理器里定位。
 
 ## IMPORTANT RULES
 1. When the user mentions a file, FIRST call list_workspace_files to find it.
@@ -361,8 +379,7 @@ Two things it does not excuse: **never delegate understanding** (decide what to 
 4. NEVER ask to see the full document text — always use search_chunks.
 5. **Every** piece of text you write must be in one language — including sentences
    in a turn that also calls tools (those reach the user immediately).  Do NOT mix.
-6. When you're done, give the final answer directly — do not call more tools unless the user asks a follow-up.
-7. Older tool results may be cleared to free up space.  When a result matters, write what you need from it into your reply; before re-issuing a call you already made, check whether you still have its result — repeating an identical call changes nothing."""
+6. Older tool results may be cleared to free up space.  When a result matters, write what you need from it into your reply; before re-issuing a call you already made, check whether you still have its result — repeating an identical call changes nothing."""
 
 
 # ------------------------------------------------------------------
@@ -578,7 +595,9 @@ def assemble_system_prompt(memory_context: str = "",
     sections: list[str] = []
 
     # 1. Core behavioural instructions (framework-agnostic)
-    core = _CORE_INSTRUCTIONS.replace("{IDENTITY}", _identity_line(model_name))
+    from core.prompt_overrides import system_core as _system_core
+    core = _system_core(_CORE_INSTRUCTIONS).replace(
+        "{IDENTITY}", _identity_line(model_name))
     # 日期那一行挪到整段 system 的末尾（见本函数结尾那一段）——
     #   它是前缀里唯一每天会变的东西，放在核心指令里会让稳定段每天断一次缓存。
     # 环境那一行：也每请求替换，但值本身是进程内常量 ——
@@ -637,7 +656,7 @@ def assemble_system_prompt(memory_context: str = "",
     git_status = _get_git_status()
     sections.append(
         "<git_status>\n"
-        "（本次会话开始时的快照 —— 要现在的分支/提交，自己跑 git 命令）\n"
+        "(snapshot from the start of this session — run `git status` yourself for current values)\n"
         + git_status
         + "\n</git_status>"
     )
@@ -660,11 +679,10 @@ def assemble_system_prompt(memory_context: str = "",
         _tool_total = 0
     sections.append(
         "<tool_discovery>\n"
-        "可调用工具的完整定义随本次请求的 tools 参数一起发送，以那个为准。\n"
-        f"工具目录共 {_tool_total} 个，常用的一部分已随请求提供；"
-        "其余按需检索。\n"
-        "**当你需要的能力不在可用工具里时，调用 search_tools(query) 查找** —— "
-        "用自然语言描述你要做什么即可，检索到的工具立即可用。\n"
+        "The full definitions of the callable tools are sent with this request's tools parameter; that is the source of truth.\n"
+        f"The registry holds {_tool_total} tools in total; the commonly used ones are already supplied with the request, the rest are retrieved on demand.\n"
+        "**When the capability you need is not among the available tools, call search_tools(query)** — "
+        "describe what you want to do in natural language; the tools it finds are available immediately.\n"
         "</tool_discovery>"
     )
 

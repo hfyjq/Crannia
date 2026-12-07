@@ -340,7 +340,15 @@ def _guard():
     return guard, wm
 
 
-def _resolve(file_path: str, wm) -> Path:
+#: Relative paths under these roots are framework artifacts, not user files.
+#: They are addressed from the process cwd (the data root in an installed
+#: build), exactly as before the `for_write` change. Without this exception
+#: `write_file("data/plans/plan-...md")` would land inside the session
+#: workspace while `read_plan_text()` reads it from cwd.
+_FRAMEWORK_WRITE_ROOTS = frozenset({"data", "logs", "skills", ".claude"})
+
+
+def _resolve(file_path: str, wm, *, for_write: bool = False) -> Path:
     """相对路径的名词落成绝对路径。
 
     形状采 `skills/file_parser/handler.py::_resolve_path`（先按原样，再试工作区），
@@ -351,16 +359,32 @@ def _resolve(file_path: str, wm) -> Path:
        一个同名但完全不同的文件，而调用方不会发现。这里保留完整相对路径。
     2. 它硬编码 `Path("workspace")` —— 那正是「文件写哪儿有两套实现」。
        这里问 `WorkspaceManager.primary_path`（唯一的默认落点口径）。
+
+    *for_write*：写新文件时不存在"先按原样"的那一份 —— 相对路径必须落到
+    这一段的工作目录（`primary_output_dir()`，即设计里的「写 = 那一个口径」），
+    不是进程 cwd。cwd 在安装版是数据根；不这一条，`write_file("a.txt")`
+    会写进数据根，而当前对话选中的工作目录一个字节都收不到。
     """
     p = Path(file_path)
     if p.exists():
         return p.resolve()
     if not p.is_absolute():
-        base = getattr(wm, "primary_path", "") or ""
+        if for_write and p.parts and p.parts[0] in _FRAMEWORK_WRITE_ROOTS:
+            # Framework artifact: cwd is the data root; do not redirect it
+            # into the session workspace.
+            return p.resolve()
+        if for_write:
+            try:
+                from core.workspace import primary_output_dir
+                base = str(primary_output_dir())
+            except Exception:                                   # noqa: BLE001
+                base = getattr(wm, "primary_path", "") or ""
+        else:
+            base = getattr(wm, "primary_path", "") or ""
         if base:
             alt = Path(base) / p
             try:
-                if alt.exists():
+                if alt.exists() or for_write:
                     return alt.resolve()
             except OSError:
                 pass
@@ -588,12 +612,12 @@ def _read_image(file_path: str, path: Path, media: str, size: int):
     if media not in SUPPORTED_MEDIA:
         return ("错误：`%s` 是一张 **%s** 图片，而这里只收 %s 四种。\n"
                 "提示：让用户转成 PNG / JPEG 再发；或者你先用 "
-                "`convert_image_format` 转一份再读它。"
+                "`image_edit`（op=convert）转一份再读它。"
                 % (file_path, image_kind_name(media),
                    " / ".join(image_kind_name(m) for m in SUPPORTED_MEDIA)))
     if size > MAX_SOURCE_BYTES:
         return ("错误：图片有 %.1f MB，超过能处理的 %d MB。\n"
-                "提示：先用 `compress_image` 压一下，或者让用户裁小一块再读。"
+                "提示：先用 `image_edit`（op=compress）压一下，或者让用户裁小一块再读。"
                 % (size / 1e6, MAX_SOURCE_BYTES // (1024 * 1024)))
 
     try:
@@ -772,7 +796,7 @@ def write_file(file_path: str = "", content=None) -> dict:
     except Exception as exc:
         return {"success": False, "error": str(exc)}
     try:
-        path = _resolve(str(file_path), wm)
+        path = _resolve(str(file_path), wm, for_write=True)
     except Exception as exc:
         return {"success": False, "error": "路径解析失败（%s）。" % exc}
 
@@ -1200,7 +1224,8 @@ _GREP_MODES = ("content", "files_with_matches", "count")
 
 
 def grep(pattern: str = "", root=None, glob=None, limit=None,
-         context=None, include_ignored=None, output_mode: str = "") -> str:
+         context=None, include_ignored=None, output_mode: str = "",
+         multiline=None) -> str:
     """按正则搜文件内容。回执是纯文本（纪律 ③）。
 
     * `content`（默认）—— `路径:行号:内容`；`context=N` 时每条命中带前后各 N 行，
@@ -1262,6 +1287,7 @@ def grep(pattern: str = "", root=None, glob=None, limit=None,
         _args = _rg.build_args(
             pattern, base, glob=str(glob or ""), context=ctx,
             include_ignored=bool(include_ignored),
+            multiline=bool(multiline),
             skip_dirs=_SKIP_DIRS,
             max_file_bytes=_MAX_GREP_FILE_BYTES,
             max_line_chars=_MAX_LINE_CHARS,
@@ -1626,6 +1652,7 @@ GREP_SCHEMA = {
         "content（默认，命中行）/ files_with_matches（只回路径）/ count（每文件命中数）"
         "—— 只问「哪些文件提到它」就用 files_with_matches。"
         "`glob` 限定文件；`context=N` 带前后各 N 行（**仅 content**）。"
+        "跨行的结构用 `multiline=true`（正则里的 `.` 默认仍不跨行，要跨行写 `(?s)`）。"
         "默认跳过依赖/构建产物/`.gitignore` 并报数，`include_ignored=true` 连它们一起扫。"
         "只搜工作区，跨区用 request_cross_zone_search。"
     ),
@@ -1649,6 +1676,11 @@ GREP_SCHEMA = {
             "include_ignored": {
                 "type": "boolean",
                 "description": "true = 连被跳过的目录/文件一起扫（默认跳过）",
+            },
+            "multiline": {
+                "type": "boolean",
+                "description": ("true = 允许跨行匹配（函数签名带体、JSON 块等）。"
+                                "正则里的 `.` 默认仍不跨行；需要时写 `(?s)`。"),
             },
         },
         "required": ["pattern"],

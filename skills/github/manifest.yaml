@@ -14,160 +14,160 @@ summary: "github连接器"
 #   没配的话工具照常注册，调用时回一句"没配令牌，去设置页填"，不是崩。
 
 tools:
-  - name: github_whoami
+  - name: github_read
     permission: read
     destructive: false
     output_kind: structured
     description: >
-      看当前令牌对应的是哪个 GitHub 账号（登录名、名字、公开仓库数、限流余量）。
-      用来确认令牌能用、以及还剩多少次调用。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties: {}
-      required: []
-
-  - name: github_get_file
-    permission: read
-    destructive: false
-    output_kind: structured
-    description: >
-      读一个仓库里文件的内容或目录列表。目录会返回条目清单（名字 + 类型 + 大小）。
-      大文件会在返回里标出 truncated。
+      读 GitHub：身份（whoami）· 仓库文件/目录（file）· 代码搜索（search_code）/
+      搜提交（search_commits）· issue 列表（list_issues）/ 详情与评论（get_issue）·
+      PR 列表（list_pulls）/ 详情与改动文件（get_pull）/ 改了哪些行（pr_diff，
+      diff 正文）/ 检查项与能不能合（pr_checks：CI 过没过、失败的 check 名）/
+      行内 review 评论（review_comments：哪个文件哪一行被提了什么）·
+      评论列表（comments）· 提交（list_commits）· **GitHub Actions / CI**：
+      运行记录（actions_runs）· 一次运行的 job 与步骤（actions_run）·
+      job 日志（actions_logs）· 运行产物列表（run_artifacts / artifact）·
+      缓存列表（caches）· workflow 列表（workflows）· Release 列表（releases）·
+      搜索仓库（search_repos）/ issue 与 PR（search_issues）。
+      `owner`/`repo` 指仓库；`number` 是 issue 或 PR 编号；`query` 是搜索语句。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
       properties:
+        kind:
+          type: string
+          enum: [whoami, file, search_code, search_commits, list_issues,
+                 get_issue, list_pulls, get_pull, pr_diff, pr_checks,
+                 list_commits, comments, review_comments, actions_runs,
+                 actions_run, actions_logs, run_artifacts, caches, workflows,
+                 releases, search_repos, search_issues]
         owner: {type: string, description: "仓库所有者（用户或组织）"}
         repo: {type: string, description: "仓库名"}
-        path: {type: string, description: "仓库内路径；空串 = 仓库根目录"}
-        ref: {type: string, description: "分支 / 标签 / commit；空串 = 默认分支"}
-      required: [owner, repo]
+        path: {type: string, description: "kind=file：仓库内路径；空串 = 仓库根目录。kind=pr_diff：只取文件名包含它的那个文件（大 PR 分批看）"}
+        ref: {type: string, description: "kind=file：分支 / 标签 / commit；空串 = 默认分支"}
+        query: {type: string, description: "kind=search_*：搜索语句（GitHub 搜索语法）"}
+        limit: {type: integer, description: "最多返回几条（代码搜索默认 10，列表默认 20，产物默认 30）"}
+        state: {type: string, enum: [open, closed, all], description: "kind=list_issues / list_pulls：默认 open"}
+        number: {type: integer, description: "kind=get_issue / get_pull / pr_diff / pr_checks / comments：issue 或 PR 编号"}
+        comments: {type: integer, description: "kind=get_issue：带几条评论（默认 10）"}
+        files: {type: boolean, default: true, description: "kind=get_pull：是否带改动文件清单"}
+        branch: {type: string, description: "kind=list_commits / actions_runs：分支；空串 = 默认分支"}
+        run_id: {type: integer, description: "kind=actions_run / run_artifacts：run 的 id（从 actions_runs 拿）"}
+        job_id: {type: integer, description: "kind=actions_logs：job 的 id（从 actions_run 的 jobs 里拿）"}
+        status: {type: string, description: "kind=actions_runs：状态过滤（queued / in_progress / completed / success / failure）"}
+        tail_chars: {type: integer, description: "kind=actions_logs：保留日志结尾多少字符（默认 12000，上限 60000）"}
+        max_files: {type: integer, description: "kind=pr_diff：最多显示几个文件的 diff（默认 20，上限 100）"}
+        max_chars: {type: integer, description: "kind=pr_diff：diff 正文总字符上限（默认 4000，上限 20000）"}
+      required: [kind]
 
-  - name: github_search_code
-    permission: read
+  - name: github_write
+    permission: write
     destructive: false
     output_kind: structured
+    review_input: "要写到哪个仓库（owner/repo）、写什么（issue/PR/评论/状态/分支/标签/运行/Release 资产）"
     description: >
-      用 GitHub 的代码搜索找文件。query 支持 GitHub 那套语法
-      （如 `repo:owner/name path:src extension:py foo`）。
+      写 GitHub：建 issue（issue）· 提 PR / pull request（pull）·
+      给 issue 或 PR 发评论（comment）/ 改评论正文（comment_update）·
+      改 issue 的标题/正文/状态（关闭或重开）/标签/指派（issue_update）·
+      改 PR 的标题/正文/状态/目标分支（pr_update）· 把 base 合进 head
+      （pr_update_branch，就是 GitHub 的 "Update branch"）·
+      审 PR（pr_review：approve / request_changes / comment）·
+      **GitHub Actions**：重跑一次运行（actions_rerun，可只重跑失败的 job）·
+      取消一次运行（run_cancel）· 手动触发 workflow（actions_dispatch）·
+      启用/禁用 workflow（workflow_toggle）· 删 Actions 缓存（cache_clear）·
+      标签的建/改/删（label_create / label_update / label_delete）·
+      发 Release（release）· 给 Release 上传附件 / 资产（release_asset）。
+      合并 PR 用 `github_pr_merge`；删评论用 `github_comment_delete`
+      （两者都不可逆、单独审批）。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
       properties:
-        query: {type: string, description: "搜索语句（GitHub 代码搜索语法）"}
-        limit: {type: integer, default: 10, description: "最多返回几条（1-50）"}
-      required: [query]
+        kind:
+          type: string
+          enum: [issue, pull, comment, comment_update, issue_update,
+                 pr_review, pr_update, pr_update_branch, actions_rerun,
+                 actions_dispatch, run_cancel, workflow_toggle, cache_clear,
+                 label_create, label_update, label_delete, release,
+                 release_asset]
+        owner: {type: string, description: "仓库所有者（用户或组织）"}
+        repo: {type: string, description: "仓库名"}
+        title: {type: string, description: "kind=issue / pull / pr_update：标题"}
+        body: {type: string, description: "正文 / 评论 / 审阅意见 / Release 说明；kind=comment_update：新的评论正文"}
+        labels:
+          type: array
+          items: {type: string}
+          description: "kind=issue / issue_update：标签名列表"
+        head: {type: string, description: "kind=pull：来源分支"}
+        base: {type: string, description: "kind=pull：目标分支；kind=pr_update：改目标分支"}
+        number: {type: integer, description: "kind=comment / issue_update / pr_review / pr_update / pr_update_branch：issue 或 PR 编号"}
+        state: {type: string, enum: [open, closed], description: "kind=issue_update / pr_update：关闭或重开"}
+        assignees:
+          type: array
+          items: {type: string}
+          description: "kind=issue_update：指派给谁（登录名）"
+        event: {type: string, enum: [APPROVE, REQUEST_CHANGES, COMMENT], description: "kind=pr_review：审阅结论"}
+        run_id: {type: integer, description: "kind=actions_rerun / run_cancel：run 的 id"}
+        failed_only: {type: boolean, default: false, description: "kind=actions_rerun：只重跑失败的 job"}
+        workflow: {type: string, description: "kind=actions_dispatch / workflow_toggle：workflow 的 id 或文件名（如 ci.yml）"}
+        ref: {type: string, description: "kind=actions_dispatch：在哪个分支 / tag 上跑；kind=cache_clear：按 ref 过滤缓存"}
+        inputs:
+          type: object
+          description: "kind=actions_dispatch：workflow 的输入（键值都按字符串传）"
+        tag_name: {type: string, description: "kind=release：tag 名；kind=release_asset：release_id 为空时按它找 Release"}
+        name: {type: string, description: "kind=release：Release 标题；kind=label_*：标签名"}
+        draft: {type: boolean, default: false, description: "kind=release：草稿"}
+        prerelease: {type: boolean, default: false, description: "kind=release：预发布"}
+        release_id: {type: integer, description: "kind=release_asset：Release 的 id（从 github_read(kind=releases) 拿）"}
+        file_path: {type: string, description: "kind=release_asset：要上传的本地文件路径（必须能通过路径分级校验）"}
+        comment_id: {type: integer, description: "kind=comment_update：评论 id（不是 issue 编号）"}
+        cache_id: {type: integer, description: "kind=cache_clear：缓存 id（优先于 key）"}
+        key: {type: string, description: "kind=cache_clear：按缓存 key 删"}
+        color: {type: string, description: "kind=label_create / label_update：颜色（6 位十六进制，可带 #）"}
+        description: {type: string, description: "kind=label_create / label_update：标签说明"}
+        new_name: {type: string, description: "kind=label_update：改标签名"}
+        action: {type: string, enum: [enable, disable], description: "kind=workflow_toggle：启用还是禁用"}
+        expected_head_sha: {type: string, description: "kind=pr_update_branch：防止分支在此期间被改（可空）"}
+      required: [kind]
 
-  - name: github_list_issues
-    permission: read
-    destructive: false
+  - name: github_pr_merge
+    permission: write
+    destructive: true
     output_kind: structured
-    description: 列一个仓库的 issue（可按状态过滤）。返回编号、标题、状态、作者、标签。
+    review_input: "要合并哪个仓库的哪个 PR、合并方式（merge / squash / rebase）"
+    description: >
+      合并一个 pull request（merge / squash / rebase）。**不可逆** ——
+      会改目标分支的历史；合不了（冲突 / 检查没过）时由 GitHub 返回 405/409。
+      合并前先用 `github_read(kind=get_pull)` 看清状态与改动文件。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
       properties:
         owner: {type: string}
         repo: {type: string}
-        state: {type: string, enum: [open, closed, all], default: open}
-        limit: {type: integer, default: 20}
-      required: [owner, repo]
-
-  - name: github_get_issue
-    permission: read
-    destructive: false
-    output_kind: structured
-    description: 看一个 issue 的正文与前若干条评论。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        owner: {type: string}
-        repo: {type: string}
-        number: {type: integer, description: "issue 编号"}
-        comments: {type: integer, default: 10, description: "最多带回几条评论"}
+        number: {type: integer, description: "PR 编号"}
+        merge_method: {type: string, enum: [merge, squash, rebase], default: merge}
+        commit_title: {type: string}
+        commit_message: {type: string}
       required: [owner, repo, number]
 
-  - name: github_create_issue
+  - name: github_comment_delete
     permission: write
-    destructive: false
+    destructive: true
     output_kind: structured
-    review_input: "要在哪个仓库（owner/repo）建 issue、标题、正文、标签"
-    description: 在一个仓库里建 issue。返回编号与链接。
+    review_input: "要删除哪个仓库（owner/repo）的哪一条 issue / PR 评论（comment_id）"
+    description: >
+      删除一条 issue / PR 评论。**不可逆** —— GitHub 不提供回收站，
+      删错了只能重新发一条，原评论的时间与作者身份回不来。
+      评论 id 从 `github_read(kind=comments)` 拿（每条评论的 `id` 字段）。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
       properties:
         owner: {type: string}
         repo: {type: string}
-        title: {type: string}
-        body: {type: string, default: ""}
-        labels: {type: array, items: {type: string}, description: "标签名列表"}
-      required: [owner, repo, title]
-
-  - name: github_list_pulls
-    permission: read
-    destructive: false
-    output_kind: structured
-    description: 列一个仓库的 pull request。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        owner: {type: string}
-        repo: {type: string}
-        state: {type: string, enum: [open, closed, all], default: open}
-        limit: {type: integer, default: 20}
-      required: [owner, repo]
-
-  - name: github_get_pull
-    permission: read
-    destructive: false
-    output_kind: structured
-    description: 看一个 PR 的详情（含改动文件清单、增删行数、可合并状态）。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        owner: {type: string}
-        repo: {type: string}
-        number: {type: integer}
-        files: {type: boolean, default: true, description: "要不要带改动文件清单"}
-      required: [owner, repo, number]
-
-  - name: github_create_pull
-    permission: write
-    destructive: false
-    output_kind: structured
-    review_input: "要在哪个仓库（owner/repo）建 PR、标题、源分支、目标分支、正文"
-    description: 建一个 pull request。返回编号与链接。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        owner: {type: string}
-        repo: {type: string}
-        title: {type: string}
-        head: {type: string, description: "源分支（`user:branch` 可跨 fork）"}
-        base: {type: string, description: "目标分支，如 main"}
-        body: {type: string, default: ""}
-      required: [owner, repo, title, head, base]
-
-  - name: github_list_commits
-    permission: read
-    destructive: false
-    output_kind: structured
-    description: 列一个仓库的提交（最近若干条）。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        owner: {type: string}
-        repo: {type: string}
-        branch: {type: string, description: "分支名；空串 = 默认分支"}
-        limit: {type: integer, default: 20}
-      required: [owner, repo]
+        comment_id: {type: integer, description: "评论 id（不是 issue 编号）"}
+      required: [owner, repo, comment_id]
 
 # 需要哪一份配置才能用：缺了 `crannia doctor` 报 WARN，工具失败时回执带
 # `/config github` 路线（判据在 `core/config_requirements.py`）。
@@ -193,7 +193,7 @@ config:
       2. 左侧最下 「Developer settings」 → 「Personal access tokens」 → 「Fine-grained tokens」
       3. 「Generate new token」
       4. 「Repository access」：只读公开仓库选 `Public repositories`；要读私有仓库选 `Only select repositories`
-      5. 「Permissions」：`Contents` = 「Read-only」（要建 issue / PR 再开 `Issues` / `Pull requests`）
+      5. 「Permissions」：`Contents` = 「Read-only」（要建 issue / PR / 评论再开 `Issues` / `Pull requests` 读写；要看或触发 Actions 再开 `Actions` 读写，手动触发 workflow 还要 `Workflows` 写；**上传 Release 资产要 `Contents` 读写**）
       6. 生成后复制（只显示一次），填到上面的输入框
 
       > 令牌等同密码。它存在本机 `settings.json` 里，不进仓库、不进对话。
@@ -204,7 +204,7 @@ config:
       2. Bottom of the left column -> **Developer settings** -> **Personal access tokens** -> **Fine-grained tokens**
       3. **Generate new token**
       4. **Repository access**: `Public repositories` for public read-only; `Only select repositories` for private ones
-      5. **Permissions**: `Contents` = **Read-only** (also enable `Issues` / `Pull requests` if you want to create them)
+      5. **Permissions**: `Contents` = **Read-only** (also enable `Issues` / `Pull requests` read-write for issues/PRs/comments; `Actions` read-write for runs/logs/rerun, `Workflows` write for manual dispatch)
       6. Copy the token (shown only once) into the field above
 
       > A token is a password. It is stored locally in `settings.json` - never in the repo, never in the chat.

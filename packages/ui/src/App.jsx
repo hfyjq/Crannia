@@ -1,9 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Archive, BriefcaseBusiness, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock3,
-  Code2, Copy, Cpu, FileText, Folder, FolderOpen, MessageSquare, Pin, Plus, Trash2,
-  Settings2, Square, Star, Users, Wrench, X,
+  Code2, Copy, Cpu, FileText, Folder, FolderOpen, MessageSquare, PanelLeftClose, PanelLeftOpen,
+  PanelRightOpen, Pencil, Pin, Plus, Trash2,
+  Square, Star, Wrench, X,
 } from "lucide-react";
+import {
+  ChatIcon, EndpointIcon, GroupsIcon, OtherIcon, SafeIcon, SchedulesIcon,
+  ScrollDownIcon, SettingsIcon, ThemeDarkIcon, ThemeLightIcon, ThemeSystemIcon,
+  WorkIcon,
+} from "./app-icons.jsx";
 import { jsonRequest } from "./api.js";
 //:往剪贴板写文本：三条路按序试、结果如实返回（失败不静默）。
 import { copyText } from "./clipboard.js";
@@ -19,7 +25,7 @@ import { MessageAttachments } from "./Attachments.jsx";
 import { Confirm } from "./Confirm.jsx";
 import { activityAnchorIndex, classifyReply, replyAnchorIndex, trimHistory } from "./message-order.js";
 //:名册画哪些条目的唯一判据（0 轮且不是当前，不画）。
-import { liveEventBelongs, visibleThreads, viewKeyOf } from "./thread-list.js";
+import { liveEventBelongs, relativeSince, visibleThreads, viewKeyOf } from "./thread-list.js";
 //: 「还贴着底吗」—— 自动跟随的唯一判据（用户）。
 import { nextStick } from "./scroll.js";
 //:任务浮窗的用时：服务端快照 + 本地走过的这段时间（纯函数，node 有行为读者）。
@@ -74,6 +80,8 @@ import { ListEditor } from "./ListEditor.jsx";
 import { FileDiff } from "./FileDiff.jsx";
 import { Markdown } from "./Markdown.jsx";
 import { Drawer, Rail } from "./Rail.jsx";
+import { TerminalPane } from "./TerminalPanel.jsx";
+import { useModalClose } from "./use-modal-close.js";
 import { autoNoticeOff, clearAutoNotice, rememberAutoNotice, SafetyNotice } from "./SafetyNotice.jsx";
 import { isPrerelease, pickUnseen, parseNotice } from "./update-notice.js";
 import { noticeText, UPDATE_NOTICES } from "./update-notice-content.js";
@@ -153,14 +161,26 @@ const lastNonReceipt = (msgs) => {
 //:留着它会让一屏能用的东西自称不能用（现役导航项都不带角标）。
 const NAV = [
   ["chat", "新建任务", Plus], ["skills", "技能与连接器", Wrench],
-  ["endpoint", "端配置", Settings2],
+  ["endpoint", "端配置", EndpointIcon],
   // 「定时任务」有自己的面板（`SchedulesPanel.jsx`），不带「未实现」角标。
   //   角标不只是装饰：`nav()` 拿它决定"点进去要不要弹一句提示"，
   //   留着它会让一屏能用的东西自称不能用。
-  ["schedules", "定时任务", Clock3],
+  ["schedules", "定时任务", SchedulesIcon],
   // 「协作群聊」占据侧栏这一格（原「资料库」的位置已作废，改由群聊承接）。
-  ["groups", "协作群聊", Users]
+  //: 这一格的字形笔画比另几颗密，18px 看着偏小 —— 单独给 20px（第 5 格）。
+  ["groups", "协作群聊", GroupsIcon, null, 20]
 ];
+//: 设置四栏的图标 —— 键是 `settings-view.js::SECTIONS` 的 `id`。
+//:   四栏那张表只有一份（在数据模块里），这里只补"图标"这一层；
+//:   图标本体是 `app-icons.jsx` 里的 `currentColor` 组件，跟着字色走。
+const SECTION_ICONS = {
+  work: WorkIcon, chat: ChatIcon, safe: SafeIcon, other: OtherIcon,
+};
+//: 主题模式那三个按钮的图标（键是 `theme.js::THEME_MODES` 的 key）：
+//:   浅色 = 太阳 · 深色 = 月亮 · 跟随系统 = 电脑。
+const THEME_MODE_ICONS = {
+  light: ThemeLightIcon, dark: ThemeDarkIcon, system: ThemeSystemIcon,
+};
 //: 「技能」那一屏的主标题与副标题（`App` 的 header 与 `Skills` 页各用一处）。
 //:   集中一个常量，免得两处再各写一遍"专家 · 技能 · 连接器"。
 const SKILLS_TITLE = "技能与连接器";
@@ -895,6 +915,8 @@ function AppInner({ client }) {
   //:   [!] 菜单是屏幕坐标（`position:fixed`），要夹在视口里，否则靠边的行
   //:   一右键，菜单就跑到屏幕外面去（看不见 = 点不到）。
   const [ctxMenu, setCtxMenu] = useState(null);
+  //: 菜单本体 —— 量实际高度、判"滚的是不是它"都要用（见下面两条）。
+  const ctxRef = useRef(null);
   const [resizing, setResizing] = useState(false);
   //:左栏与主界面之间可拖动。
   //:   拖动只改这一个数（写进 CSS 变量 `--side-w`），另两列一个字不动。
@@ -904,6 +926,64 @@ function AppInner({ client }) {
     try { v = Number(localStorage.getItem("lv.sideW") || 0); } catch { v = 0; }
     return v >= 180 && v <= 520 ? v : 240;
   });
+  //:侧栏收起 —— 与宽度分开记：收起不改 `--side-w`，再展开还是用户拖出来的宽度。
+  //:   存储键照 `lv.sideW` 的命名（`lv.sideCollapsed`）；读不到 = 展开
+  //:   （默认不藏东西，隐私模式下也只是不落盘）。
+  const [sideCollapsed, setSideCollapsed] = useState(() => {
+    try { return localStorage.getItem("lv.sideCollapsed") === "1"; } catch { return false; }
+  });
+
+  function toggleSide() {
+    setSideCollapsed((v) => {
+      const next = !v;
+      try { localStorage.setItem("lv.sideCollapsed", next ? "1" : "0"); } catch { /* 隐私模式 */ }
+      return next;
+    });
+  }
+  //:右缘竖排栏的收起 —— 与左栏各自独立（两个键、两个类、两条规则）。
+  //:   收起时顺手把抽屉关掉：抽屉的入口跟着那条栏一起没了，
+  //:   留它开着会变成一块没有开合入口的浮层。
+  const [railCollapsed, setRailCollapsed] = useState(() => {
+    try { return localStorage.getItem("lv.railCollapsed") === "1"; } catch { return false; }
+  });
+
+  function toggleRail() {
+    const next = !railCollapsed;
+    setRailCollapsed(next);
+    try { localStorage.setItem("lv.railCollapsed", next ? "1" : "0"); } catch { /* 隐私模式 */ }
+    if (next) setDrawer("");
+  }
+  //:右栏「终端」—— 它不是抽屉：打开时 `.shell` 多一列（占位），对话区跟着变窄。
+  //:   宽度可拖（`.term-resizer`），键照 `lv.sideW` 的命名。
+  //:   开合状态不落盘：重启后不自动起一个 shell。
+  const [termOpen, setTermOpen] = useState(false);
+  const [termResizing, setTermResizing] = useState(false);
+  const [termW, setTermW] = useState(() => {
+    let v = 0;
+    try { v = Number(localStorage.getItem("lv.termW") || 0); } catch { v = 0; }
+    return v >= 280 && v <= 760 ? v : 420;
+  });
+
+  /** 终端左缘拖动（与左栏那条同一套：听 window、up 才落盘、夹在区间里）。 */
+  function startTermResize(e) {
+    e.preventDefault();
+    setTermResizing(true);
+    const pane = e.currentTarget.parentElement;
+    const right = pane ? pane.getBoundingClientRect().right : window.innerWidth;
+    const move = (ev) => setTermW(Math.min(760, Math.max(280, Math.round(right - ev.clientX))));
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setTermResizing(false);
+      setTermW((w) => {
+        try { localStorage.setItem("lv.termW", String(w)); } catch { /* 隐私模式 */ }
+        return w;
+      });
+    };
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* 增强，不是主路 */ }
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
 
   /** 左栏拖动（`pointer` 事件：鼠标 / 触控板 / 触屏一套走完）。
    *
@@ -955,6 +1035,14 @@ function AppInner({ client }) {
   //:`thread_notice_off`，而它只在打开设置弹窗时才拉
   //:，不拉的话横幅永远不知道该不该显示。
   useEffect(() => { reloadSettings(); }, [client]);
+  //:「保持运行」是桌面壳的行为（`powerSaveBlocker`），值在服务端 ——
+  //:   设置拉到 / 每次改完刷新之后同步一次给壳。
+  //:   浏览器调试（没有 `window.crannia`）或旧壳（没有这个具名动作）静默跳过；
+  //:   这不是"错误静默"，是那条路本来就不存在（`settings` 里的值仍是对的）。
+  useEffect(() => {
+    if (!settings || typeof settings.keep_awake !== "boolean") return;
+    try { window.crannia?.setKeepAwake?.(settings.keep_awake); } catch { /* 旧壳 */ }
+  }, [settings && settings.keep_awake]);
   //:"它成了当前视图"就清红点。
   //:   由 `viewing` 驱动 —— 点开那一段（或它本来就是当前那段）就算看过了。
   //:顺带把 `visibleRef` 镜像一份：`task.end` 那个订阅闭包看的是挂载那一刻
@@ -2621,20 +2709,45 @@ function AppInner({ client }) {
     });
   }
 
-  // 菜单开着时：点外面 / 按 Esc / 滚一下，关掉。
+  // 菜单开着时：点外面 / 按 Esc / 滚外面，关掉。
   //   [!] 三个都要 —— 少一个就会留一个关不掉的浮层（而它盖在内容上面）。
+  //   "滚"只算菜单外面：模型那一层可能很长，菜单自己滚时关掉它
+  //     就等于"列表显示不完又没法滚"（用户报的现场）。
   useEffect(() => {
     if (!ctxMenu) return undefined;
     const close = () => setCtxMenu(null);
     const esc = (e) => { if (e.key === "Escape") close(); };
+    const wheel = (e) => {
+      const el = ctxRef.current;
+      if (el && e.target instanceof Node && el.contains(e.target)) return;
+      close();
+    };
     window.addEventListener("pointerdown", close);
     window.addEventListener("keydown", esc);
-    window.addEventListener("wheel", close, { passive: true });
+    window.addEventListener("wheel", wheel, { passive: true });
     return () => {
       window.removeEventListener("pointerdown", close);
       window.removeEventListener("keydown", esc);
-      window.removeEventListener("wheel", close);
+      window.removeEventListener("wheel", wheel);
     };
+  }, [ctxMenu]);
+
+  // 菜单比"开它那一刻预算的 300px"高时，往下会长出屏幕 ——
+  //   量一次实际高度，把 top / left 收回视口里；配合 `max-height` + 滚动，
+  //   长列表（模型那一层）因此既能整体看见、又能滚。
+  useLayoutEffect(() => {
+    const el = ctxRef.current;
+    if (!ctxMenu || !el) return;
+    const r = el.getBoundingClientRect();
+    const overY = Math.round(r.bottom - (window.innerHeight - 8));
+    const overX = Math.round(r.right - (window.innerWidth - 8));
+    if (overY <= 0 && overX <= 0) return;
+    setCtxMenu((m) => {
+      if (!m) return m;
+      const x = Math.max(8, m.x - Math.max(0, overX));
+      const y = Math.max(8, m.y - Math.max(0, overY));
+      return (x === m.x && y === m.y) ? m : { ...m, x, y };
+    });
   }, [ctxMenu]);
 
   /** 删掉一段对话。
@@ -2657,6 +2770,30 @@ function AppInner({ client }) {
       notify(out && out.was_current ? t("删掉了「{label}」，并开了一段新的", { "label": label }) : t("删掉了「{label}」", { "label": label }));
     } catch (e) {
       setCtxMenu(null);
+      notify(e.message || String(e));
+    }
+  }
+
+  /** 给一段对话起名 / 改名。
+   *
+   *  只改显示名（服务端落 `thread_titles`，`_thread_title_of` 优先读它），
+   *  一条消息都不动。空名在前端先挡一次（服务端也拒）——
+   *  两次判据不是为了防谁，是为了"按了没反应"那一格不出现。
+   */
+  async function renameThread(th, draftTitle) {
+    const name = String(draftTitle || "").trim();
+    if (!name) { notify(t("名称不能为空。")); return; }
+    try {
+      const out = await client.call("/api/threads/rename",
+                                    jsonRequest("POST", { storage_id: th.storage_id,
+                                                          title: name }));
+      setCtxMenu(null);
+      // 正在看的那一段：屏幕上那一栏的标题跟着改，不用再点一次。
+      setViewing((v) => (v && v.storage_id === th.storage_id
+        ? { ...v, title: (out && out.title) || name } : v));
+      await refreshThreads();
+      notify(t("已重命名。"));
+    } catch (e) {
       notify(e.message || String(e));
     }
   }
@@ -2868,9 +3005,13 @@ function AppInner({ client }) {
   // 抽屉摆在 `.shell` 外面：它是 `position:fixed` 的浮层，本来就不该占 grid 单元
   //   （规范如此），但放在壳外面就完全不必依赖那条。缩进就没跟着改（改动越小越好）。
   return <>
-  <div className={"shell" + (resizing ? " resizing" : "")} style={{ "--side-w": sideW + "px" }}>
+  <div className={"shell" + (resizing || termResizing ? " resizing" : "")
+                  + (sideCollapsed ? " side-collapsed" : "")
+                  + (railCollapsed ? " rail-collapsed" : "")
+                  + (termOpen ? " term-open" : "")}
+       style={{ "--side-w": sideW + "px", "--term-w": termW + "px" }}>
     {ctxMenu && (
-      <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }}
+      <div className="ctx-menu" ref={ctxRef} style={{ left: ctxMenu.x, top: ctxMenu.y }}
            onPointerDown={(e) => e.stopPropagation()}>
         {/* 左栏空白处右键 —— 只有一项「批量操作」。
             它复用 `ctxMenu` 那套"点外面 / Esc / 滚一下就关"（三个都在），
@@ -2915,13 +3056,10 @@ function AppInner({ client }) {
             <button className="ctx-item" onClick={() => setCtxMenu(null)}>{t("取消")}</button>
           </>
         ) : ctxMenu.view === "model" ? (
-          /* 这一段用什么模型。
-             上面那行必须说清"现在是冻住的还是跟默认" ——
-                不然用户点了「跟随默认」之后，看到菜单里还列着一堆配置，
-                不知道那个动作到底生效没有（标签在说谎）。 */
+          /* 这一段用什么模型。 */
           <>
             <button className="ctx-item" onClick={() => setCtxMenu({ ...ctxMenu, view: "" })}>
-              <ChevronLeft size={13} />{t("用什么模型")}
+              <ChevronLeft size={13} />{t("配置模型")}
             </button>
             <div className="ctx-menu-note">
               {!ctxMenu.model && !ctxMenu.modelErr ? t("读取中…") : null}
@@ -2930,7 +3068,7 @@ function AppInner({ client }) {
                 ctxMenu.model.source === "frozen"
                   ? <>{t("此段模型已定：{ctxMenu.model.name}。之后的默认更改不再影响。", { "ctxMenu.model.name": ctxMenu.model.name })}</>
                   : ctxMenu.model.config_id
-                    ? <>{t("跟随默认（{ctxMenu.model.default_name}）—— 收到第一条回复后就定在这条上。", { "ctxMenu.model.default_name": ctxMenu.model.default_name })}</>
+                    ? null
                     : <>{t("目前还没有默认配置，将使用设置文件里的模型。")}</>
               ) : null}
             </div>
@@ -2938,25 +3076,50 @@ function AppInner({ client }) {
                     onClick={() => pickModel(ctxMenu.t, "")}>
               {t("跟随默认")}
             </button>
-            {(ctxMenu.model?.options || []).map((o) => (
-              <button key={o.id}
-                      className={"ctx-item" + (o.id === ctxMenu.model.config_id ? " on" : "")}
-                      onClick={() => pickModel(ctxMenu.t, o.id)}>
-                {o.name}<span className="muted">{o.card_label}</span>
-              </button>
-            ))}
+            {/* 配置列表：只露 6 条，多的在列表自己里滚（别长长一条拉满屏）。 */}
+            <div className="ctx-model-list">
+              {(ctxMenu.model?.options || []).map((o) => (
+                <button key={o.id}
+                        className={"ctx-item" + (o.id === ctxMenu.model.config_id ? " on" : "")}
+                        onClick={() => pickModel(ctxMenu.t, o.id)}>
+                  {o.name}<span className="muted">{o.card_label}</span>
+                </button>
+              ))}
+            </div>
             {(ctxMenu.model && !ctxMenu.model.options.length) && (
               <div className="ctx-menu-note">{t("还没有任何配置 —— 请前往「端配置」新建一条。")}</div>
             )}
+          </>
+        ) : ctxMenu.rename !== undefined ? (
+          <>
+            <div className="ctx-title">{t("重命名此对话")}</div>
+            <input className="ctx-input" autoFocus maxLength={80}
+                   value={ctxMenu.rename}
+                   onChange={(e) => setCtxMenu({ ...ctxMenu, rename: e.target.value })}
+                   onKeyDown={(e) => {
+                     // 中文输入法里按 Enter 是"上屏"，不是"提交"——
+                     //   不判 isComposing 的话，名字会只剩拼音那半截。
+                     if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                       renameThread(ctxMenu.t, ctxMenu.rename);
+                     }
+                   }} />
+            <button className="ctx-item"
+                    onClick={() => renameThread(ctxMenu.t, ctxMenu.rename)}>
+              <Check size={13} />{t("保存")}
+            </button>
           </>
         ) : (
           <>
             <div className="ctx-title">{ctxMenu.t.title || t("（没有用户消息）")}</div>
             <button className="ctx-item" onClick={() => openModelMenu(ctxMenu.t)}>
-              <Cpu size={13} />{t("用什么模型")}
+              <Cpu size={13} />{t("配置模型")}
+            </button>
+            <button className="ctx-item"
+                    onClick={() => setCtxMenu({ ...ctxMenu, rename: ctxMenu.t.title || "" })}>
+              <Pencil size={13} />{t("重命名此对话")}
             </button>
             <button className="ctx-item" onClick={() => setCtxMenu({ ...ctxMenu, confirm: true })}>
-              <Trash2 size={13} />{t("删除这段对话")}
+              <Trash2 size={13} />{t("删除此对话")}
             </button>
             {/* 行上右键也给一条「批量操作」—— 最自然的落点就是在某一行上右键；
                 空白处那条也留着。 */}
@@ -2977,8 +3140,12 @@ function AppInner({ client }) {
     <aside className="sidebar">
       {/* 左栏右缘那根拖动条：9px 摸得到、1px 看得见（样式见 `.side-resizer`）。 */}
       <div className={"side-resizer" + (resizing ? " on" : "")} title={t("拖动调整左栏宽度")} onPointerDown={startResize} />
-      <div className="brand"><img src={LOGO} /><b>Crannia</b></div>
-      <nav>{NAV.map(([key, label, Icon, badge]) => <button key={key} className={`nav ${page === key ? "active" : ""}`} onClick={() => nav(key, !!badge && badge === "未实现")}><Icon size={18} /><span>{t(label)}</span>{badge && <small>{t(badge)}</small>}</button>)}</nav>
+      <div className="brand"><img src={LOGO} /><b>Crannia</b>
+        <button className="side-toggle" title={t("收起侧边栏")} onClick={toggleSide}>
+          <PanelLeftClose size={17} />
+        </button>
+      </div>
+      <nav>{NAV.map(([key, label, Icon, badge, ico]) => <button key={key} className={`nav ${page === key ? "active" : ""}`} onClick={() => nav(key, !!badge && badge === "未实现")}><Icon size={ico || 18} /><span>{t(label)}</span>{badge && <small>{t(badge)}</small>}</button>)}</nav>
       {/* 侧栏「任务」列的是本通道的会话名册，
           点一条把它的尾部一页装载进聊天区（`openThread`）。
           这里只列不选 —— "选的是哪一条"由聊天区那条横幅说（单一真相）。 */}
@@ -2992,7 +3159,7 @@ function AppInner({ client }) {
                     key={g.id} title={g.name + "　" + t("右键可删除")}
                     onClick={() => openGroup(g)}
                     onContextMenu={(e) => openGroupChatCtx(e, g)}>
-              <Users size={14} />
+              <GroupsIcon size={14} />
               <span className="side-chat-name">{g.name}</span>
             </button>
           ))}
@@ -3091,11 +3258,16 @@ function AppInner({ client }) {
         <span className="app-ver" title={status?.version ? `Crannia v${status.version}` : t("版本号还没读到")}>
           {status?.version ? `v${status.version}` : "—"}
         </span>
-        <button className="settings-link" onClick={openSettings}><Settings2 size={14} />{t("设置")}</button>
+        <button className="settings-link" onClick={openSettings}><SettingsIcon size={14} />{t("设置")}</button>
       </footer>
     </aside>
     <main className="main">
-      <header><strong>{page === "chat" ? (empty ? t("新建任务") : t("当前任务")) : ({ skills: t(SKILLS_TITLE), schedules: t("定时任务"), groups: t("协作群聊"), endpoint: t("端配置") }[page])}</strong>
+      <header><div className="header-left">
+        {sideCollapsed ? (
+          <button className="round" title={t("展开侧边栏")} onClick={toggleSide}><PanelLeftOpen size={17} /></button>
+        ) : null}
+        <strong>{page === "chat" ? (empty ? t("新建任务") : t("当前任务")) : ({ skills: t(SKILLS_TITLE), schedules: t("定时任务"), groups: t("协作群聊"), endpoint: t("端配置") }[page])}</strong>
+      </div>
         {/* 后台任务 / 子代理两格。
             只在计数 > 0 时渲染 —— 它们是状态，没有就不画；
                与「上下文 —」那条相反（那一条是入口，没读数也必须留占位）。 */}
@@ -3114,8 +3286,11 @@ function AppInner({ client }) {
         <div className="header-right">{/* 顶栏那条常驻读数。
            它是唯一的入口，没读数时也必须渲染（文案是「上下文 —」而不是空）
            —— 空串 = 没有可点区域 = 面板在那段时间里根本进不去。 */}
+        {railCollapsed ? (
+          <button className="round" title={t("展开右边栏")} onClick={toggleRail}><PanelRightOpen size={17} /></button>
+        ) : null}
         <button className={"ctx-readout" + (readout.cls ? " " + readout.cls : "")}
-                title={t(readout.title)} onClick={toggleCtx}>{t(readout.text)}</button><span className={connected ? "online" : "offline"}><i />{connected ? (status?.framework_running ? t("就绪") : t("服务已连接")) : (everConnected ? t("服务未连接") : t("连接中…"))}</span>{status?.model && <em>{status.model_api_ready === false ? t("未配置") : status.model}</em>}<button className="round" onClick={openSettings}><Settings2 size={17} /></button></div></header>
+                title={t(readout.title)} onClick={toggleCtx}>{t(readout.text)}</button><span className={connected ? "online" : "offline"}><i />{connected ? (status?.framework_running ? t("就绪") : t("服务已连接")) : (everConnected ? t("服务未连接") : t("连接中…"))}</span>{status?.model && <em>{status.model_api_ready === false ? t("未配置") : status.model}</em>}<button className="round" onClick={openSettings}><SettingsIcon size={17} /></button></div></header>
 
       {/* ── 点顶栏那一行展开的会话构成面板。
           它是 `.main` 的子元素（不是 `header` 的）—— `header` 高 57px 且不定位，
@@ -3179,7 +3354,7 @@ function AppInner({ client }) {
                   {(() => { const h = chatGroup.members.find((m) => m.host);
                             return h ? t("只有主理人 {h.name} 看得见您说的话", { "h.name": h.name }) : t("多人聊天"); })()}
                 </span>
-                <button onClick={() => { setChatGroup(null); setGroupHist(null); setPage("groups"); }}>{t("← 群聊列表")}</button>
+                <button onClick={() => { setChatGroup(null); setGroupHist(null); setPage("groups"); }}>{t("群聊列表")}</button>
                 <button className="view-exit" onClick={leaveGroup}>{t("退出群聊")}</button>
               </div>
             ) : null}
@@ -3271,7 +3446,7 @@ function AppInner({ client }) {
                 <div className="group-welcome">
                   {/* 顶部一个圆形的群像图标，居中浮现；下面才是成员头像。 */}
                   <div className="group-welcome-emblem" aria-hidden="true">
-                    <Users size={40} strokeWidth={1.7} />
+                    <GroupsIcon size={40} />
                   </div>
                   <div className="group-welcome-members">
                     {(chatGroup.members || []).map((m) => (
@@ -3395,12 +3570,18 @@ function AppInner({ client }) {
             {/* `busy` 是全局的，但「正在整理…」那根条属于
                 正在跑的那一屏 —— 切到别的对话后它不该跟过来。 */}
             {/* 「回到底部」—— 只在用户自己往上翻时出现（不再贴底）。
-                用户往上翻时不要被强行拽回底部；这一颗是他自己回去的路。 */}
-            {!atBottom ? (
-              <button type="button" className="scroll-bottom" onClick={jumpToBottom}>
-                {t("回到底部")}
-              </button>
-            ) : null}
+                用户往上翻时不要被强行拽回底部；这一颗是他自己回去的路。
+                用户 2026-12-08：换成 `bg-down.svg` 那颗图标、悬浮在输入框顶上，
+                显隐用渐隐（常挂载 + `show` 类），不再"闪现开关"。
+                隐藏时 `aria-hidden` + `tabIndex=-1`，键盘不会停在看不见的按钮上。 */}
+            <button type="button"
+                    className={"scroll-bottom" + (atBottom ? "" : " show")}
+                    title={t("回到底部")} aria-label={t("回到底部")}
+                    aria-hidden={atBottom ? "true" : "false"}
+                    tabIndex={atBottom ? -1 : 0}
+                    onClick={jumpToBottom}>
+              <ScrollDownIcon size={22} />
+            </button>
             <Composer {...{ client, onSend: send, prefill, busy: busy && !liveElsewhere, mode, onMode: changeMode, effort, onEffort: changeEffort, connected, running: status?.framework_running, onStart: start, waiting: !!approval, retry: llmRetry, onCancel: stopTurn, onDismissError: () => setLlmRetry(null), compacting: compactState === "running", compactSince, compactFailed: compactState === "failed", compactNothing: compactState === "nothing", compactDone: compactState === "done", compactNotice: compactState === "notice", compactMessage, onDismissCompact: () => setCompactState(""), mentions: groupMode ? (chatGroup.members || []) : null, hideMode: !!chatGroup, takeover, onTakeover: toggleTakeover, apiReady: status ? status.model_api_ready : undefined, onGoEndpoint: () => nav("endpoint") }} />
             {empty ? (
               <>
@@ -3457,8 +3638,14 @@ function AppInner({ client }) {
                                      onGroupsChanged={(list) => setSideGroups(list || [])} />
         : <Stub title={(NAV.find((n) => n[0] === page) || [])[1] || "Crannia"} />}
     </main>
-    {/* 右缘那条竖排栏 = `.shell` 的第三列。 */}
-    <Rail open={drawer} onToggle={setDrawer}
+    {/* 终端 = `.shell` 的第三列（打开时）；右缘竖排栏永远是最后一列。 */}
+    {termOpen ? (
+      <TerminalPane onClose={() => setTermOpen(false)}
+                    onResizeStart={startTermResize} resizing={termResizing} />
+    ) : null}
+    {/* 右缘那条竖排栏 = `.shell` 的最后一列。 */}
+    <Rail open={drawer} onToggle={setDrawer} onCollapse={toggleRail}
+          terminalOpen={termOpen} onTerminal={() => setTermOpen((v) => !v)}
           traceEnabled={!!(status && status.trace_enabled)} />
     {approval && (approval.kind === "ask_user"
       ? <AskUser data={approval} answer={answer} />
@@ -3795,10 +3982,29 @@ function tailName(path) {
   return parts.length ? parts[parts.length - 1] : s;
 }
 
+/** 名册时间戳 → 毫秒数（排序用）。
+ *
+ * `last_at` 是后端给的文本（`"2026-11-30T12:34:56"`，本地时间）。
+ *   此前这里写成 `Number(last_at)` —— 对文本恒为 `NaN`、`|| 0` 后全是 0，
+ *   比较器等于恒 0：非活跃对话一直落回名册插入序（用户报的「滑到最后」）。
+ *   `Date.parse` 才认这个形状；认不出给 0（排最后，不猜）。
+ */
+function threadAt(v) {
+  const n = Date.parse(String(v || ""));
+  return Number.isFinite(n) ? n : 0;
+}
+
 function ThreadTree({ threads, viewing, openThread, openCtx, unread, queued, batch,
                       pinned, openGroupCtx }) {
   //: 展开状态：`dir -> bool`。没记过的组用默认（含当前那条，展开）。
   const [open, setOpen] = useState({});
+  //: 相对时间（「N 分钟前」）每分钟自己重算一次 ——
+  //:   列表不动时那个标签会停在旧值上，看起来像"刚刚"（标签在说谎）。
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => tick((x) => (x + 1) % 1000000), 60000);
+    return () => clearInterval(id);
+  }, []);
   //: 置顶的对话（先置顶的在前）—— 它们浮到最上面，不在各自的分组里重复出现。
   const pinnedThreads = (pinned && pinned.threads) || [];
   const pinnedG = (pinned && pinned.groups) || [];
@@ -3819,7 +4025,7 @@ function ThreadTree({ threads, viewing, openThread, openCtx, unread, queued, bat
       //:   （按插入序），而且它自己会打出编号表，两处各自自洽。
       const items = rawItems.slice().sort((a, b) =>
         (Number(!!b.is_current) - Number(!!a.is_current))
-        || ((Number(b.last_at) || 0) - (Number(a.last_at) || 0)));
+        || (threadAt(b.last_at) - threadAt(a.last_at)));
       out.push({
         dir, items,
         //: 整组都没选过目录，这组就是「默认工作区」。
@@ -3827,7 +4033,7 @@ function ThreadTree({ threads, viewing, openThread, openCtx, unread, queued, bat
         //:   默认那个目录时两者路径相同而语义不同（界面要说得出差别）。
         isDefault: !items.some((x) => x.workspace && x.workspace.is_set),
         containsCurrent: items.some((x) => x.is_current),
-        lastAt: items.reduce((m, x) => Math.max(m, Number(x.last_at) || 0), 0),
+        lastAt: items.reduce((m, x) => Math.max(m, threadAt(x.last_at)), 0),
       });
     }
     // 置顶的对话要浮到最上面，从各自那一组里摘掉（不许同时出现在两处）。
@@ -3843,7 +4049,7 @@ function ThreadTree({ threads, viewing, openThread, openCtx, unread, queued, bat
     for (const g of out) {
       if (g.isDefault) {
         for (const th of g.items) {
-          entries.push({ kind: "thread", th, at: Number(th.last_at) || 0 });
+          entries.push({ kind: "thread", th, at: threadAt(th.last_at) });
         }
       } else if (g.items.length) {
         entries.push({ kind: "group", g, at: g.lastAt });
@@ -3865,50 +4071,63 @@ function ThreadTree({ threads, viewing, openThread, openCtx, unread, queued, bat
     return entries;
   }, [threads, pinned]);
 
+  /** 条目第二行那句「多久以前」—— 认不出 / 空线程，不给那一行。 */
+  const whenOf = (th) => {
+    const r = relativeSince(th.last_at);
+    if (!r) return "";
+    if (r.unit === "now") return t("刚刚");
+    if (r.unit === "min") return t("{n} 分钟前", { n: r.n });
+    if (r.unit === "hour") return t("{n} 小时前", { n: r.n });
+    return t("{n} 天前", { n: r.n });
+  };
+
   const rowOf = (th) => (
     <button key={th.storage_id}
             className={"thread-row"
                        + (viewing && viewing.storage_id === th.storage_id ? " on" : "")
                        + (batch && batch.sel[th.storage_id] ? " picked" : "")}
             // 批量态下"勾没勾上"用整行高亮 + 左侧色条表示（不塞勾选框）——
-            //   `.thread-row` 是纵向 flex（标题 / 计数各占一行），
+            //   `.thread-row` 是纵向 flex（标题行 / 排队状态各占一行），
             //   插一个图标进去会被挤成第三行。
             title={(th.title || t("（没有用户消息）")) + "　" + t("右键可删除")}
             onClick={() => openThread(th)}
             onContextMenu={(e) => openCtx(e, th)}>
-      {/* 置顶标放在标题那一行里面（`<b>` 里）—— 同上的理由：
-          放到 `<b>` 外面会变成又一行。 */}
-      <b>{pinnedThreads.indexOf(th.storage_id) >= 0 ? <Pin size={11} className="pin-mark" /> : null}
-        {th.title || t("（没有用户消息）")}</b>
-      {/* 两格会话级状态，都在这一行上。
-          「排队中」= 黄。
-          红点 = "这一段跑完了、而你那一刻不是在它上面"。 */}
+      {/* 标题那一行：置顶钉 → 未读红点 → 标题 →「当前」。
+          红点放在整条的前面（新消息的红点出现在条目前面，
+          有钉子时排在钉子后面）；「当前」在最后，`flex:0 0 auto`
+          保证侧栏变窄时它不会被标题压掉、也不会跟着滚动消失。 */}
+      <span className="thread-row-head">
+        {pinnedThreads.indexOf(th.storage_id) >= 0
+          ? <Pin size={11} className="pin-mark" /> : null}
+        {unread && unread[th.storage_id]
+          ? <i className="row-unread" title={t("有新回复")} />
+          : null}
+        <b>{th.title || t("（没有用户消息）")}</b>
+        {th.is_current ? <i className="row-current">{t("当前")}</i> : null}
+      </span>
+      {whenOf(th) ? <small className="row-when">{whenOf(th)}</small> : null}
       {queued && queued[th.storage_id]
         ? <i className="row-queued" title={t("排在前序任务后面，还没开始")}>{t("排队中")}</i>
         : null}
-      {unread && unread[th.storage_id]
-        ? <i className="row-unread" title={t("有新回复")} />
-        : null}
-      <small>{t("{n} 轮", { n: th.turn_count })}{th.is_current ? " " + t("· 当前") : ""}</small>
     </button>
   );
 
   //: 置顶的那几段真的存在于名册里才知道怎么画（置顶表里可能留着
   //:   一段已经被删掉的 id —— 那一条就是空壳，直接不画）。
   //:   （同族：`stars` 那条"源没了，条目消失"是结构保证的，这里靠这一次过滤。）
+  //: 多个置顶按活跃程度排（`last_at` 越新越靠前；当前那一段优先）——
+  //:   不按置顶先后、也不许落回下面。
   const pinnedItems = visibleThreads(
-    pinnedThreads.map((sid) => threads.find((t) => t.storage_id === sid)));
+    pinnedThreads.map((sid) => threads.find((t) => t.storage_id === sid)))
+    .sort((a, b) =>
+      (Number(!!b.is_current) - Number(!!a.is_current))
+      || (threadAt(b.last_at) - threadAt(a.last_at)));
 
   return (
     <div className="thread-tree">
-      {/* 置顶区：最上面、平铺 ——
-          它们已经从各自那一组里摘走了（见上面的 `filter`），不会出现两次。 */}
-      {pinnedItems.length ? (
-        <div className="thread-group pinned-block">
-          <div className="pin-head"><Pin size={12} />{t("置顶")}</div>
-          {pinnedItems.map(rowOf)}
-        </div>
-      ) : null}
+      {/* 置顶的对话：直接铺在最上面，不单独画「置顶」集合 ——
+          区别只在前面那颗橙色钉子（它们已从各自那一组里摘走，见上面的 filter）。 */}
+      {pinnedItems.map(rowOf)}
       {entries.map((e) => {
         // 散装对话：没选过目录的那几段各自占一行，直接铺在时间线上
         //   （不画"默认工作区"组头 —— 那会凭空多一层）。
@@ -3955,6 +4174,11 @@ function ThreadTree({ threads, viewing, openThread, openCtx, unread, queued, bat
  */
 function Settings({ settings, settingsError, onReload, close, connected, client,
                     notify, onReplayOnboarding }) {
+  //: 关闭要"先播退场、再卸载"（用户：设置页开关不要闪现）。
+  //:   所有关闭路径（点遮罩 / X / 完成）都走 `requestClose`。
+  //:   `onboarding_replay` 那支仍调裸 `close()` —— 它紧接着要开另一层浮窗，
+  //:   等 160ms 会变成两层叠着。
+  const { closing, requestClose } = useModalClose(close);
   //: `client` 必须由父组件传进来。
   //:   这一格会调 `client.call("/api/allowlist")`；如果 props 里没有 `client`
   //:   所以`ReferenceError: client is not defined`
@@ -4045,6 +4269,30 @@ function Settings({ settings, settingsError, onReload, close, connected, client,
       ...(typeof localStorage === "undefined" ? {} : loadTheme(localStorage, mode)),
     };
   });
+
+  //: 跟随系统时，系统换主题（或壳改 `themeSource`）会让这条 media query 变 ——
+  //:   面板里那六个色块要跟着解析到新的一档。
+  //:   修前只有 App 那一层重绘：应用变深了、设置页的色块还显示浅色那一套
+  //:   （用户 2026-12-08 报的 bug 的一半）。
+  useEffect(() => {
+    if (themeMode !== "system") return undefined;
+    const mql = typeof matchMedia === "function"
+      ? matchMedia("(prefers-color-scheme: dark)") : null;
+    if (!mql || typeof mql.addEventListener !== "function") return undefined;
+    const onChange = () => {
+      const resolved = resolveMode("system", mql);
+      setResolvedTheme(resolved);
+      applyThemeMode(resolved);
+      if (typeof localStorage === "undefined") return;
+      const colors = loadTheme(localStorage, resolved);
+      setTheme({ ...defaultsFor(resolved), ...colors });
+      applyTheme(colors, document, resolved);
+    };
+    mql.addEventListener("change", onChange);
+    return () => {
+      try { mql.removeEventListener("change", onChange); } catch { /* 老实现 */ }
+    };
+  }, [themeMode]);
 
   useEffect(() => {
     let alive = true;
@@ -4539,20 +4787,50 @@ function Settings({ settings, settingsError, onReload, close, connected, client,
     notify(t("已恢复默认配色。"));
   }
 
-  /** 换主题模式（浅色 / 深色 / 跟随系统）—— 当场生效，存 GUI 自己的 localStorage。 */
+  /** 换主题模式（浅色 / 深色 / 跟随系统）—— 当场生效，存 GUI 自己的 localStorage。
+   *
+   *  顺序是承重的：先告诉壳，再解析。Electron 的
+   *  `prefers-color-scheme` 跟着 `nativeTheme.themeSource` 走 ——
+   *  上一档是「浅色」时它被钉在 light，先解析的话「跟随系统」会被算成 light
+   *  （系统明明是深色），然后壳才改成 system，而没有人再解析一次。
+   *  用户 2026-12-08 报的 bug 就是这个。
+   */
   function themeModePick(mode) {
     setThemeMode(mode);
     if (typeof localStorage === "undefined") return;
     saveMode(mode, localStorage);
+    try { window.crannia?.setThemeMode?.(mode); } catch { /* 浏览器调试里没有壳 */ }
+
+    const applyResolved = () => {
+      const mql = typeof matchMedia === "function"
+        ? matchMedia("(prefers-color-scheme: dark)") : null;
+      const resolved = resolveMode(mode, mql);
+      setResolvedTheme(resolved);
+      applyThemeMode(resolved);
+      const colors = loadTheme(localStorage, resolved);
+      setTheme({ ...defaultsFor(resolved), ...colors });
+      applyTheme(colors, document, resolved);
+    };
+
+    if (mode !== "system") { applyResolved(); return; }
+
+    //: 跟随系统：壳改 `themeSource` 是异步的（IPC → 主进程 → media query）。
+    //:   等那一次 change；系统本来就在这一档（不会触发 change）时用短超时兜底。
     const mql = typeof matchMedia === "function"
       ? matchMedia("(prefers-color-scheme: dark)") : null;
-    const resolved = resolveMode(mode, mql);
-    setResolvedTheme(resolved);
-    applyThemeMode(resolved);
-    const colors = loadTheme(localStorage, resolved);
-    setTheme({ ...defaultsFor(resolved), ...colors });
-    applyTheme(colors, document, resolved);
-    try { window.crannia?.setThemeMode?.(mode); } catch { /* 同上 */ }
+    if (!mql || typeof mql.addEventListener !== "function") {
+      setTimeout(applyResolved, 30);
+      return;
+    }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      try { mql.removeEventListener("change", finish); } catch { /* 老实现 */ }
+      applyResolved();
+    };
+    mql.addEventListener("change", finish);
+    setTimeout(finish, 80);
   }
 
   function cell(row) {
@@ -4588,13 +4866,23 @@ function Settings({ settings, settingsError, onReload, close, connected, client,
               上拉框与「工作模式 / 模型强度」那一排同一个组件（`UpPicker`）。 */}
           <div className="theme-mode">
             <span>{t("主题")}</span>
-            <UpPicker fixed name="theme-mode" label={t("主题")}
-                      options={THEME_MODES.map((m) => ({ key: m.key, label: t(m.label) }))}
-                      value={themeMode}
-                      open={openPicker === "theme-mode"}
-                      onToggle={(o) => setOpenPicker(o ? "theme-mode" : "")}
-                      onPick={(mode) => themeModePick(mode)}
-                      disabled={busy} />
+            {/*: 三颗按钮（太阳 / 月亮 / 电脑），不要下拉 —— 只有三个值，
+                下拉要点两下才看得到全部候选；按钮一眼全见（用户 2026-12-08）。 */}
+            <div className="theme-modes" role="group" aria-label={t("主题")}>
+              {THEME_MODES.map((m) => {
+                const Icon = THEME_MODE_ICONS[m.key];
+                const on = themeMode === m.key;
+                return (
+                  <button key={m.key} type="button"
+                          className={"theme-mode-btn" + (on ? " on" : "")}
+                          title={t(m.label)} aria-label={t(m.label)}
+                          aria-pressed={on} disabled={busy}
+                          onClick={() => themeModePick(m.key)}>
+                    {Icon ? <Icon size={16} /> : null}
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <div className="theme-grid">
             {AXES.map((a) => (
@@ -4834,7 +5122,8 @@ function Settings({ settings, settingsError, onReload, close, connected, client,
   const editItems = editRow ? itemsOf(editRow) : [];
 
   return (
-    <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+    <div className={"backdrop" + (closing ? " closing" : "")}
+         onMouseDown={(e) => e.target === e.currentTarget && requestClose()}>
       {editRow ? (
         <section className="settings mem-shell">
           <ListEditor row={editRow} items={editItems} busy={busy} connected={connected}
@@ -4893,15 +5182,21 @@ function Settings({ settings, settingsError, onReload, close, connected, client,
       <section className="settings">
         <aside>
           <h2>{t("设置")}</h2>
-          {SECTIONS.map((s) => (
-            <button key={s.id} className={"set-tab" + (s.id === col ? " on" : "")}
-                    onClick={() => setCol(s.id)}>{t(s.label)}</button>
-          ))}
+          {SECTIONS.map((s) => {
+            const SectionIcon = SECTION_ICONS[s.id];
+            return (
+              <button key={s.id} className={"set-tab" + (s.id === col ? " on" : "")}
+                      onClick={() => setCol(s.id)}>
+                {SectionIcon ? <SectionIcon size={17} /> : null}
+                {t(s.label)}
+              </button>
+            );
+          })}
         </aside>
         <div>
           <div className="settings-head">
             <div><small>CRANNIA</small><h2>{t((SECTIONS.find((s) => s.id === col) || {}).label)}</h2></div>
-            <button className="round" onClick={close}><X size={18} /></button>
+            <button className="round" onClick={requestClose}><X size={18} /></button>
           </div>
           {col === "chat" ? (
             <div className="set-row">
@@ -4930,8 +5225,8 @@ function Settings({ settings, settingsError, onReload, close, connected, client,
                 句间空格没法放进译文（`i18n_apply` 会 strip），只能要么加在代码里
                 （中文就多两个空格），要么合成一句。这里取后者；
                 代价是中间那段的 `<b>` 没了（强调让位给"一处一个键"）。 */}
-            <span>{t("设置通过 Crannia 本地服务保存；带「默认」二字的只对新对话生效（当前对话用 /mode、/effort 改）。")}</span>
-            <button onClick={close}>{t("完成")}</button>
+            <span>{t("设置通过 Crannia 本地服务保存；属于默认条目的配置仅对新对话生效（当前对话使用 /mode、/effort 以更改）。")}</span>
+            <button onClick={requestClose}>{t("完成")}</button>
           </footer>
         </div>
       </section>

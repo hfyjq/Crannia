@@ -235,71 +235,6 @@ tools:
           description: "Path to the PDF file. If relative, resolved under workspace/"
       required: ["file_path"]
 
-  - name: merge_pdfs
-    permission: write
-    destructive: false
-    description: >
-      合并 PDF：把多个 PDF 文件按顺序拼接成一份新 PDF。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_paths:
-          type: array
-          items:
-            type: string
-          description: "List of PDF file paths to merge, in order. Relative paths resolved under workspace/."
-        output_name:
-          type: string
-          default: "merged.pdf"
-          description: "Output filename (default: merged.pdf)"
-      required: ["file_paths"]
-
-  - name: split_pdf
-    permission: write
-    destructive: false
-    description: >
-      拆分 PDF：每 N 页切成一个文件，输出到 workspace/。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: "Path to the PDF file to split"
-        pages_per_file:
-          type: integer
-          default: 1
-          minimum: 1
-          description: "Number of pages per output file (default: 1 per file)"
-        output_pattern:
-          type: string
-          description: "Custom filename pattern. Use {n} for sequential number. Default: '{stem}_part{n}.pdf'"
-      required: ["file_path"]
-
-  - name: extract_pages
-    permission: write
-    destructive: false
-    description: >
-      从 PDF 提取指定页，生成一份新的 PDF（页码 1 基）。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: "Path to the source PDF file"
-        pages:
-          type: array
-          items:
-            type: integer
-            minimum: 1
-          description: "List of page numbers to extract (1-indexed)"
-        output_name:
-          type: string
-          description: "Output filename (default: '{stem}_extracted.pdf')"
-      required: ["file_path", "pages"]
-
   - name: copy_to_workspace
     permission: write
     destructive: false
@@ -383,29 +318,110 @@ tools:
   # 描述一律中文：模型的检索词是中文，而 `search_tools` 的打分里
   #   "描述命中"与"中文面命中"各只给 +2，英文描述在中文查询下永远是 0 分
   #   （工具在，但搜不到，等于不在）。
-  # 名字尽量落在既有打分面上（`merge_`/`extract_`/`convert_` 这些前缀已经在
-  #   `bus/registry.py` 的读写档与 `core/activity.py` 的前缀兜底里）。
+  #
+  # v0.11.1159：十一件基础操作并成两个按 `op` 派发的入口
+  #   （`pdf_edit` / `image_edit`）—— 各自的核心是 pypdf / PIL 的一两行
+  #   API，分开占工具面换来的是索引行、检索竞争和维护面。
+  #   `pdf_info` 是纯读，单独留着（并进来会让计划模式读不了 PDF 信息）。
+  #   描述里保留每个动作的中文词面：模型搜的是"合并 / 拆分 / 旋转 / 压缩"。
 
-  - name: images_to_pdf
+  - name: pdf_edit
     permission: write
     destructive: false
     description: >
-      图片转 PDF：把多张图片（扫描件、照片）按给定顺序合成 PDF。
-      支持 png/jpg/jpeg/bmp/gif/webp/tif。
+      PDF 编辑（op 选动作）：merge 合并多个 PDF（按给的顺序）·
+      split 每 N 页拆成多个文件 · extract 提取指定页成新 PDF ·
+      reorder 重排页序（不列出的页丢弃，列两次即复制）·
+      rotate 旋转页面（90/180/270 顺时针，扫描件转正）·
+      compress 压缩 PDF（无损：去重对象、压缩流）·
+      images_to_pdf 把多张图片（扫描件、照片）按顺序合成 PDF。
+      只看信息（页数 / 大小 / 标题 / 是否加密 / 书签）用 pdf_info。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
       properties:
+        op:
+          type: string
+          enum: ["merge", "split", "extract", "reorder", "rotate", "compress", "images_to_pdf"]
+          description: "要做的动作"
+        file_path:
+          type: string
+          description: "源 PDF 路径（merge / images_to_pdf 之外的 op 都要）。相对路径在 workspace/ 下解析"
         file_paths:
           type: array
           items:
             type: string
-          description: "图片路径列表，**按这个顺序**成为 PDF 的页序。相对路径在 workspace/ 下解析。"
+          description: "文件路径列表：merge 时是要合并的 PDF；images_to_pdf 时是图片（按这个顺序成为页序）。相对路径在 workspace/ 下解析"
+        pages:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+          description: "1 基页码：extract / reorder 必填（reorder 用它当新的页序）；rotate 不传 = 全部页"
+        angle:
+          type: integer
+          enum: [90, 180, 270]
+          default: 90
+          description: "rotate 用的顺时针角度（增量）"
+        pages_per_file:
+          type: integer
+          default: 1
+          minimum: 1
+          description: "split：每个输出文件多少页"
+        output_pattern:
+          type: string
+          description: "split：输出文件名模式，用 {n} 表示序号（默认 '{stem}_part{n}.pdf'）"
         output_name:
           type: string
-          default: "images.pdf"
-          description: "输出 PDF 文件名（落到 workspace/）"
-      required: ["file_paths"]
+          description: "输出文件名（默认按 op 生成：merged.pdf / images.pdf / '<原名>_rotated.pdf' 等）"
+      required: ["op"]
+
+  - name: image_edit
+    permission: write
+    destructive: false
+    description: >
+      图片编辑（op 选动作）：compress 压缩图片（可同时限宽；png 无损优化，
+      jpg/webp 可指定质量）· resize 缩放（只给宽或高时等比，两个都给则拉伸）·
+      convert 转换格式（png/jpg/webp/bmp/tiff，转 jpg/bmp 时透明区填白）·
+      rotate 旋转（正数逆时针，90/270 度撑开画布不裁边角）。
+    inputSchema:
+      $schema: "https://json-schema.org/draft/2020-12/schema"
+      type: object
+      properties:
+        op:
+          type: string
+          enum: ["compress", "resize", "convert", "rotate"]
+          description: "要做的动作"
+        file_path:
+          type: string
+          description: "源图片路径"
+        quality:
+          type: integer
+          default: 80
+          description: "compress：1-95，仅 jpg/webp 有效"
+        max_width:
+          type: integer
+          default: 0
+          description: "compress：大于 0 时先等比缩到这个宽度"
+        width:
+          type: integer
+          description: "resize：目标宽度（像素）"
+        height:
+          type: integer
+          description: "resize：目标高度（像素）"
+        target_format:
+          type: string
+          enum: ["png", "jpg", "jpeg", "webp", "bmp", "tiff"]
+          default: "png"
+          description: "convert：目标格式"
+        angle:
+          type: integer
+          default: 90
+          description: "rotate：旋转角度（增量；取 360 的倍数会被拒绝）"
+        output_name:
+          type: string
+          description: "输出文件名（默认按 op 生成，如 '<原名>_compressed.<扩展名>'）"
+      required: ["op"]
 
   - name: pdf_to_images
     permission: write
@@ -438,58 +454,6 @@ tools:
           type: string
           description: "输出文件名前缀（默认用源文件名）"
       required: ["file_path"]
-
-  - name: rotate_pdf_pages
-    permission: write
-    destructive: false
-    description: >
-      旋转 PDF 页面（扫描件方向不正时用）：角度 90/180/270，顺时针。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: "源 PDF 路径"
-        angle:
-          type: integer
-          enum: [90, 180, 270]
-          default: 90
-          description: "顺时针旋转角度（增量）"
-        pages:
-          type: array
-          items:
-            type: integer
-            minimum: 1
-          description: "要旋转的页码（**1 基**）。不传 = 全部页。"
-        output_name:
-          type: string
-          description: "输出文件名（默认 '<原名>_rotated.pdf'）"
-      required: ["file_path"]
-
-  - name: reorder_pdf_pages
-    permission: write
-    destructive: false
-    description: >
-      重排 PDF 页序：按给定页码顺序重排（页码 1 基）。
-      不列出的页即丢弃，列两次即复制。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: "源 PDF 路径"
-        pages:
-          type: array
-          items:
-            type: integer
-            minimum: 1
-          description: "新的页序（1 基）。例：[3,1,2] 把第 3 页提到最前。"
-        output_name:
-          type: string
-          description: "输出文件名（默认 '<原名>_reordered.pdf'）"
-      required: ["file_path", "pages"]
 
   - name: pdf_watermark
     permission: write
@@ -527,23 +491,6 @@ tools:
           description: "输出文件名（默认 '<原名>_watermarked.pdf'）"
       required: ["file_path", "text"]
 
-  - name: compress_pdf
-    permission: write
-    destructive: false
-    description: >
-      压缩 PDF 文件（无损：去重对象、压缩流、清理结构，不重采样图片）。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: "源 PDF 路径"
-        output_name:
-          type: string
-          description: "输出文件名（默认 '<原名>_compressed.pdf'）"
-      required: ["file_path"]
-
   - name: encrypt_pdf
     permission: write
     destructive: false
@@ -575,93 +522,23 @@ tools:
           description: "输出文件名（默认 '<原名>_encrypted.pdf'）"
       required: ["file_path", "user_password"]
 
-  - name: compress_image
+  - name: extract_archive
     permission: write
     destructive: false
     description: >
-      压缩图片文件（可同时限宽）：png 无损优化，jpg/webp 可指定质量。
+      [WRITE] 解压工作区中的压缩包（.zip / .7z / .rar）到工作区。
+      解压后的文件统一放在 workspace/<压缩包名>/ 文件夹下，保持内部目录结构。
+      仅允许解压工作区目录内的压缩包。如果压缩包在跨区位置，请先用 copy_to_workspace 复制到工作区。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
       properties:
         file_path:
           type: string
-          description: "源图片路径"
-        quality:
-          type: integer
-          default: 80
-          description: "1-95，仅 jpg/webp 有效"
-        max_width:
-          type: integer
-          default: 0
-          description: "大于 0 时先等比缩到这个宽度"
-        output_name:
-          type: string
-          description: "输出文件名（默认 '<原名>_compressed.<原扩展名>'）"
+          description: "压缩包路径。必须位于工作区目录下。"
       required: ["file_path"]
 
-  - name: resize_image
-    permission: write
-    destructive: false
-    description: >
-      缩放图片：只给宽度或高度时等比缩放，两个都给则拉伸到该尺寸。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: "源图片路径"
-        width:
-          type: integer
-          description: "目标宽度（像素）"
-        height:
-          type: integer
-          description: "目标高度（像素）"
-        output_name:
-          type: string
-          description: "输出文件名（默认 '<原名>_<宽>x<高>.<扩展名>'）"
-      required: ["file_path"]
-
-  - name: convert_image_format
-    permission: write
-    destructive: false
-    description: >
-      转换图片格式（png/jpg/webp/bmp/tiff）；转 jpg/bmp 时透明区填白。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: "源图片路径"
-        target_format:
-          type: string
-          enum: ["png", "jpg", "jpeg", "webp", "bmp", "tiff"]
-          default: "png"
-          description: "目标格式"
-        output_name:
-          type: string
-          description: "输出文件名（默认 '<原名>.<目标扩展名>'）"
-      required: ["file_path", "target_format"]
-
-  - name: rotate_image
-    permission: write
-    destructive: false
-    description: >
-      旋转图片（正数逆时针），90/270 度会撑开画布不裁边角。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: "源图片路径"
-        angle:
-          type: integer
-          default: 90
-          description: "旋转角度（增量；取 360 的倍数会被拒绝）"
-        output_name:
-          type: string
-          description: "输出文件名（默认 '<原名>_rot<角度>.<扩展名>'）"
-      required: ["file_path"]
+  # ==================================================================
+  # 2026-09-29 新增：Excel 收尾三件 + Word 表格行列增删四件
+  # （用户点名的办公工具批；描述一律**中文** —— 见 file_parser 里那段同款说明）
+  # ==================================================================

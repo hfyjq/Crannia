@@ -61,3 +61,24 @@ export function visibleThreads(list) {
   }
   return out;
 }
+
+/** 距上一次说话多久：`{unit, n}` —— `unit` = "now" | "min" | "hour" | "day"。
+ *
+ * 文案在渲染层按语言拼（`t("{n} 分钟前", { n })`），这里只给量级 ——
+ *   判据一处、边界由 node 自检钉住。
+ * `at` 是后端给的文本时间戳（本地时间）；认不出给 `null`；
+ *   未来时间（时钟偏了）当成 `now`，不显示负数。
+ * 超过 30 天一律按「30 天前」封顶（用户口径：再往上就没有信息量了，
+ *   不显示「45 天前」这种越来越大的数）。
+ */
+export function relativeSince(at, now = Date.now()) {
+  const ms = Date.parse(String(at || ""));
+  if (!Number.isFinite(ms)) return null;
+  const mins = Math.floor((Number(now) - ms) / 60000);
+  if (!Number.isFinite(mins)) return null;
+  if (mins < 1) return { unit: "now", n: 0 };
+  if (mins < 60) return { unit: "min", n: mins };
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return { unit: "hour", n: hours };
+  return { unit: "day", n: Math.min(Math.floor(hours / 24), 30) };
+}

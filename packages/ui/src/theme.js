@@ -45,9 +45,9 @@ export const AXES = [
  *  `scripts/derive_dark_palette.py::DARK_AXES` 是另一处来源，两处一起改。
  */
 export const DARK_DEFAULTS = {
-  sideBg: "#17181a",
+  sideBg: "#1f1f1f",
   sideFg: "#cfd2d4",
-  appBg: "#0f1011",
+  appBg: "#191919",
   boxBg: "#191a1c",
   boxFg: "#e6e7e8",
   select: "#2e3238",

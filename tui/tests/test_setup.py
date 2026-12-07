@@ -391,7 +391,7 @@ def test_failed_probe_does_not_claim_confirmation() -> None:
 
 
 def test_card_labels_follow_the_interface_language() -> None:
-    """四张带中文的卡（火山引擎 / 腾讯混元 / Ollama（本地）/ 其他）要跟着界面语言走。
+    """四张带中文的卡（火山引擎 / 腾讯混元 / 本地/ 其他）要跟着界面语言走。
 
     卡名来自后端 `model_configs.CARDS`，界面不抄一份 —— 所以漏翻时屏幕上就是
     中文混在英文里，正是这一条要钉住的形态。品牌名（GPT / Claude）查不到译文，

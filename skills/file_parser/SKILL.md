@@ -4,7 +4,7 @@ description: Parse PDF and TXT files with streaming chunking and BM25 retrieval.
 metadata:
   kind: skill
   loader: manifest.yaml
-  tools: parse_pdf, parse_txt, search_chunks, summarize_document, pdf_info, merge_pdfs, split_pdf, extract_pages
+  tools: parse_pdf, read_pdf_pages, parse_txt, parse_csv, search_chunks, summarize_document, pdf_info, pdf_edit, image_edit, pdf_to_images, pdf_watermark, encrypt_pdf, list_workspace_files, request_cross_zone_search, copy_to_workspace, delete_files, deliver_file, extract_archive
   mcp_note: >
     Directory name is file_parser (underscore) for Python import compatibility.
     SKILL.md name uses file-parser (hyphen) per agentskills.io standard.
@@ -44,17 +44,19 @@ Extract PDF metadata and structure without parsing text content. Returns page co
 file size, title, author, creation date, encryption status, and table of contents
 (bookmarks/outline). Use to decide whether a PDF needs parsing.
 
-### merge_pdfs
-Merge multiple PDF files into one. Files are combined in the order provided.
-All inputs must be valid, accessible PDFs. Output saved to `workspace/`.
+### pdf_edit
+Edit a PDF by `op`: `merge` (combine PDFs in the given order) · `split`
+(N pages per output file) · `extract` (pull 1-indexed pages into a new PDF;
+duplicates allowed) · `reorder` (new page order; unlisted pages are dropped,
+listing a page twice copies it) · `rotate` (90/180/270 clockwise, incremental) ·
+`compress` (lossless: dedupe objects, compress streams) · `images_to_pdf`
+(combine images into one PDF, in the given order). Output goes to `workspace/`.
 
-### split_pdf
-Split a PDF into multiple files, each containing N pages (default: 1 page per file).
-Output files named `{name}_part{n}.pdf`.
-
-### extract_pages
-Extract specific pages (1-indexed) from a PDF into a new file. Duplicate page
-numbers allowed — each occurrence copies that page.
+### image_edit
+Edit an image by `op`: `compress` (re-encode; optional max width) · `resize`
+(one dimension scales proportionally, both stretch) · `convert`
+(png/jpg/webp/bmp/tiff; transparency is flattened to white for jpg/bmp) ·
+`rotate` (positive is counter-clockwise; 90/270 expands the canvas).
 
 ## Notes
 - File path resolution: bare filenames are auto-resolved under `workspace/`

@@ -108,7 +108,10 @@ def test_capability_table_decides_when_nothing_is_declared():
     check("能力表有 image 的模型判成能看图",
           vision.can_see is True and vision.confirmed is True,
           "%s" % ((vision.can_see, vision.confirmed),))
-    blind = VB.resolve(provider="deepseek", model="deepseek-chat")
+    #: 2026-12-07 刷表后 deepseek-chat 不在表里了（deepseek 家只剩 4 条），
+    #:   而"读不到"是 fail-open —— 那是另一条判据，不是这条。
+    #:   文本样本改用 embedding：它天然只收文本，不会因为刷表长出 image。
+    blind = VB.resolve(provider="openai", model="text-embedding-3-small")
     check("能力表只有 text 的模型判成看不见图",
           blind.can_see is False and blind.confirmed is True,
           "%s" % ((blind.can_see, blind.confirmed),))

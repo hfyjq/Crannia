@@ -6,7 +6,7 @@
 |---|---|---|
 | `settings` | ✅ | `data/settings.json` 里可搬运的偏好（= 出厂基准 ∪ 当前，去掉本地项与派生值） |
 | `allowlist` | ✅ | `data/allowlist.json` 的四份名单 |
-| `model_configs` | ✅ | 端配置账本（配置名 / 模型名 / 地址）—— 不含 api |
+| `model_configs` | ✅ | 端配置账本（配置名 / 模型名 / 地址 / 计费方式）—— 不含 api 与请求头 |
 | `gui` | ✅（前端填） | 四个外观键（`lv.colors` / `lv.colors.dark` / `lv.theme` / `lv.sideW`）。后端只搬运、不解释 |
 | `enc` | 勾选才有 | 凭据（`.env` / 账本 api / `skill_configs` / `web_token` / 各家的令牌文件），AES-GCM + scrypt |
 
@@ -246,7 +246,13 @@ def build_bundle(current: Optional[dict] = None, *, include_credentials: bool = 
         "settings": exportable_settings(cur),
         "allowlist": {k: list(_AL.list_for(k)) for k in _AL.KINDS},
         "model_configs": {
-            "configs": ledger.get("configs") or {},
+            #: 请求头可能带凭据（`x-api-key` 一类）—— 与 `api` 同一条判据：
+            #:   导出包不带。导入之后需要重新填。
+            "configs": {
+                str(cid): {k: v for k, v in dict(entry).items()
+                           if k != "headers"}
+                for cid, entry in (ledger.get("configs") or {}).items()
+            },
             "default": ledger.get("default") or "",
         },
         "gui": dict(gui or {}),

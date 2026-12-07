@@ -228,42 +228,6 @@ def get_document_text(file_path: str) -> dict:
         return {"success": False, "error": f"提取文本失败: {type(e).__name__}: {e}"}
 
 
-def get_document_outline(file_path: str) -> dict:
-    """Get heading structure of a Word document."""
-    path = _resolve_path(file_path, "read")
-    path = Path(_ensure_docx(str(path)))
-    if not path.exists():
-        return {"success": False, "error": f"文档不存在: {path}"}
-
-    try:
-        doc = Document(str(path))
-        outline = []
-        for i, p in enumerate(doc.paragraphs):
-            if p.style and p.style.name.startswith("Heading "):
-                try:
-                    level = int(p.style.name.split(" ")[1])
-                except (ValueError, IndexError):
-                    level = 1
-                outline.append({"level": level, "text": p.text, "paragraph_index": i})
-        return {"success": True, "headings": outline, "total": len(outline)}
-    except Exception as e:
-        return {"success": False, "error": f"提取大纲失败: {type(e).__name__}: {e}"}
-
-
-def list_available_documents(directory: str = ".") -> dict:
-    """List all .docx files in a directory."""
-    try:
-        d = Path(directory)
-        if not d.exists():
-            # 默认目录走唯一口径（不写字面量 `workspace`）
-            d = primary_output_dir()
-        docx_files = sorted(d.glob("*.docx"))
-        files = [{"name": f.name, "size_kb": round(f.stat().st_size / 1024, 1)} for f in docx_files]
-        return {"success": True, "directory": str(d), "count": len(files), "files": files}
-    except Exception as e:
-        return {"success": False, "error": f"列出文档失败: {type(e).__name__}: {e}"}
-
-
 def copy_document(source_file: str, destination_file: Optional[str] = None) -> dict:
     """Create a copy of a Word document."""
     src = _resolve_path(source_file, "read")
@@ -1087,37 +1051,15 @@ def merge_table_cells(
         return {"success": False, "error": f"合并单元格失败: {type(e).__name__}: {e}"}
 
 
-def merge_table_cells_horizontal(
-    file_path: str,
-    table_index: int,
-    row_index: int,
-    start_col: int,
-    end_col: int,
-) -> dict:
-    """Merge cells horizontally in a single row."""
-    return merge_table_cells(file_path, table_index, row_index, start_col, row_index, end_col)
-
-
-def merge_table_cells_vertical(
-    file_path: str,
-    table_index: int,
-    col_index: int,
-    start_row: int,
-    end_row: int,
-) -> dict:
-    """Merge cells vertically in a single column."""
-    return merge_table_cells(file_path, table_index, start_row, col_index, end_row, col_index)
-
-
 def set_table_cell_alignment(
     file_path: str,
     table_index: int,
-    row_index: int,
-    col_index: int,
+    row_index: Optional[int] = None,
+    col_index: Optional[int] = None,
     horizontal: str = "left",
     vertical: str = "top",
 ) -> dict:
-    """Set text alignment for a specific table cell."""
+    """设置表格单元格对齐；不给 row/col 就是整张表。"""
     path = _resolve_path(file_path, "write")
     path = Path(_ensure_docx(str(path)))
     if not path.exists():
@@ -1128,6 +1070,15 @@ def set_table_cell_alignment(
         if table_index < 0 or table_index >= len(doc.tables):
             return {"success": False, "error": "表格索引无效"}
         table = doc.tables[table_index]
+
+        if row_index is None or col_index is None:
+            for row in table.rows:
+                for cell in row.cells:
+                    _set_cell_alignment(cell, horizontal, vertical)
+            doc.save(str(path))
+            return {"success": True,
+                    "message": f"表格 #{table_index} 全部单元格对齐已设置"}
+
         if row_index < 0 or row_index >= len(table.rows):
             return {"success": False, "error": "行索引无效"}
         if col_index < 0 or col_index >= len(table.rows[row_index].cells):
@@ -1140,34 +1091,7 @@ def set_table_cell_alignment(
         return {"success": False, "error": f"设置对齐失败: {type(e).__name__}: {e}"}
 
 
-def set_table_alignment_all(
-    file_path: str,
-    table_index: int,
-    horizontal: str = "left",
-    vertical: str = "top",
-) -> dict:
-    """Set text alignment for all cells in a table."""
-    path = _resolve_path(file_path, "write")
-    path = Path(_ensure_docx(str(path)))
-    if not path.exists():
-        return {"success": False, "error": f"文档不存在: {path}"}
-
-    try:
-        doc = Document(str(path))
-        if table_index < 0 or table_index >= len(doc.tables):
-            return {"success": False, "error": "表格索引无效"}
-        table = doc.tables[table_index]
-
-        for row in table.rows:
-            for cell in row.cells:
-                _set_cell_alignment(cell, horizontal, vertical)
-        doc.save(str(path))
-        return {"success": True, "message": f"表格 #{table_index} 全局对齐已设置"}
-    except Exception as e:
-        return {"success": False, "error": f"设置对齐失败: {type(e).__name__}: {e}"}
-
-
-def set_table_column_width(
+def _set_table_column_width(
     file_path: str,
     table_index: int,
     col_index: int,
@@ -1226,10 +1150,30 @@ def set_table_column_width(
 def set_table_width(
     file_path: str,
     table_index: int,
-    width: float,
+    width: Optional[float] = None,
     width_type: str = "percent",
+    mode: str = "table",
+    col_index: Optional[int] = None,
 ) -> dict:
-    """Set the overall width of a Word table."""
+    """设置 Word 表格宽度 / 某一列宽度 / 列宽自适应。
+
+    mode:
+      - "table"（默认）：整表宽度，需要 width；
+      - "column"：某一列宽度，需要 col_index + width；
+      - "auto"：按内容自适应（忽略 width / col_index）。
+    """
+    if mode == "auto":
+        return _auto_fit_table(file_path, table_index)
+    if mode == "column":
+        if col_index is None or width is None:
+            return {"success": False, "error": "mode=column 需要 col_index 和 width"}
+        return _set_table_column_width(file_path, table_index, col_index,
+                                       width, width_type)
+    if mode != "table":
+        return {"success": False,
+                "error": f"mode 无效（只认 table / column / auto，收到 {mode!r}）"}
+    if width is None:
+        return {"success": False, "error": "mode=table 需要 width"}
     path = _resolve_path(file_path, "write")
     path = Path(_ensure_docx(str(path)))
     if not path.exists():
@@ -1267,7 +1211,7 @@ def set_table_width(
         return {"success": False, "error": f"设置表格宽度失败: {type(e).__name__}: {e}"}
 
 
-def auto_fit_table(file_path: str, table_index: int) -> dict:
+def _auto_fit_table(file_path: str, table_index: int) -> dict:
     """Set table columns to auto-fit based on content."""
     path = _resolve_path(file_path, "write")
     path = Path(_ensure_docx(str(path)))
@@ -1575,8 +1519,14 @@ def set_table_cell_padding(
 
 # Comments
 
-def get_all_comments(file_path: str) -> dict:
-    """Extract all comments from a Word document."""
+def get_all_comments(file_path: str, author: Optional[str] = None,
+                     paragraph_index: Optional[int] = None) -> dict:
+    """Extract comments from a Word document, optionally filtered.
+
+    `author` 按作者名筛选（不区分大小写）；`paragraph_index` 按段落筛选
+    （沿用旧 `get_comments_for_paragraph` 的判据：批注引用里的段落号，
+    或批注正文含有该段前 30 个字符）。
+    """
     path = _resolve_path(file_path, "read")
     path = Path(_ensure_docx(str(path)))
     if not path.exists():
@@ -1584,6 +1534,12 @@ def get_all_comments(file_path: str) -> dict:
 
     try:
         doc = Document(str(path))
+        para_text = ""
+        if paragraph_index is not None:
+            if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
+                return {"success": False,
+                        "error": f"段落索引无效。文档有 {len(doc.paragraphs)} 个段落"}
+            para_text = doc.paragraphs[paragraph_index].text
         comments = []
         try:
             for comment in doc.comments:
@@ -1602,55 +1558,22 @@ def get_all_comments(file_path: str) -> dict:
                 text = "".join(t.text or "" for t in text_els)
                 comments.append({"id": c.get(qn("w:id"), ""), "author": author, "text": text})
 
+        if author:
+            comments = [c for c in comments
+                        if str(c.get("author", "")).lower() == author.lower()]
+        if paragraph_index is not None:
+            ref = str(paragraph_index)
+            comments = [c for c in comments
+                        if str(c.get("paragraph_index", c.get("para", ""))) == ref
+                        or (para_text[:30] and para_text[:30] in c.get("text", ""))]
         return {"success": True, "comments": comments, "total": len(comments)}
     except Exception as e:
         return {"success": False, "error": f"提取评论失败: {type(e).__name__}: {e}"}
 
 
-def get_comments_by_author(file_path: str, author: str) -> dict:
-    """Filter comments by author name."""
-    path = _resolve_path(file_path, "read")
-    path = Path(_ensure_docx(str(path)))
-    if not path.exists():
-        return {"success": False, "error": f"文档不存在: {path}"}
-
-    result = get_all_comments(str(path))
-    if not result.get("success"):
-        return result
-
-    filtered = [c for c in result["comments"] if c.get("author", "").lower() == author.lower()]
-    return {"success": True, "author": author, "comments": filtered, "total": len(filtered)}
-
-
-def get_comments_for_paragraph(file_path: str, paragraph_index: int) -> dict:
-    """Get comments for a specific paragraph."""
-    path = _resolve_path(file_path, "read")
-    path = Path(_ensure_docx(str(path)))
-    if not path.exists():
-        return {"success": False, "error": f"文档不存在: {path}"}
-
-    try:
-        doc = Document(str(path))
-        if paragraph_index < 0 or paragraph_index >= len(doc.paragraphs):
-            return {"success": False, "error": f"段落索引无效。文档有 {len(doc.paragraphs)} 个段落"}
-        para_text = doc.paragraphs[paragraph_index].text
-
-        result = get_all_comments(str(path))
-        if not result.get("success"):
-            return result
-
-        # Filter comments referencing this paragraph
-        para_ref = str(paragraph_index)
-        filtered = []
-        for c in result["comments"]:
-            cpara = c.get("paragraph_index", c.get("para", ""))
-            if str(cpara) == para_ref or para_text[:30] in c.get("text", ""):
-                filtered.append(c)
-
-        return {"success": True, "paragraph_index": paragraph_index,
-                "paragraph_text": para_text[:100], "comments": filtered, "total": len(filtered)}
-    except Exception as e:
-        return {"success": False, "error": f"获取段落评论失败: {type(e).__name__}: {e}"}
+def _get_comments_for_paragraph(file_path: str, paragraph_index: int) -> dict:
+    """兼容旧调用的薄壳（已并入 `get_all_comments`）。"""
+    return get_all_comments(file_path, paragraph_index=paragraph_index)
 
 
 # Footnotes
@@ -1754,7 +1677,7 @@ def _row_touches_vertical_merge(table, row_index: int) -> bool:
     return False
 
 
-def add_table_rows(file_path: str, table_index: int,
+def _add_table_rows(file_path: str, table_index: int,
                    count: int = 1) -> dict:
     """给 Word 表格追加 `count` 行（加在最后）。
 
@@ -1782,7 +1705,7 @@ def add_table_rows(file_path: str, table_index: int,
         return {"success": False, "error": f"追加行失败: {type(e).__name__}: {e}"}
 
 
-def delete_table_rows(file_path: str, table_index: int,
+def _delete_table_rows(file_path: str, table_index: int,
                       row_index: int, count: int = 1) -> dict:
     """从 `row_index`（0 基）开始删 `count` 行。
 
@@ -1822,7 +1745,7 @@ def delete_table_rows(file_path: str, table_index: int,
         return {"success": False, "error": f"删除行失败: {type(e).__name__}: {e}"}
 
 
-def add_table_columns(file_path: str, table_index: int,
+def _add_table_columns(file_path: str, table_index: int,
                       count: int = 1) -> dict:
     """给 Word 表格追加 `count` 列（加在最后）。
 
@@ -1874,7 +1797,7 @@ def add_table_columns(file_path: str, table_index: int,
         return {"success": False, "error": f"追加列失败: {type(e).__name__}: {e}"}
 
 
-def delete_table_columns(file_path: str, table_index: int,
+def _delete_table_columns(file_path: str, table_index: int,
                          col_index: int, count: int = 1) -> dict:
     """从 `col_index`（0 基网格列）开始删 `count` 列。
 
@@ -1917,6 +1840,26 @@ def delete_table_columns(file_path: str, table_index: int,
                 "message": f"已删除第 {col_index} 列起的 {count} 列，现在共 {cols} 列"}
     except Exception as e:
         return {"success": False, "error": f"删除列失败: {type(e).__name__}: {e}"}
+
+
+def add_table_cells(file_path: str, table_index: int, axis: str = "row",
+                    count: int = 1) -> dict:
+    """给 Word 表格追加行或列（axis=row / column）。"""
+    if axis == "row":
+        return _add_table_rows(file_path, table_index, count)
+    if axis == "column":
+        return _add_table_columns(file_path, table_index, count)
+    return {"success": False, "error": f"axis 只认 row / column（收到 {axis!r}）"}
+
+
+def delete_table_cells(file_path: str, table_index: int, axis: str = "row",
+                       index: int = 0, count: int = 1) -> dict:
+    """删除 Word 表格的行或列（axis=row / column）。"""
+    if axis == "row":
+        return _delete_table_rows(file_path, table_index, index, count)
+    if axis == "column":
+        return _delete_table_columns(file_path, table_index, index, count)
+    return {"success": False, "error": f"axis 只认 row / column（收到 {axis!r}）"}
 
 
 # 页面设置 / 分节 / 页眉页脚 / 文档属性

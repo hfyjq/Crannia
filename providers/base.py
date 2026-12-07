@@ -61,6 +61,34 @@ _token_counter: dict[str, int] = {
     "cost_priced_calls": 0,
     "cost_unpriced_calls": 0,
 }
+#: 模型身份的两张表：我们请求的串 / 上游回执的串，各按出现次数记。
+#:
+#: 为什么要单独记：请求里的 `model` 是我们声称的；回执里的 `model`
+#: （同步 `response.model` / 流式 `chunk.model`）是上游确认的。
+#: 有人问「这一跑到底是不是 qwen3.8-flash」时，拿得出手的是后者，
+#: 而它此前一个字节都没留。两张表分开，是因为它们可能不同 ——
+#: 上游悄悄换了别名时，`reported` 会当场多出一行，而不是静默沿用请求串。
+_wire_model: dict[str, dict[str, int]] = {"requested": {}, "reported": {}}
+#: 模型调用的时间拆解（被动观测，不改任何行为）。
+#:
+#: 「400 秒到底是模型在想，还是请求卡住/服务端排队」——
+#: 只靠 `output_tokens` 答不完整：它证明确实生成了，但分不出
+#: 「排队 300s 再快速生成 95s」。把 TTFT（请求→首片）与
+#: generation（首片→末片）拆开：
+#:   · 卡住 / 服务端排队 —— `max_ttft_ms` 巨大、生成时间正常
+#:   · 真在思考 —— 两者都大，token 速率正常
+_call_timing: dict = {
+    "calls": 0,
+    "sum_ttft_ms": 0.0,
+    "max_ttft_ms": 0.0,
+    "sum_gen_ms": 0.0,
+    "max_gen_ms": 0.0,
+    "max_reasoning_chars": 0,
+    #: 成功结束、但没有拿到 usage 片的调用数。
+    #: 这种调用不会进 `api_calls` / token 总数，所以总数会静默偏小。
+    #: 与 `calls - calls_missing_usage` 的差就是真正计到数的调用数。
+    "calls_missing_usage": 0,
+}
 _token_counter_started: float = 0.0  # 计数器上次清零时的 time.time()
 #: 一次性缓存探针是否已经响过（进程级，`reset_token_counter` 会复位）。
 _cache_probe_done: bool = False
@@ -310,6 +338,48 @@ def record_token_usage(prompt: int, completion: int,
         _token_counter_started = time.time()
 
 
+def record_wire_model(requested: str, reported: "str | None") -> None:
+    """记一次调用的模型身份：请求串 + 上游回执串。
+
+    *reported* 读不到就传 `None` —— 不拿请求串去顶替
+    （同 `read_cache_hit`：读不到 ≠ 报了一样）。
+    """
+    if requested:
+        _wire_model["requested"][requested] = (
+            _wire_model["requested"].get(requested, 0) + 1)
+    if reported:
+        _wire_model["reported"][reported] = (
+            _wire_model["reported"].get(reported, 0) + 1)
+
+
+def record_call_timing(ttft_ms: "float | None" = None,
+                       gen_ms: "float | None" = None,
+                       reasoning_chars: int = 0) -> None:
+    """记一次模型调用的时间拆解（见 `_call_timing` 的注释）。
+
+    *ttft_ms* = 请求发出 → 流里第一片到达；*gen_ms* = 首片 → 末片。
+    读不到就传 `None` —— 不拿 0 顶替（0 会被读成"瞬间返回"）。
+    """
+    _call_timing["calls"] += 1
+    if ttft_ms is not None:
+        _call_timing["sum_ttft_ms"] += ttft_ms
+        _call_timing["max_ttft_ms"] = max(_call_timing["max_ttft_ms"], ttft_ms)
+    if gen_ms is not None:
+        _call_timing["sum_gen_ms"] += gen_ms
+        _call_timing["max_gen_ms"] = max(_call_timing["max_gen_ms"], gen_ms)
+    _call_timing["max_reasoning_chars"] = max(
+        _call_timing["max_reasoning_chars"], reasoning_chars or 0)
+
+
+def record_missing_usage() -> None:
+    """成功结束但没拿到 usage 片的调用 —— 记一笔并出声。
+
+    不出声的话，token 总数只是偏小，没有任何东西会红；
+    对账口径：`timing.calls - timing.calls_missing_usage` 才是真正计到数的调用数。
+    """
+    _call_timing["calls_missing_usage"] += 1
+
+
 def get_token_usage() -> dict:
     """返回当前的 token 用量统计。对展示场景足够线程安全。
 
@@ -328,6 +398,13 @@ def get_token_usage() -> dict:
         **_token_counter,
         "total_tokens": _token_counter["prompt_tokens"] + _token_counter["completion_tokens"],
         "cache_hit_rate": rate,
+        # 模型身份：请求串与上游回执串各一张「串 → 次数」表。
+        # 交叉核对这两张表就是"这一跑实际是哪个模型"的盘上证据。
+        "wire_model_requested": dict(_wire_model["requested"]),
+        "wire_model_reported": dict(_wire_model["reported"]),
+        # 调用时间拆解：TTFT / 生成时长各留 max —— 判"卡住"与"真思考"
+        # 看的就是最大值那一对（见 `_call_timing` 的注释）。
+        "timing": dict(_call_timing),
         "cost_usd": _token_counter["cost_micro_usd"] / 1_000_000.0,
         "cost_is_complete": unpriced == 0 and _token_counter["cost_priced_calls"] > 0,
         "cost_table": cost_table_meta(),
@@ -340,6 +417,10 @@ def reset_token_counter() -> None:
     global _token_counter_started, _cache_probe_done
     for _k in _token_counter:
         _token_counter[_k] = 0
+    for _k in _wire_model:
+        _wire_model[_k].clear()
+    for _k in _call_timing:
+        _call_timing[_k] = 0 if not isinstance(_call_timing[_k], float) else 0.0
     _cache_probe_done = False
     _token_counter_started = time.time()
 

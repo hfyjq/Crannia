@@ -248,6 +248,11 @@ def build_provider(provider_dir: Path, config: dict):
     if api_keys and isinstance(api_keys, list):
         init_kwargs["api_keys"] = api_keys
 
+    # 自定义请求头（端配置页那一格）。只转交数据，校验在上游做；
+    #   这里再判一次类型，是为了"账本被手改成字符串"时不要把它当迭代对象发下去。
+    if isinstance(model_cfg.get("headers"), dict) and model_cfg["headers"]:
+        init_kwargs["headers"] = dict(model_cfg["headers"])
+
     # 可选客户端限流
     if rate_limit_cfg:
         # 缺省 0 = 不启用客户端限流（详见 config.yaml 的注释）

@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { History, ListTree, Star, X } from "lucide-react";
+import { History, ListTree, PanelRightClose, Star, Terminal, X } from "lucide-react";
 import { HistoryPanel } from "./HistoryPanel.jsx";
 import { StarsPanel } from "./StarsPanel.jsx";
 import { TracePanel } from "./TracePanel.jsx";
@@ -23,6 +23,11 @@ const PANELS = [
   //:逐条轨迹 —— 参数全文 / 思考 / 结果实质。
   //:只在开关打开时才出现（打开设置后才在侧边栏显示此按钮）。
   { key: "trace", label: "轨迹", Icon: ListTree, needsTrace: true },
+  //: 「终端」—— 用户自己敲命令的 shell（主进程起 PowerShell / bash）。
+  //:   它不是抽屉：点开是 `.shell` 多一列（占位），对话区跟着变窄。
+  //:   所以它只借这一排的按钮，点击走 `onTerminal`，不进 `onToggle`。
+  //:   放最后一个（用户指定）。
+  { key: "terminal", label: "终端", Icon: Terminal, docked: true },
 ];
 
 /** 右缘那条竖排栏（`.shell` 的第三列）。
@@ -31,22 +36,38 @@ const PANELS = [
  *  （打开设置后才在侧边栏显示此按钮）。值来自 `/api/status`
  *  （每 5 秒轮询，改完设置不用重启界面）。
  */
-export function Rail({ open, onToggle, traceEnabled = false }) {
+export function Rail({ open, onToggle, traceEnabled = false, onCollapse,
+                       terminalOpen = false, onTerminal }) {
   const panels = PANELS.filter((p) => !p.needsTrace || traceEnabled);
   return (
     <aside className="rail">
-      {panels.map(({ key, label, Icon }) => (
-        <button
-          key={key}
-          className={"rail-btn" + (open === key ? " on" : "")}
-          title={t(label)}
-          aria-label={t(label)}
-          aria-pressed={open === key}
-          onClick={() => onToggle(open === key ? "" : key)}
-        >
-          <Icon size={18} />
-        </button>
-      ))}
+      {/* 最上面那枚：收起右边栏（展开的入口在顶栏右侧）。
+          用户 2026-12-08：从最下面挪到最顶上。 */}
+      <button
+        className="rail-btn rail-collapse"
+        title={t("收起右边栏")}
+        aria-label={t("收起右边栏")}
+        onClick={onCollapse}
+      >
+        <PanelRightClose size={18} />
+      </button>
+      {panels.map(({ key, label, Icon, docked }) => {
+        //: 「占位」那一格（终端）的开关是独立的 —— 它不占 `open`，
+        //:   与收藏/历史抽屉可以同时存在。
+        const active = docked ? terminalOpen : open === key;
+        return (
+          <button
+            key={key}
+            className={"rail-btn" + (active ? " on" : "")}
+            title={t(label)}
+            aria-label={t(label)}
+            aria-pressed={active}
+            onClick={() => (docked ? onTerminal() : onToggle(open === key ? "" : key))}
+          >
+            <Icon size={18} />
+          </button>
+        );
+      })}
     </aside>
   );
 }

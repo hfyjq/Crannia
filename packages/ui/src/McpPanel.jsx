@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Plug } from "lucide-react";
 import { jsonRequest } from "./api.js";
+import { useModalClose } from "./use-modal-close.js";
 
 // 「MCP 管理」浮窗。
 //
@@ -29,6 +30,8 @@ export function McpPanel({ client, notify, onClose }) {
   //:点开一个卡片就展开并展示全部内容，点一下 × 再平滑缩回去。
   //:与集合浮窗同一套（一次只开一个）。
   const [openCard, setOpenCard] = useState("");
+  //: 浮窗的退场动画（用户：不要闪现开关）。
+  const { closing, requestClose } = useModalClose(onClose);
 
   /** 点卡片 = 展开 / 再点 = 收起。点里面的按钮不算（`停用` / `×`）。 */
   function onCardClick(e, name) {
@@ -68,13 +71,13 @@ export function McpPanel({ client, notify, onClose }) {
   const head = (
     <div className="skill-panel-head">
       <h2 className="skill-panel-title"><Plug size={15} /> {t("MCP 管理")}</h2>
-      <button className="skill-btn" onClick={onClose}>{t("关闭")}</button>
+      <button className="skill-btn" onClick={requestClose}>{t("关闭")}</button>
     </div>
   );
 
   return (
-    <div className="backdrop"
-         onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className={"backdrop" + (closing ? " closing" : "")}
+         onClick={(e) => { if (e.target === e.currentTarget) requestClose(); }}>
       <section className="skill-panel" role="dialog" aria-modal="true">
         {head}
         <p className="skill-panel-note">

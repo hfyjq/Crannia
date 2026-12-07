@@ -10,7 +10,7 @@ tokenizer 配置。
 
 import time
 
-from typing import AsyncIterator, Optional
+from typing import AsyncIterator, NoReturn, Optional
 
 import httpx
 from openai import OpenAI
@@ -29,11 +29,39 @@ from providers.base import (
     image_hint_for_failure,  # 带了图又报错时的上下文提示（不猜错误串）
     log_context_overflow,
     read_cache_hit,
+    record_call_timing,
+    record_missing_usage,
     record_token_usage,
+    record_wire_model,
 )
 from providers.key_rotation import KeyRotator
 from providers.rate_limiter import RateLimiter
 from core.token_calibrator import TokenCalibrator
+
+
+def _raise_bad_payload(payload, *, streaming: bool = False) -> NoReturn:
+    """上游回了一份「不像 chat-completions」的东西 —— 换成一句能照着改的话。
+
+    真机（2026-12-07，中转站）：地址填了站点根（少了 `/v1`），请求打到首页，
+    返回 HTTP 200 + `text/html`。SDK 把正文原样交回来（`str`），于是
+    `response.choices` 抛 `AttributeError: 'str' object has no attribute 'choices'`，
+    用户看到的是一句内部异常。流式那条更安静：HTML 一片也解析不出来，
+    模型回了个空 —— 一个字都不报。
+
+    这里改成「地址可能少了版本路径」这一句，并在流式那条用
+    `streaming=True` 把「一个分片都没来」也归到同一类。
+    """
+    head = ""
+    if isinstance(payload, (str, bytes)):
+        head = (payload.decode("utf-8", "replace") if isinstance(payload, bytes)
+                else payload)[:160].replace("\n", " ").strip()
+    label = type(payload).__name__ if payload is not None else "空响应"
+    what = ("流式请求没有返回任何分片" if streaming
+            else "上游返回的不是 chat-completions 响应")
+    raise RuntimeError(
+        "%s（%s）。常见原因：请求地址少了版本路径（如 `/v1`），或填成了网站首页；"
+        "也可能是中转站直接回了错误页。%s"
+        % (what, label, ("响应开头：" + head) if head else ""))
 
 
 def _session_key() -> str:
@@ -221,6 +249,13 @@ class OpenAICompatProvider(BaseProvider):
         #   `providers/base.py::accepts_audio`）。
         #   必须显式声明这个形参：落进 `**kwargs` 会被静默吞掉（同 vision）。
         supports_audio: bool = False,
+        # 自定义请求头（端配置页「高级选项」那一格）。
+        #   必须显式声明：落进 `**kwargs` 会被静默吞掉，用户填了等于没填。
+        headers: Optional[dict] = None,
+        # 单次请求的超时（秒）。默认 120 是历史值；长任务（基准跑分、
+        # 大段代码生成）会超过它，而超时后的重试会把整轮时间吃光。
+        # 必须显式声明：落进 `**kwargs` 会被静默吞掉。
+        request_timeout: float = 120.0,
     ) -> None:
         # Primary API key (backward compat)
         self._api_key = api_key
@@ -231,6 +266,15 @@ class OpenAICompatProvider(BaseProvider):
         # `deepseek-v4-flash` 与 `…-vision-exp` 是两个答案。
         self.supports_vision = bool(supports_vision)
         self.supports_audio = bool(supports_audio)
+        #: 用户自定义的请求头。空 = 不额外带任何头（老行为一个字节不变）。
+        self._default_headers = dict(headers) if isinstance(headers, dict) else {}
+        #: 单次请求超时。`0` / 负数 / 非数字都退回历史值 120，不静默变无限。
+        try:
+            self._request_timeout = float(request_timeout)
+        except (TypeError, ValueError):
+            self._request_timeout = 120.0
+        if self._request_timeout <= 0:
+            self._request_timeout = 120.0
         self._temperature = temperature
         self._max_tokens = max_tokens
         self._context_window = context_window
@@ -347,8 +391,25 @@ class OpenAICompatProvider(BaseProvider):
         #: `url=` 必须给：本机模型（ollama / lmstudio）在这一层就判成直连。
         #:   只给探针直连、真请求照旧按 `manual` 走代理的话，症状是
         #:   「联通测试成功、实际对话失败」，而两个数各自都对。
-        return OpenAI(api_key=key or _KEYLESS_PLACEHOLDER, base_url=self._base_url,
-                      timeout=httpx.Timeout(120.0, connect=10.0), max_retries=0,
+        api_key = key or _KEYLESS_PLACEHOLDER
+        #: 用户自己填的头先铺底；下面 Azure 那一格必须后写（它的鉴权头
+        #:   是这家协议的硬要求，不能被一条同名自定义头盖掉）。
+        _own = getattr(self, "_default_headers", None)
+        headers = dict(_own) if _own else None
+        if self._provider_name == "azure":
+            # Azure 的密钥走 `api-key` 头；`Authorization: Bearer` 只收 Entra
+            # 令牌，拿 API Key 去发 Bearer 会被判成无效 JWT。
+            headers = dict(headers or {})
+            headers["api-key"] = key
+            api_key = _KEYLESS_PLACEHOLDER
+        # `getattr`: a few tests build the object with `object.__new__` and
+        # only set the fields the client needs; a missing field must fall
+        # back to the historical default, not crash.
+        timeout_sec = getattr(self, "_request_timeout", 120.0)
+        return OpenAI(api_key=api_key, base_url=self._base_url,
+                      timeout=httpx.Timeout(timeout_sec, connect=10.0),
+                      max_retries=0,
+                      default_headers=headers,
                       http_client=net_proxy.httpx_client(url=self._base_url))
 
     def _ensure_client(self, key: str) -> None:
@@ -678,10 +739,19 @@ class OpenAICompatProvider(BaseProvider):
 
             try:
                 response = self._client.chat.completions.create(**kwargs)
+                if not hasattr(response, "choices"):
+                    _raise_bad_payload(response)
                 msg = response.choices[0].message
 
                 # Extract token usage from the API response
                 usage = response.usage
+                if usage is None:
+                    # 同流式那条：没有 usage 就记一笔并出声，
+                    # 否则这次调用只是从总数里静默消失。
+                    record_missing_usage()
+                    print(f"[usage] response carried no usage block"
+                          f" -- model={self._model}; this call is missing from"
+                          f" the token totals")
                 prompt_tokens = usage.prompt_tokens if usage else 0
                 completion_tokens = usage.completion_tokens if usage else 0
                 # 缓存命中：读不到就是 None —— 别退化成 0，
@@ -705,6 +775,9 @@ class OpenAICompatProvider(BaseProvider):
                                    cache_hit=cache_hit,
                                    provider=self._provider_name,
                                    model=self._model)
+                # 上游回执自报的模型名（请求串也记一份，两张表交叉核对）。
+                record_wire_model(self._model,
+                                  getattr(response, "model", None))
 
                 # 声明窗口与实际请求的硬矛盾检测
                 self._check_window_claim(prompt_tokens)
@@ -847,6 +920,14 @@ class OpenAICompatProvider(BaseProvider):
         from core import model_profiles as _profiles
         kwargs = _profiles.filter_request_params(
             kwargs, self._provider_name, self._model)
+        # Streaming token accounting: OpenAI-compatible streams only carry a
+        # final `usage` chunk when the request asks for it. Without this the
+        # accumulator sees zero tokens for every streamed call, which breaks
+        # both the status bar and cost comparison. Gate on the profile flag so
+        # providers that reject `stream_options` keep working.
+        if _profiles.resolve(self._provider_name, self._model).compat.get(
+                "stream_usage") is True:
+            kwargs["stream_options"] = {"include_usage": True}
 
         max_retries = self._rotator.healthy_count if self._rotator else 1
         #: 重试节奏（`core/llm_retry.step`）：常规 10 次 + 静默 10 次。
@@ -856,6 +937,8 @@ class OpenAICompatProvider(BaseProvider):
         #: 界面已经看到了那半句，重来的话它会看到两遍（而且两次的正文
         #: 未必一样）。只有"一片都没来过"时才重试。
         emitted = False
+        #: 这次调用有没有记到上游回执的模型名（一次调用只记一次）。
+        wire_model_recorded = False
 
         attempts_left = llm_retry.MAX_RETRIES + llm_retry.SILENT_MAX + max_retries
         for attempt in range(attempts_left):
@@ -864,10 +947,28 @@ class OpenAICompatProvider(BaseProvider):
             self._ensure_client(key)
 
             try:
+                # 时间拆解用：请求发出 → 首片（TTFT）/ 首片 → 末片（生成）。
+                _t_call = time.monotonic()
+                _first_at = None
+                _reasoning_chars = 0
+                _usage_seen = False
                 stream = self._client.chat.completions.create(**kwargs)
+                if isinstance(stream, (str, bytes)) or stream is None:
+                    _raise_bad_payload(stream, streaming=True)
 
                 for chunk in stream:
+                    if isinstance(chunk, (str, bytes)):
+                        _raise_bad_payload(chunk, streaming=True)
                     emitted = True
+                    if _first_at is None:
+                        _first_at = time.monotonic()
+                    # 模型身份：上游每一片都带 `model`，只认第一片 ——
+                    # 按"调用"计数，不按"分片"计数。
+                    if not wire_model_recorded:
+                        _wm = getattr(chunk, "model", None)
+                        if _wm:
+                            record_wire_model(self._model, _wm)
+                            wire_model_recorded = True
                     if chunk.choices and len(chunk.choices) > 0:
                         delta = chunk.choices[0].delta
                         finish = chunk.choices[0].finish_reason
@@ -881,8 +982,10 @@ class OpenAICompatProvider(BaseProvider):
                         #   上游第一片常常是个空 `reasoning_content`，空字符串不能开块 ——
                         #   否则会得到一个空块（下游累积器会纠结"这算不算思考"）。
                         # 顺序：思考在正文之前。
-                        if getattr(delta, "reasoning_content", None):
-                            yield StreamChunk(reasoning_content=delta.reasoning_content)
+                        _reasoning = getattr(delta, "reasoning_content", None)
+                        if _reasoning:
+                            _reasoning_chars += len(_reasoning)
+                            yield StreamChunk(reasoning_content=_reasoning)
 
                         # Text delta
                         if delta.content:
@@ -924,22 +1027,6 @@ class OpenAICompatProvider(BaseProvider):
                                     tool_call_index=getattr(tc_delta, "index", None),
                                 )
 
-                        # Final chunk with usage
-                        if finish and chunk.usage:
-                            pt = chunk.usage.prompt_tokens or 0
-                            ct = chunk.usage.completion_tokens or 0
-                            ch = read_cache_hit(chunk.usage)
-                            record_token_usage(pt, ct, cache_hit=ch,
-                                               provider=self._provider_name,
-                                               model=self._model)
-                            yield StreamChunk(
-                                usage={
-                                    "prompt_tokens": pt,
-                                    "completion_tokens": ct,
-                                    "cache_hit_tokens": ch,
-                                },
-                            )
-
                         # 收尾那片必须无条件吐出来。
                         #
                         # 上游的收尾片是「`delta` 空、只有 `finish_reason`」——
@@ -948,14 +1035,67 @@ class OpenAICompatProvider(BaseProvider):
                         #`finish_reason` 会被丢掉。
                         #
                         # 后果双重：① 下游永远分不出"正常说完"与"被上游截断"
-                        # （空回复就是这样被当成"说完了"）；② 我们没发
-                        # `stream_options.include_usage`，`chunk.usage` 也常常是
-                        # `None`，连最后那条兜底出口都没有。
+                        # （空回复就是这样被当成"说完了"）；② 同上，不主动要
+                        # usage 的话最后那条兜底出口也没有。
                         #
                         #判据落成一句：只要上游给了 `finish`，就必须有一片带它出去，
                         # 与那三样东西有没有内容无关。
                         if finish:
                             yield StreamChunk(finish_reason=finish)
+
+                    # 用量片与正文片不是同一条：请求了
+                    # `stream_options.include_usage` 之后，OpenAI 兼容端点
+                    # 在 `finish_reason` 那一片之后再发一片
+                    # `choices: []`、只带 `usage` 的收尾片。
+                    # 所以判据只能挂在 `chunk.usage` 上：
+                    #   · 不能放在 `if chunk.choices` 里面（那一片 choices 是空的）；
+                    #   · 不能要求同片带 `finish`（旧判据
+                    #     `finish and chunk.usage` 在真实流上两个条件从不同时
+                    #     成立，每次调用都记 0 —— 2026-11-30 冒烟当场复现）。
+                    if getattr(chunk, "usage", None):
+                        _usage_seen = True
+                        pt = chunk.usage.prompt_tokens or 0
+                        ct = chunk.usage.completion_tokens or 0
+                        ch = read_cache_hit(chunk.usage)
+                        record_token_usage(pt, ct, cache_hit=ch,
+                                           provider=self._provider_name,
+                                           model=self._model)
+                        yield StreamChunk(
+                            usage={
+                                "prompt_tokens": pt,
+                                "completion_tokens": ct,
+                                "cache_hit_tokens": ch,
+                            },
+                        )
+
+                # 一片都没来 —— 多半是地址/协议不对（HTML 首页解析不出 SSE）。
+                #   正常收尾至少有一片（`finish_reason` 那一片）；空流必须出声，
+                #   否则模型"回了个空"，而界面上没有任何东西告诉用户为什么。
+                if not emitted:
+                    _raise_bad_payload(None, streaming=True)
+
+                # 没有回执模型名也要记一次请求串 —— 两张表口径一致
+                # （`reported` 为空本身就是"上游不回显"这个结论）。
+                if not wire_model_recorded:
+                    record_wire_model(self._model, None)
+
+                # 时间拆解：TTFT（请求→首片）与生成时长（首片→末片）分开记。
+                # 判「请求卡住 / 服务端排队」与「模型真在长思考」看的就是这一对：
+                # 前者 TTFT 巨大、生成时间正常；后者两者同量级且 token 速率正常。
+                if _first_at is not None:
+                    _t_end = time.monotonic()
+                    record_call_timing(
+                        ttft_ms=(_first_at - _t_call) * 1000.0,
+                        gen_ms=(_t_end - _first_at) * 1000.0,
+                        reasoning_chars=_reasoning_chars)
+
+                # 成功结束但没见到 usage 片，这次调用的 token 不进总数。
+                # 不出声的话总数只是偏小，没有任何东西会红 —— 这就是要出声的理由。
+                if not _usage_seen:
+                    record_missing_usage()
+                    print(f"[usage] stream finished without a usage frame"
+                          f" -- model={self._model}; this call is missing from"
+                          f" the token totals")
 
                 #: 连上了，横幅变绿（没有状态时 `clear` 是空操作）。
                 llm_retry.clear(_session_key())
@@ -1015,6 +1155,10 @@ class OpenAICompatProvider(BaseProvider):
                 yield StreamChunk(
                     error=str(e) + (("\n\n" + _hint) if _hint else ""),
                     error_kind=kind or transport or "")
+                #: 这一条已经交出去了，必须收工 —— 不 return 的话外层
+                #:   `for attempt` 会把它当成"还没试完"，把同一次请求再发一遍
+                #:   （实测：不可重试的错被连发 21 次，用户看到 21 条同样的错误）。
+                return
 
         # Should not reach here
         yield StreamChunk(error="All API keys exhausted", error_kind="auth")

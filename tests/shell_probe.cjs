@@ -60,10 +60,16 @@ Module._load = function (request) {
       //   它用的是 `ipcRenderer.send`，所以假 electron 也得给这一格。
       ipcRenderer: {
         send: (...args) => { current.sent.push(args); },
-        // `pickSkillDir` 用的是 `invoke`（要拿回一个路径字符串）。
+        // `pickSkillDir` / `terminalStart` 用的是 `invoke`。
         invoke: (...args) => {
           current.invoked.push(args);
           return Promise.resolve(current.invokeResult);
+        },
+        // `onTerminalData` 用的是 `on` / `removeListener`（返回取消函数）。
+        on: (...args) => { current.listeners.push(args); },
+        removeListener: (...args) => {
+          current.listeners = current.listeners.filter(
+            (a) => !(a[0] === args[0] && a[1] === args[1]));
         },
       },
     };
@@ -82,7 +88,7 @@ function check(label, ok, note = "") {
 /** 跑一个场景，返回那个被捕获的桥（顺带把"跑不起来"记成失败）。 */
 function runScenario(sc) {
   current = { webUtils: sc.webUtils, captured: [], sent: [],
-              invoked: [], invokeResult: sc.invokeResult };
+              invoked: [], listeners: [], invokeResult: sc.invokeResult };
   delete require.cache[targetId];              // ★ 必须清：不清就还在用上一场景的桥
   try {
     require(target);
@@ -114,11 +120,16 @@ const keys = Object.keys(bridge.api || {});
 //      只回一个路径字符串。它只 invoke 一个具名频道、只收一个字符串。
 //    · notifyTask：任务完成 / 有待回答时弹系统通知。它只发一个具名频道
 //      + 三个字符串；要不要弹由主进程判（窗口聚焦与否只有那边知道）。
-check("★★ 白名单**恰好八个**：`pathForFile` + `takeoverOverlay` + `focusWindow` + `token` + `setThemeMode` + `pickSkillDir` + `copyToClipboard` + `notifyTask`（多一个键 = 多开一扇门）",
-      keys.length === 8 && keys.includes("pathForFile") && keys.includes("takeoverOverlay")
+//    · setKeepAwake：「保持运行」（防系统休眠）。`powerSaveBlocker` 只在主进程，
+//      而开关的值存在服务端 —— 渲染进程读到后转给壳。只发一个具名频道 + 一个布尔。
+check("★★ 白名单**恰好十三个**：`pathForFile` + `takeoverOverlay` + `focusWindow` + `token` + `setThemeMode` + `pickSkillDir` + `copyToClipboard` + `notifyTask` + `setKeepAwake` + 终端四个（多一个键 = 多开一扇门）",
+      keys.length === 13 && keys.includes("pathForFile") && keys.includes("takeoverOverlay")
       && keys.includes("focusWindow") && keys.includes("token")
       && keys.includes("setThemeMode") && keys.includes("pickSkillDir")
-      && keys.includes("copyToClipboard") && keys.includes("notifyTask"),
+      && keys.includes("copyToClipboard") && keys.includes("notifyTask")
+      && keys.includes("setKeepAwake")
+      && keys.includes("terminalStart") && keys.includes("terminalWrite")
+      && keys.includes("terminalStop") && keys.includes("onTerminalData"),
       JSON.stringify(keys));
 check("★★ 不给裸句柄：`ipcRenderer` / `fs` / `require` 三样一个都不在",
       !keys.includes("ipcRenderer") && !keys.includes("fs") && !keys.includes("require"),
@@ -167,6 +178,47 @@ if (typeof (bridge.api || {}).takeoverOverlay === "function") {
           JSON.stringify(sent2[3] || []));
   } else {
     check("★ `notifyTask` 是个函数", false, "缺失");
+  }
+  // 「保持运行」：一个具名频道 + 一个布尔（非 true 一律按关处理）。
+  if (typeof bridge.api.setKeepAwake === "function") {
+    bridge.api.setKeepAwake(true);
+    const sent3 = current.sent || [];
+    check("★★ `setKeepAwake(true)` 只发 `power:keep-awake` 这一个频道、且带布尔 `true`",
+          sent3.length === 5 && sent3[4][0] === "power:keep-awake" && sent3[4][1] === true,
+          JSON.stringify(sent3[4] || []));
+  } else {
+    check("★ `setKeepAwake` 是个函数", false, "缺失");
+  }
+  // 终端：三个具名动作 + 一条只读订阅（订阅返回取消函数）。
+  if (typeof bridge.api.terminalStart === "function") {
+    bridge.api.terminalStart();
+    const inv = current.invoked || [];
+    check("★★ `terminalStart()` 只 invoke `terminal:start` 这一个频道",
+          inv.length === 2 && inv[1][0] === "terminal:start",
+          JSON.stringify(inv[1] || []));
+    bridge.api.terminalWrite("dir\n");
+    const sent4 = current.sent || [];
+    check("★★ `terminalWrite('dir\\n')` 只发 `terminal:input`、字符串原样带过去",
+          sent4.length === 6 && sent4[5][0] === "terminal:input"
+          && sent4[5][1] === "dir\n", JSON.stringify(sent4[5] || []));
+    bridge.api.terminalStop();
+    check("★★ `terminalStop()` 只发 `terminal:stop` 这一个频道",
+          sent4.length === 7 && sent4[6][0] === "terminal:stop",
+          JSON.stringify(sent4[6] || []));
+    let got = null;
+    const off = bridge.api.onTerminalData((chunk) => { got = chunk; });
+    const ls = current.listeners || [];
+    check("★★ `onTerminalData()` 只订阅 `terminal:data` 这一个频道",
+          ls.length === 1 && ls[0][0] === "terminal:data",
+          JSON.stringify(ls.map((a) => a[0])));
+    if (ls.length === 1) ls[0][1]({}, "hello");
+    check("★★ 订阅回调拿到的是那个 chunk（原样字符串）", got === "hello", JSON.stringify(got));
+    if (typeof off === "function") off();
+    check("★★ 取消函数真的把监听器摘掉了（重开面板不会叠两层）",
+          (current.listeners || []).length === 0,
+          JSON.stringify((current.listeners || []).length));
+  } else {
+    check("★ `terminalStart` 是个函数", false, "缺失");
   }
   } else {
     check("★ `setThemeMode` 是个函数", false, "缺失");

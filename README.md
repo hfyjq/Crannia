@@ -232,7 +232,7 @@ Apache-2.0. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
 
 Third-party components and their obligations:
 
-- [`THIRD-PARTY.md`](THIRD-PARTY.md) — human-readable notices, LGPL/MPL obligations,
+- [`THIRD-PARTY.md`](THIRD-PARTY.md) — notices, LGPL/MPL obligations,
   asset provenance
 - [`THIRD-PARTY-PYTHON.md`](THIRD-PARTY-PYTHON.md) — every bundled Python distribution
 - [`sbom.json`](sbom.json) — CycloneDX SBOM

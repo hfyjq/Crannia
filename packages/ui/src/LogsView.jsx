@@ -50,7 +50,7 @@ export function LogsView({ client, notify, onBack }) {
   return (
     <div className="mem-page">
       <div className="mem-head">
-        <button className="mem-back" onClick={onBack}>{t("← 返回设置")}</button>
+        <button className="mem-back" onClick={onBack}>{t("返回设置")}</button>
         <h2>{t("运行日志")}</h2>
         <div className="log-acts">
           <button className="skill-btn" onClick={load} disabled={busy}>{t("刷新")}</button>

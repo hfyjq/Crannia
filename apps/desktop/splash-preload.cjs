@@ -28,9 +28,4 @@ contextBridge.exposeInMainWorld("shell", {
    *  它们在屏幕上长得一模一样，只有轨迹分得开。
    *  它只报"走到哪了"，不含任何数据，也不改变任何行为。 */
   boot: (tag) => ipcRenderer.send("splash:boot", String(tag)),
-  /** 取随机句：主进程去读 `apps/desktop/quotes.txt`。
-   *  拉，不是推 —— 页面自己决定什么时候要，主进程不必知道它加载到哪一步了。
-   *  读不到时返回空数组，不是抛 —— 少一句话不该拦着应用启动；
-   *  页面那边有内置的兜底两句（见 `splash.html` 的 `FALLBACK_QUOTES`）。 */
-  quotes: () => ipcRenderer.invoke("splash:quotes"),
 });

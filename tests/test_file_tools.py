@@ -312,6 +312,50 @@ def test_write_file_keeps_the_targets_line_endings():
     print("  [ok] 覆盖沿用原行尾；新建原样写")
 
 
+def test_new_relative_write_follows_the_primary_output_dir():
+    """写新文件的相对路径落 `primary_output_dir()`，不是进程 cwd。
+
+    判据是设计里那句「写 = primary_output_dir()」：安装版 cwd 是数据根，
+    不这一条，`write_file("a.txt")` 会写进数据根，而当前对话选中的工作目录
+    一个字节都收不到。读路径保持旧行为（它走 `lookup_roots` 那一族，
+    不跟着对话走）。
+    """
+    with _lab() as (tmp, _g, wm):
+        task_dir = _ws(tmp) / "task_cwd"
+        task_dir.mkdir()
+
+        from core import session_workspace
+
+        with _session():
+            with session_workspace.use_path(str(task_dir)):
+                p = FT._resolve("new_rel.txt", wm, for_write=True)
+                assert p == (task_dir / "new_rel.txt").resolve(), (
+                    "写新文件的相对路径没跟 primary_output_dir：%r" % (p,))
+
+                old = FT._resolve("new_rel.txt", wm)
+                assert old == (Path.cwd() / "new_rel.txt").resolve(), (
+                    "读路径跟着写路径变了 —— 那一侧该保持旧行为：%r" % (old,))
+
+                r = FT.write_file("new_rel.txt", "hello")
+                assert r.get("success") is True, r
+                assert (task_dir / "new_rel.txt").read_text(
+                    encoding="utf-8") == "hello"
+                assert not (Path.cwd() / "new_rel.txt").exists(), (
+                    "文件落到了进程 cwd（数据根），不是选中的工作目录")
+
+                # Framework artifacts keep the cwd base: `data/plans/*.md`
+                # is read back through `plan.PLAN_DIR` (relative to cwd), so
+                # redirecting it into the session workspace would make the
+                # write disappear from the reader's point of view.
+                fw = FT._resolve("data/plans/plan-deadbeef.md", wm,
+                                 for_write=True)
+                assert fw == (Path.cwd() / "data/plans" /
+                              "plan-deadbeef.md").resolve(), (
+                    "框架制品被重定向进了工作区：%r" % (fw,))
+    print("  [ok] 新文件相对路径跟 primary_output_dir；框架制品仍按 cwd；"
+          "读路径不动")
+
+
 def test_mixed_file_fallback_says_so_out_loud():
     """混排文件里那一处用的是另一种行尾，允许命中，但要说出来。
 
@@ -675,6 +719,29 @@ def test_grep_output_modes():
           " context 拒 / 坏值拒")
 
 
+def test_grep_multiline_matches_across_lines():
+    """`multiline=true` 允许正则跨行；默认仍按行匹配。
+
+    两条负对照：不给 `multiline` 时同一条正则必须 0 命中；给了它也不改
+    `.` 的语义（`.` 仍不跨行，要跨行写 `(?s)`）。
+    """
+    with _lab() as (tmp, _g, _w):
+        ws = _ws(tmp)
+        (ws / "m.py").write_text(
+            "def f(a,\n       b):\n    return a + b\n", encoding="utf-8")
+        with _session():
+            pat = r"def f\(a,\s+b\):"
+            one = FT.grep(pat)
+            assert "没有匹配" in one, one
+            two = FT.grep(pat, multiline=True)
+            assert "m.py" in two and "def f(a" in two, two
+            dot = FT.grep(r"def f\(a,.*b\):", multiline=True)
+            assert "没有匹配" in dot, dot
+            dotall = FT.grep(r"def f\(a,(?s:.*?)b\):", multiline=True)
+            assert "m.py" in dotall, dotall
+    print("  [ok] grep multiline：默认不跨行 / 跨行命中 / `.` 不跨行 / (?s) 可跨行")
+
+
 def test_symlinks_are_not_followed():
     """纪律 ④：不跟符号链接。根是符号链接时按目标分类，不从根上逃逸。"""
     import os
@@ -895,7 +962,7 @@ def test_is_write_like_is_fail_closed():
     for name in ("write_file", "edit_file", "delete_files", "deliver_file",
                  "create_document", "add_block", "run_command", "todo_write"):
         assert SA.is_write_like(name) is True, "%s 该被判成写类" % name
-    for name in ("read_file", "glob", "grep", "parse_docx", "get_document_info"):
+    for name in ("read_file", "glob", "grep", "parse_docx", "get_document_text"):
         assert SA.is_write_like(name) is False, "%s 是纯读" % name
     assert SA.is_write_like("some_tool_nobody_classified") is True, (
         "★ fail-closed：谁都没分类过的名字必须默认**拒**，不是默认放行")

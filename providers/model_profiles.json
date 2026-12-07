@@ -254,7 +254,7 @@
         "compat": {
           "reasoning_field": "reasoning_content",
           "max_tokens_field": "max_tokens",
-          "cache_format": "alibaba",
+          "cache_format": "alibaba", "stream_usage": true,
           "require_assistant_after_tool": false,
           "supports_thinking_block_binding": "unknown",
           "reports_finish_reason": true
@@ -624,6 +624,228 @@
         "status": "active",
         "note": "本地运行时，token 缓存默认开并在响应里报数；能力随所加载模型而变，落 unknown。"
       }
+    },
+    "longcat": {
+      "tool_call": "unknown",
+      "parallel_tool_call": "unknown",
+      "response_schema": "unknown",
+      "system_message": true,
+      "thinking": {
+        "supported": "unknown",
+        "efforts": [],
+        "budget_min": 0,
+        "budget_max": 0,
+        "budget_default": 0
+      },
+      "parameters": {
+        "temperature": "unknown",
+        "top_p": "unknown",
+        "top_k": "unknown",
+        "max_tokens": true,
+        "stop_sequences": true
+      },
+      "compat": {
+        "reasoning_field": "",
+        "max_tokens_field": "",
+        "cache_format": "",
+        "require_assistant_after_tool": false,
+        "supports_thinking_block_binding": "unknown",
+        "reports_finish_reason": false
+      },
+      "aliases": [],
+      "deprecated": false,
+      "status": "unknown",
+      "on_unsupported": {
+        "tool_call": "error",
+        "media": "degrade",
+        "parameter": "drop"
+      },
+      "note": "官方文档没有给出这一格，沿用默认值（没有推断具体值）。"
+    },
+    "stepfun": {
+      "tool_call": "unknown",
+      "parallel_tool_call": "unknown",
+      "response_schema": "unknown",
+      "system_message": true,
+      "thinking": {
+        "supported": "unknown",
+        "efforts": [],
+        "budget_min": 0,
+        "budget_max": 0,
+        "budget_default": 0
+      },
+      "parameters": {
+        "temperature": "unknown",
+        "top_p": "unknown",
+        "top_k": "unknown",
+        "max_tokens": true,
+        "stop_sequences": true
+      },
+      "compat": {
+        "reasoning_field": "",
+        "max_tokens_field": "",
+        "cache_format": "",
+        "require_assistant_after_tool": false,
+        "supports_thinking_block_binding": "unknown",
+        "reports_finish_reason": false
+      },
+      "aliases": [],
+      "deprecated": false,
+      "status": "unknown",
+      "on_unsupported": {
+        "tool_call": "error",
+        "media": "degrade",
+        "parameter": "drop"
+      },
+      "note": "官方文档没有给出这一格，沿用默认值（没有推断具体值）。"
+    },
+    "mistral": {
+      "tool_call": "unknown",
+      "parallel_tool_call": "unknown",
+      "response_schema": "unknown",
+      "system_message": true,
+      "thinking": {
+        "supported": "unknown",
+        "efforts": [],
+        "budget_min": 0,
+        "budget_max": 0,
+        "budget_default": 0
+      },
+      "parameters": {
+        "temperature": "unknown",
+        "top_p": "unknown",
+        "top_k": "unknown",
+        "max_tokens": true,
+        "stop_sequences": true
+      },
+      "compat": {
+        "reasoning_field": "",
+        "max_tokens_field": "",
+        "cache_format": "",
+        "require_assistant_after_tool": false,
+        "supports_thinking_block_binding": "unknown",
+        "reports_finish_reason": false
+      },
+      "aliases": [],
+      "deprecated": false,
+      "status": "unknown",
+      "on_unsupported": {
+        "tool_call": "error",
+        "media": "degrade",
+        "parameter": "drop"
+      },
+      "note": "官方文档没有给出这一格，沿用默认值（没有推断具体值）。"
+    },
+    "together": {
+      "tool_call": "unknown",
+      "parallel_tool_call": "unknown",
+      "response_schema": "unknown",
+      "system_message": true,
+      "thinking": {
+        "supported": "unknown",
+        "efforts": [],
+        "budget_min": 0,
+        "budget_max": 0,
+        "budget_default": 0
+      },
+      "parameters": {
+        "temperature": "unknown",
+        "top_p": "unknown",
+        "top_k": "unknown",
+        "max_tokens": true,
+        "stop_sequences": true
+      },
+      "compat": {
+        "reasoning_field": "",
+        "max_tokens_field": "",
+        "cache_format": "",
+        "require_assistant_after_tool": false,
+        "supports_thinking_block_binding": "unknown",
+        "reports_finish_reason": false
+      },
+      "aliases": [],
+      "deprecated": false,
+      "status": "unknown",
+      "on_unsupported": {
+        "tool_call": "error",
+        "media": "degrade",
+        "parameter": "drop"
+      },
+      "note": "官方文档没有给出这一格，沿用默认值（没有推断具体值）。"
+    },
+    "deepinfra": {
+      "tool_call": "unknown",
+      "parallel_tool_call": "unknown",
+      "response_schema": "unknown",
+      "system_message": true,
+      "thinking": {
+        "supported": "unknown",
+        "efforts": [],
+        "budget_min": 0,
+        "budget_max": 0,
+        "budget_default": 0
+      },
+      "parameters": {
+        "temperature": "unknown",
+        "top_p": "unknown",
+        "top_k": "unknown",
+        "max_tokens": true,
+        "stop_sequences": true
+      },
+      "compat": {
+        "reasoning_field": "",
+        "max_tokens_field": "",
+        "cache_format": "",
+        "require_assistant_after_tool": false,
+        "supports_thinking_block_binding": "unknown",
+        "reports_finish_reason": false
+      },
+      "aliases": [],
+      "deprecated": false,
+      "status": "unknown",
+      "on_unsupported": {
+        "tool_call": "error",
+        "media": "degrade",
+        "parameter": "drop"
+      },
+      "note": "官方文档没有给出这一格，沿用默认值（没有推断具体值）。"
+    },
+    "mimo": {
+      "tool_call": "unknown",
+      "parallel_tool_call": "unknown",
+      "response_schema": "unknown",
+      "system_message": true,
+      "thinking": {
+        "supported": "unknown",
+        "efforts": [],
+        "budget_min": 0,
+        "budget_max": 0,
+        "budget_default": 0
+      },
+      "parameters": {
+        "temperature": "unknown",
+        "top_p": "unknown",
+        "top_k": "unknown",
+        "max_tokens": true,
+        "stop_sequences": true
+      },
+      "compat": {
+        "reasoning_field": "",
+        "max_tokens_field": "",
+        "cache_format": "",
+        "require_assistant_after_tool": false,
+        "supports_thinking_block_binding": "unknown",
+        "reports_finish_reason": false
+      },
+      "aliases": [],
+      "deprecated": false,
+      "status": "unknown",
+      "on_unsupported": {
+        "tool_call": "error",
+        "media": "degrade",
+        "parameter": "drop"
+      },
+      "note": "官方文档没有给出这一格，沿用默认值（没有推断具体值）。"
     }
   }
 }

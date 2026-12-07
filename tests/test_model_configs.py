@@ -99,20 +99,21 @@ def _mk(MC, **kw):
 # 1. 八条判据
 # ----------------------------------------------------------------------
 
-def test_the_cards_are_the_twelve_the_user_named():
+def test_the_cards_are_the_ones_the_user_named():
     from core import model_configs as MC
     want = ["GPT", "Claude", "Deepseek", "Qwen", "GLM", "Kimi",
-            "Gemini", "Grok", "Minimax", "火山引擎", "腾讯混元",
-            "Ollama（本地）", "其他"]
-    check("★ 卡片表：显示名与用户给的那些逐字一致（12 张 + 后来加的 `ollama`）",
+            "Gemini", "Grok", "Minimax", "火山引擎", "腾讯混元", "MiMo",
+            "LongCat", "StepFun", "Mistral", "Azure", "OpenRouter",
+            "SiliconFlow", "LM Studio", "Together", "DeepInfra",
+            "本地", "其他"]
+    check("★ 卡片表：显示名与用户给的那些逐字一致",
           [MC.CARD_LABEL[c] for c in MC.CARD_IDS] == want,
           repr([MC.CARD_LABEL[c] for c in MC.CARD_IDS]))
     check("★ 判据 3：`claude` 卡 = Anthropic 协议", MC.provider_dir_of("claude") == "anthropic")
     check("★ 判据 3：「其他」走 OpenAI 兼容", MC.provider_dir_of("other") == "openai")
-    check("★ 判据 3：那几张**平台/中转站**（azure/lmstudio/openrouter/siliconflow）"
-          "没有自己的卡，一律归「其他」",
-          not any(k in MC.CARD_IDS for k in
-                  ("azure", "lmstudio", "openrouter", "siliconflow")))
+    check("★ 判据 3：平台/中转站各有自己的卡，且指向对应目录",
+          all(MC.CARD_PROVIDER.get(k) == k for k in
+              ("azure", "lmstudio", "openrouter", "siliconflow")))
     #: `ollama` 有自己的一张卡（从「其他」里分出来）——
     #:   所以它必须在表里。这一条与上面那条成对：上面漏了它就没人管，
     #:   而它自己不在这里被点名的话，"哪天被谁挪回其他"也没人会发现。
@@ -814,6 +815,44 @@ def test_status_reads_the_provider_the_scheduler_swapped_in():
         os.chdir(cwd)
 
 
+def test_status_prefers_the_default_entry_over_the_running_instance():
+    """端配置页把 A 设成默认之后，抬头必须显示 A。
+
+    现场：设完默认，`/api/status` 仍取正在跑的旧实例，抬头一直停在旧名字，
+    看起来像"设默认没生效"。判据：有默认条目时条目赢；实例只在没有条目时兜底。
+    """
+    class _P:
+        def __init__(self, model):
+            self._model = model
+            self._provider_name = "deepseek"
+
+    class _S:
+        def __init__(self, prov):
+            self._provider = prov
+
+    MC = _fresh()
+    e = _mk(MC, card="deepseek", name="新的", model="deepseek-flash",
+            base_url="https://api.deepseek.com/v1", api="sk-x")
+    MC.set_default(e["id"])
+    cwd = os.getcwd()
+    try:
+        os.chdir(_ROOT)
+        import web.server as S
+        old_sched = getattr(S, "_scheduler", None)
+        old_prov = S._provider
+        S._provider = _P("old-model")
+        S._scheduler = _S(_P("old-model"))
+        try:
+            got = S._active_model_info()
+        finally:
+            S._scheduler = old_sched
+            S._provider = old_prov
+        check("★★ 抬头显示刚设为默认的那条（不是正在跑的旧实例）",
+              got.get("model") == "deepseek-flash", repr(got))
+    finally:
+        os.chdir(cwd)
+
+
 def test_the_preflight_only_walks_and_leaves_no_footprints():
     """`preflight` —— 「只试装、不注册」，而且装不上时说得出为什么。
 
@@ -880,7 +919,7 @@ def test_probe_refuses_to_go_out_without_a_key():
     check("★★ 说人话，不把上游那句 `****eded` 丢给用户",
           "API Key" in why and "eded" not in why, why)
     check("★ 需要 key 的判据只有一处：这两张卡免 key",
-          MC.KEYLESS_CARDS == frozenset({"ollama", "other"}),
+          MC.KEYLESS_CARDS == frozenset({"ollama", "lmstudio", "other"}),
           repr(MC.KEYLESS_CARDS))
     #: 引导据此拦第二问 —— 判据留在后端，界面不自己抄一张卡名表。
     rows = {c["id"]: c for c in MC.card_defaults()}
@@ -1021,6 +1060,89 @@ def test_env_overrides_the_three_fields():
         _fresh()
 
 
+def test_the_mode_switches_the_endpoint():
+    """一张卡两条计费方式：存的是哪条，地址/模型就按哪条走。"""
+    MC = _fresh()
+    plan = _mk(MC, card="stepfun", name="套餐 A", model="step-5-preview",
+               base_url="", api="sk-step", mode="plan")
+    check("★ 建的时候存下了 mode", plan.get("mode") == "plan", repr(plan.get("mode")))
+    check("★ 地址留空 -> 用套餐通道的默认地址",
+          MC.mode_of(plan)["base_url"] == "https://api.stepfun.com/step_plan/v1",
+          repr(MC.mode_of(plan)))
+    cfg = MC._model_cfg_of(plan, plan["id"])
+    check("★★ 装实例时那一格也是套餐地址",
+          cfg.get("base_url") == "https://api.stepfun.com/step_plan/v1",
+          repr(cfg.get("base_url")))
+    check("★ 套餐通道仍走厂商自己的 provider 目录",
+          MC.provider_dir_for(plan) == "stepfun", MC.provider_dir_for(plan))
+
+    api = _mk(MC, card="stepfun", name="按量 A", model="step-5-preview",
+              base_url="", api="sk-step2")
+    check("★ 没写 mode = 默认（按量）通道",
+          MC.mode_of(api)["id"] == "api", repr(MC.mode_of(api)))
+    cfg2 = MC._model_cfg_of(api, api["id"])
+    check("★ 默认通道的地址也没漂",
+          cfg2.get("base_url") == "https://api.stepfun.com/v1",
+          repr(cfg2.get("base_url")))
+
+    why = _rejects(MC.create, card="stepfun", name="x", model="m",
+                   base_url="", api="k", mode="no-such-mode")
+    check("★★ 不认识的 mode 拒，且说得出可选项",
+          bool(why) and "套餐" in why, why)
+
+    moved = MC.update(plan["id"], mode="api")
+    check("★ 改模式落得下去", moved.get("mode") == "api", repr(moved.get("mode")))
+
+    payload = MC.cards_payload()
+    card = next(c for c in payload["cards"] if c["id"] == "stepfun")
+    check("★ 卡片载荷带上了两条通道", len(card.get("modes") or []) == 2,
+          repr(card.get("modes")))
+    row = next(r for r in card["configs"] if r["id"] == plan["id"])
+    check("★ 条目载荷带上了它走哪条", row.get("mode") == "api", repr(row.get("mode")))
+
+
+def test_custom_headers_are_validated_and_masked():
+    """自定义请求头：进请求体、可合并、能清空、显示只给值尾。"""
+    MC = _fresh()
+    e = _mk(MC, card="other", name="中转", model="m", base_url="https://relay/v1",
+            api="sk-relay", headers={"x-api-key": "abcdefgh", "x-org": "team"})
+    check("★ 建的时候存下了两条头",
+          e.get("headers") == {"x-api-key": "abcdefgh", "x-org": "team"},
+          repr(e.get("headers")))
+    cfg = MC._model_cfg_of(e, e["id"])
+    check("★★ 装实例时请求头跟着条目走",
+          cfg.get("headers") == {"x-api-key": "abcdefgh", "x-org": "team"},
+          repr(cfg.get("headers")))
+
+    payload = MC.cards_payload()
+    row = next(r for c in payload["cards"] for r in c["configs"]
+               if r["id"] == e["id"])
+    check("★★ 读侧只给名字与值尾（与 api 同一条判据）",
+          row.get("headers") == [{"name": "x-api-key", "value_tail": "efgh"},
+                                 {"name": "x-org", "value_tail": "team"}],
+          repr(row.get("headers")))
+    check("★ 读侧不该出现明文", "abcdefgh" not in repr(row), repr(row)[:200])
+
+    kept = MC.update(e["id"], headers={"x-api-key": "", "x-org": "team"})
+    check("★★ 空值 = 保留旧值（界面拿不到明文）",
+          kept["headers"]["x-api-key"] == "abcdefgh", repr(kept.get("headers")))
+    dropped = MC.update(e["id"], headers={"x-api-key": "new-key"})
+    check("★ 没提到的名字 = 删掉",
+          dropped["headers"] == {"x-api-key": "new-key"}, repr(dropped.get("headers")))
+    cleared = MC.update(e["id"], headers={})
+    check("★ 空字典 = 全清", cleared["headers"] == {}, repr(cleared.get("headers")))
+
+    why = _rejects(MC.create, card="other", name="x", model="m",
+                   api="k", headers={"Host": "evil"})
+    check("★ 框架自己写的头不许自定义", bool(why), why)
+    why = _rejects(MC.create, card="other", name="x", model="m",
+                   api="k", headers={"x-a": "line1\r\nx-b: line2"})
+    check("★★ 值里不许有换行（请求走私的形状）", bool(why), why)
+    why = _rejects(MC.create, card="other", name="x", model="m",
+                   api="k", headers={"bad name": "v"})
+    check("★ 名字的字符集要合法", bool(why), why)
+
+
 def main() -> int:
     print("=" * 62)
     print("Model config entries -- the ledger")
@@ -1028,12 +1150,14 @@ def main() -> int:
     before = prod_snapshot()
     try:
         with sandbox():
-            for fn in (test_the_cards_are_the_twelve_the_user_named,
+            for fn in (test_the_cards_are_the_ones_the_user_named,
                        test_the_rules_hold,
                        test_the_per_card_limit_is_enforced_inside_the_lock,
                        test_the_rules_can_go_red,
                        test_the_ledger_round_trips,
                        test_capability_override,
+                       test_the_mode_switches_the_endpoint,
+                       test_custom_headers_are_validated_and_masked,
                        test_update_rejects_a_bad_row_and_touches_nothing,
                        test_credentials_never_leak_from_the_read_side,
                        test_the_seed_from_the_legacy_config,
@@ -1043,6 +1167,7 @@ def main() -> int:
                        test_the_entry_becomes_a_live_provider,
                        test_the_scheduler_picks_up_the_default_entry,
                        test_status_reads_the_provider_the_scheduler_swapped_in,
+                       test_status_prefers_the_default_entry_over_the_running_instance,
                        test_the_preflight_only_walks_and_leaves_no_footprints,
                        test_the_local_card_needs_no_key,
                        test_probe_refuses_to_go_out_without_a_key,

@@ -10,9 +10,11 @@
 
 三条不变量，正反两向都钉：
 
-1. 没配过才给默认那一批；而且不落盘（文件里不该凭空多出这个键）。
+1. 没配过 = 空表；而且不落盘（文件里不该凭空多出这个键）。
+   （2026-11-30 起不再预置任何默认规避目录。）
 2. 配过（包括空表）就原样交出来 —— `GET 返回的表 == 文件里存的那张表`。
-3. `null` = 恢复默认：键被移除，下一次 GET 又回到默认那一批。
+3. `null` = 恢复默认：键被移除，下一次 GET 仍是空表。
+4. 老版本存下来的旧默认清单，启动时清一次。
 
 第 2 条是这次修的正是它：旧的 merge 让这条恒假，而界面上只表现为"删了又回来"。
 
@@ -83,32 +85,28 @@ def _stored(tmp_root: Path) -> dict:
 
 # 一、没配过 -> 默认；而且不落盘
 
-def test_fresh_install_gets_defaults_without_persisting(tmp_root):
+def test_fresh_install_gets_no_defaults_without_persisting(tmp_root):
     S, c, token = _boot()
     body = _get(c, token)
     got = body.get("forbidden_directories")
-    from core.workspace import resolve_default_excludes
-    check("GET 给出的是默认那一批", got == resolve_default_excludes(), repr(got)[:200])
+    check("GET 给出的是空表（不预置任何默认目录）", got == [], repr(got)[:200])
     check("★ 而且**没有**被写进文件（读不到键 = 从没配过）",
           "forbidden_directories" not in _stored(tmp_root),
           repr(sorted(_stored(tmp_root).keys()))[:200])
 
 
-# 二、删掉一条默认 -> 它真的没了（这就是用户报的那条）
+# 二、删掉用户自己加的一条 -> 它真的没了
 
-def test_deleting_a_default_entry_sticks(tmp_root):
+def test_deleting_a_user_entry_sticks(tmp_root):
     S, c, token = _boot()
-    from core.workspace import resolve_default_excludes
-    defaults = resolve_default_excludes()
-    check("先自证：默认那一批至少有两条（不然下面删的都是空的）",
-          len(defaults) >= 2, repr(defaults)[:200])
-    kept = defaults[1:]
-    r = _post(c, token, {"forbidden_directories": kept})
+    first, second = "D:/Games/saves", "D:/MyImportant"
+    _post(c, token, {"forbidden_directories": [first, second]})
+    r = _post(c, token, {"forbidden_directories": [second]})
     check("写进去 -> 200", r.status_code == 200, str(r.status_code))
     got = _get(c, token).get("forbidden_directories")
-    check("★★ 删掉的那条**没有回来**", got == kept, repr(got)[:200])
-    check("★★ 文件里存的就是用户那张表（默认没被并进去）",
-          _stored(tmp_root).get("forbidden_directories") == kept,
+    check("★★ 删掉的那条**没有回来**", got == [second], repr(got)[:200])
+    check("★★ 文件里存的就是用户那张表",
+          _stored(tmp_root).get("forbidden_directories") == [second],
           repr(_stored(tmp_root).get("forbidden_directories"))[:200])
 
 
@@ -129,9 +127,8 @@ def test_null_restores_the_defaults(tmp_root):
     check("★ 键被移除（不是存了一个 null）",
           "forbidden_directories" not in _stored(tmp_root),
           repr(_stored(tmp_root).get("forbidden_directories", "<absent>")))
-    from core.workspace import resolve_default_excludes
-    check("再 GET 回到默认那一批",
-          _get(c, token).get("forbidden_directories") == resolve_default_excludes(),
+    check("再 GET 仍是空表（默认表本身是空的）",
+          _get(c, token).get("forbidden_directories") == [],
           repr(_get(c, token).get("forbidden_directories"))[:200])
 
 
@@ -150,10 +147,34 @@ def test_the_live_guard_follows_the_saved_list(tmp_root):
     check("★★ 空表要**清空**内存里那份规避清单",
           wm._security.forbidden_dirs == [], repr(wm._security.forbidden_dirs)[:200])
     wm2 = _wm({"stream_output": True})
-    names = {Path(x).name for x in wm2._security.forbidden_dirs}
-    want = {Path(x).name for x in resolve_default_excludes()}
-    check("★ 没有这个键时用的是默认那一批", want <= names,
-          "缺：%r" % (sorted(want - names),))
+    check("★ 没有这个键时也是空表（没有默认那一批）",
+          wm2._security.forbidden_dirs == [],
+          repr(wm2._security.forbidden_dirs)[:200])
+
+
+def test_legacy_defaults_are_cleared_once(tmp_root):
+    """老版本已经存下的那份清单：启动迁移清空一次，之后尊重用户的表。"""
+    import json
+    from core.workspace import reset_legacy_forbidden_dirs
+    p = tmp_root / "data" / "settings.json"
+    stamp = tmp_root / "data" / "runtime" / "forbidden_dirs_reset.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"forbidden_directories": ["C:/Windows", "D:/mine"],
+                             "other": 1}), encoding="utf-8")
+    check("★ 老清单被清掉（返回值 = 真的清过）",
+          reset_legacy_forbidden_dirs(p, stamp) is True)
+    data = json.loads(p.read_text(encoding="utf-8"))
+    check("★★ 清成空表，并且写了节流戳",
+          data.get("forbidden_directories") == [] and stamp.exists(), repr(data))
+    check("★ 别的键不许动", data.get("other") == 1, repr(data))
+
+    # 迁移过一次之后，用户新加的表要留着
+    p.write_text(json.dumps({"forbidden_directories": ["D:/mine"]}),
+                 encoding="utf-8")
+    check("★ 迁移只跑一次（第二次不动用户的新表）",
+          reset_legacy_forbidden_dirs(p, stamp) is False)
+    check("★★ 用户新加的那条还在",
+          json.loads(p.read_text(encoding="utf-8")).get("forbidden_directories") == ["D:/mine"])
 
 
 # ----------------------------------------------------------------------
@@ -163,11 +184,12 @@ def main() -> int:
     before = prod_snapshot()
     with sandbox() as tmp:
         tests = [
-            test_fresh_install_gets_defaults_without_persisting,
-            test_deleting_a_default_entry_sticks,
+            test_fresh_install_gets_no_defaults_without_persisting,
+            test_deleting_a_user_entry_sticks,
             test_an_explicit_empty_list_is_empty,
             test_null_restores_the_defaults,
             test_the_live_guard_follows_the_saved_list,
+            test_legacy_defaults_are_cleared_once,
         ]
         for fn in tests:
             try:

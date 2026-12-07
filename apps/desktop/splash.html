@@ -23,6 +23,9 @@
   浏览器预览模式下它只是个壳：不连后端、不读真状态，两个开关都是假的
   （`?demo=ready` / `?demo=fail`）。启动窗的观感只能靠目视验收。
 
+  版面：一块竖排的小窗 —— 上面是拼豆画（两棵树 + 中间长起来的那棵），
+  地面下方居中一行状态字。没有右侧引文栏（随机句已去掉）。
+
   素材：`splash-data.js`（由 `scripts/extract_beads.py` 从七张拼豆图抠出来的
   像素数据）。用经典脚本 + 全局变量，不是 ESM —— 判据是这个页面要在
   `file://` 下打开，而 `file://` 上的 `<script type="module">` 读同级 .js
@@ -32,21 +35,12 @@
   * { box-sizing: border-box; }
   /* 尺寸只有这一处。写死在 `.win` 上的话，改一次要同时动 HTML、预览脚本、
      以及 Electron 那个 `BrowserWindow` 的宽高 —— 三处，必然漂。
-     改这三个数之后预览图要重渲 —— 命令是
-     用开发树里的预览脚本重渲（截图工具不随发布；Pillow 复刻的预览算不对折行）。 */
+     改这两个数必须同时改 `main.cjs` 的 `SPLASH_W` / `SPLASH_H`，
+     否则症状是窗口比画布大一圈、内容被切或者多一条空白。 */
   :root {
-    --win-w: 688px;    /* 窗宽 */
-    --win-h: 386px;    /* 内容高（内层） */
-    /*: 上下各裁多少 —— 窗高 = `--win-h - 2 * --cut`。
-       判据（用户 2026-11-28）：框要收紧到内容附近，但内容一个像素都不许动。
-       所以裁的是内层的外边：`.inner` 仍按 `--win-h` 排版，只是往上偏 `--cut`，
-       屏幕坐标与裁之前逐像素相同；被裁掉的只有画布/右栏的空白边。
-       ⚠️ 改这个数必须同时改 `main.cjs` 的 `SPLASH_H`（= 386 - 2×cut），
-       两处对不上时症状是"下方多一条空白"或"内容被切掉一截"。 */
-    --cut: 28px;
-    --art-w: 364px;    /* 左半边（画）的宽度，剩下给右边那栏文字 */
-    --pad: 26px;       /* 右栏左右内边距 */
-    --quote-pad: 103px;/* 右栏那段字离顶多远（`alignStatus` 会按句长收窄它 —— 那是"上移"） */
+    --win-w: 420px;    /* 窗宽 */
+    --win-h: 272px;    /* 窗高 */
+    --art-h: 220px;    /* 画布高；地面在这一块底部往上 10px（见 GROUND_PAD） */
   }
   /* 背景默认透明 —— Electron 那个窗口是 `transparent: true` +
      `frame: false`，圆角与阴影是靠 CSS 画出来的，底子必须透。
@@ -63,85 +57,37 @@
      窗口那一层还会被 `main.cjs::setShape` 裁成同样的圆角（Windows 上
      透明合成不一定可信，形状裁剪是兜底 —— 两层都做才"一定看得见"）。 */
   .win {
-    width: var(--win-w); height: calc(var(--win-h) - 2 * var(--cut));
+    width: var(--win-w); height: var(--win-h);
     background: #fff; border-radius: 28px;
     box-shadow: 0 18px 60px rgba(24, 40, 20, .22), 0 2px 6px rgba(0, 0, 0, .06);
     overflow: hidden; position: relative;
+    display: flex; flex-direction: column;
     /* 拖动整窗：Electron 里用 `-webkit-app-region: drag`。
        浏览器里没这个属性（点着没反应是正常的）。 */
     -webkit-app-region: drag;
   }
-  /*: 内层保持原尺寸（`--win-h`）并上移 `--cut` ——
-     于是"裁掉上下两条"不会移动任何内容物（屏幕坐标不变），
-     被裁的只有画布/右栏的空白边。 */
-  .inner {
-    position: absolute; left: 0; top: calc(-1 * var(--cut));
-    width: var(--win-w); height: var(--win-h);
-    display: grid; grid-template-columns: var(--art-w) 1fr;
-  }
-  .art { position: relative; }
+  .art { position: relative; width: 100%; height: var(--art-h); flex: none; }
   .art canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 
-  /* ── 右半边 ─────────────────────────────────────────────────── */
-  .side {
-    padding: 0 var(--pad); position: relative;
+  /* ── 状态行 ─────────────────────────────────────────────────── */
+  /* 地面下方居中一行。它是这条流程里唯一会变的字（初始化 / 更新 / 就绪），
+     所以按文字宽度自适应、必要时折行 —— 不再需要躲避右侧引文。 */
+  .status {
+    flex: 1; display: flex; align-items: center; justify-content: center;
+    padding: 0 24px 12px;
     -webkit-app-region: no-drag;
-    /* 失败屏要在右半边里居中：`flex:1` 那一条只有父级是 flex 容器才成立。
-       （用户：启动失败的提示"没右侧居中" —— 修前它贴在左上角。） */
-    display: flex; flex-direction: column;
   }
-  /* 引言块用显式上边距，不靠 `justify-content: center`
-     （后者会让"往下移"变成"改一处、动全身"）。 */
-  .quote { padding-top: var(--quote-pad); overflow: hidden; }
-  /* ↑ 上边距是变量（`--quote-pad`）：`alignStatus` 会按句长临时收窄它 ——
-     那正是"文字整体上移"。`overflow:hidden` 是最后一道兜底：
-     收窄到头也放不下时截断，而不是让字越过状态行。
-     它只在用户自己往 `quotes.txt` 里塞了超长句时才会生效 ——
-     最长的那条俄文（Циолковский，7+4 行）收窄到 41px 就够放，不截。 */
-  /* 英文那段必须用比例字体、不能等宽：等宽 12px 下那一行是 ~310px，
-     而右栏只有 ~272px，会被折行。
-     这一条是渲染出来才看得见的：Pillow 预览里会被截成
-     `...to co` —— 而浏览器不会截、它会折，两者长得不一样。
-     不许写 `white-space: pre-line` —— 那会保住源文件里的
-     手动折行，于是折两次（源文件折一次、浏览器按栏宽再折一次），
-     折出 `…the Analytical / Engine / weaves…` 那种碎句。
-     源文件应当"写成一行"（`quotes.txt` 头上写着），这里就正常折。 */
-  .quote .orig {
-    /* 字体栈里必须有中日文那一档：Georgia 没有中日文字形 ——
-       渲染预览时那一条整行会变成豆腐块。
-       浏览器会自动回退，所以真实窗口里未必难看；但回退到哪一支是不确定的，
-       而"不确定的字体"就是"换台机器换一副面孔"。写死一支。
-       （西里尔字母 Georgia 自己就有，俄文那条不用管。） */
-    font-family: Georgia, "Times New Roman", "Microsoft YaHei", serif;
-    font-size: 13px; line-height: 1.7; color: #3d4a38; font-style: italic;
-    margin: 0 0 12px;
+  /* 三颗珠子与文字作为一整行居中（用户 2026-12-07：整体往右一点更对称）。
+     珠子参与排版、不再绝对定位 —— 整行的视觉重心落在窗宽正中。 */
+  .status-line {
+    position: relative; display: flex; align-items: center; gap: 10px;
+    /* 「正在更新…」那句英文比这扇窗宽 —— 必须让它按窗宽折行，
+       而不是把文字顶出右边缘（flex 子项的默认最小宽度是内容宽）。 */
+    max-width: 100%; min-width: 0;
   }
-  /* 原文本身就是中日文时不用斜体：斜体是给拉丁字母看的 ——
-     西文斜体是另一套字形，而中日文的"斜体"是浏览器硬斜出来的，
-     看着像排版事故（`《周易》`那条就是）。判据在 `showQuote` 里那一行。 */
-  .quote .orig.cjk {
-    font-style: normal;
-    font-family: "Microsoft YaHei", "Yu Gothic", "Hiragino Sans", serif;
-    letter-spacing: .01em;
-  }
-  .quote .zh {
-    font-size: 13px; line-height: 1.8; color: #52604c; margin: 0;
-  }
-  .quote .by { font-size: 11.5px; color: #98a492; margin-top: 10px; letter-spacing: .02em; }
-  /* 非中文界面只留原文（`SHOW_ZH === false`，由壳用 `?lang=` 带进来）。
-     译文整行不占位之后，"原文 → 出处"之间会剩下两段边距
-     （`.orig` 的下边距 12px 是给译文留的，再加 `.by` 的 10px），收紧成一段。
-     这不是"好看一点"：22px 的空隙在没有译文时会看着像漏了一行。 */
-  .quote.single .orig { margin-bottom: 0; }
-
-  /* 「正在初始化…」与棕色地平线齐平。
-     不写死 y —— 那个 y 由左边那棵树的几何算出来（见 `alignStatus()`）：
-     写死的话，"改窗子高度 / 改一格多少像素"这两个动作里任意一个都会让它错位，
-     而错位之后它只是看着有点歪，不会报错。 */
-  .status { position: absolute; left: 30px; right: 30px; display: flex; align-items: center; gap: 10px; }
   /* 三颗珠子在弹 —— 用拼豆的颜色（`#A5D279` 绿 · `#D29D79` 浅棕），
-     这样它和左边那棵树的材质是同一套，不是两个世界的东西。 */
-  .dots { display: inline-flex; gap: 5px; }
+     这样它和上面那棵树的材质是同一套，不是两个世界的东西。 */
+  .dots { display: inline-flex; gap: 5px; flex: none; }
   .dots i {
     width: 7px; height: 7px; border-radius: 2px; background: #A5D279;
     animation: hop 1.05s ease-in-out infinite;
@@ -152,16 +98,23 @@
     0%, 60%, 100% { transform: translateY(0); opacity: .45; }
     30%           { transform: translateY(-4px); opacity: 1; }
   }
-  .status b { font-size: 13px; font-weight: 500; color: #4a5645; letter-spacing: .03em; }
+  .status b {
+    font-size: 13px; font-weight: 500; color: #4a5645; letter-spacing: .03em;
+    text-align: center; min-width: 0; overflow-wrap: break-word;
+  }
 
   /* ── 失败态 ────────────────────────────────────────────────────
      判据：加载失败要有兜底，并给出报错提醒。
      没有这一屏时，这种情形是没有窗口、没有托盘、进程静默消失（30 秒后 reject 无人接）
      —— 用户看到的是"点了没反应"。这一屏就是把它换成人话。 */
-  /* 两轴都居中 —— 竖向靠 `flex:1` + `justify-content`，横向靠 `align-items`。
-     `text-align:center` 是给多行文字用的（`<p>` 会各自左对齐）。 */
-  .fail { display: none; flex: 1; flex-direction: column; justify-content: center;
-          align-items: center; text-align: center; }
+  .fail {
+    display: none; position: absolute; inset: 0;
+    flex-direction: column; justify-content: center; align-items: center;
+    text-align: center; padding: 0 30px;
+    /* 它是 `.win` 的直接子节点，而 `.win` 整块是可拖动区 ——
+       不写这一行，『重试 / 退出』按不动（点击被当成拖窗口）。 */
+    -webkit-app-region: no-drag;
+  }
   .fail h3 { margin: 0 0 8px; font-size: 14px; color: #a8543f; font-weight: 600; }
   .fail p  { margin: 0 0 6px; font-size: 12.5px; line-height: 1.7; color: #6a7265; }
   /* 原因那一行是这一屏唯一有用的信息 —— 加粗、加深、允许换行。
@@ -176,7 +129,7 @@
     border: 1px solid #cdd8c6; background: #f4f8f1; color: #46523f; cursor: pointer;
   }
   .fail button.primary { background: #7fb356; border-color: #7fb356; color: #fff; }
-  body.is-fail .quote, body.is-fail .status { display: none; }
+  body.is-fail .art, body.is-fail .status { display: none; }
   body.is-fail .fail { display: flex; }
 
   /* ── 调试条（只在 `?demo=` 时出现；出货版没有它）──────────────── */
@@ -192,56 +145,47 @@
 
   /* ── 深色 ────────────────────────────────────────────────────────
      只换底色与文字：左边那幅拼豆画（画布上的珠子）一个颜色都不动 ——
-     它是素材，不是界面。判据同 `styles.css` 那条：令牌给界面，素材归素材。 */
-  :root[data-theme="dark"] body.preview { background: #22271f; }
+     它是素材，不是界面。判据同 `styles.css` 那条：令牌给界面，素材归素材。
+     窗口底色取自主界面的「侧栏」那一格（深色 `#1F1F1F`）。 */
+  :root[data-theme="dark"] body.preview { background: #171717; }
   :root[data-theme="dark"] .win {
-    background: #171b18;
+    background: #1F1F1F;
     box-shadow: 0 18px 60px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .35);
   }
-  :root[data-theme="dark"] .quote .orig { color: #d7e1d9; }
-  :root[data-theme="dark"] .quote .zh { color: #bfcbc1; }
-  :root[data-theme="dark"] .quote .by { color: #8b978d; }
   :root[data-theme="dark"] .status b { color: #cfd9d1; }
   :root[data-theme="dark"] .fail h3 { color: #e59a80; }
   :root[data-theme="dark"] .fail p { color: #b7c2b9; }
   :root[data-theme="dark"] .fail .why { color: #e8f0e9; }
   :root[data-theme="dark"] .fail button {
-    border-color: #33403a; background: #1f2622; color: #dbe4dc;
+    border-color: #33403a; background: #2a2a2a; color: #dbe4dc;
   }
   :root[data-theme="dark"] .fail button.primary {
     background: #5f9a4c; border-color: #5f9a4c; color: #fff;
   }
   :root[data-theme="dark"] .dbg button {
-    border-color: #33403a; background: #1f2622; color: #dbe4dc;
+    border-color: #33403a; background: #2a2a2a; color: #dbe4dc;
   }
 </style>
 </head>
 <body>
   <div class="win">
-    <div class="inner">
     <div class="art"><canvas id="c"></canvas></div>
-    <div class="side">
-      <div class="quote">
-        <p class="orig" id="q-orig"></p>
-        <p class="zh" id="q-zh"></p>
-        <div class="by" id="q-by"></div>
-      </div>
-      <div class="status">
+    <div class="status">
+      <div class="status-line">
         <span class="dots"><i></i><i></i><i></i></span>
         <b id="st">正在初始化…</b>
       </div>
-
-      <div class="fail">
-        <h3 data-i18n>启动失败</h3>
-        <!-- 只显示真实原因。写死一句"30 秒内没有就绪"会在秒级失败
-             （后端进程一退就退）里把原因说反 —— 那时等的时间是 1 秒不是 30 秒。 -->
-        <p id="f-why" class="why"></p>
-        <div class="row">
-          <button class="primary" data-i18n onclick="retryApp()">重试</button>
-          <button data-i18n onclick="quitApp()">退出</button>
-        </div>
-      </div>
     </div>
+
+    <div class="fail">
+      <h3 data-i18n>启动失败</h3>
+      <!-- 只显示真实原因。写死一句"30 秒内没有就绪"会在秒级失败
+           （后端进程一退就退）里把原因说反 —— 那时等的时间是 1 秒不是 30 秒。 -->
+      <p id="f-why" class="why"></p>
+      <div class="row">
+        <button class="primary" data-i18n onclick="retryApp()">重试</button>
+        <button data-i18n onclick="quitApp()">退出</button>
+      </div>
     </div>
   </div>
 
@@ -262,9 +206,7 @@ function boot(tag) {
 boot("script-start");
 
 // ── 界面语言（`?lang=zh|en|…`，由 `main.cjs::openSplash()` 带进来）──────────
-// 两件事都由它定：
-//   ① 引文要不要带中文译文（非中文只留原文 —— 用户）；
-//   ② 小窗自己那几句话（「正在初始化…」/ 失败屏）用哪种语言。
+// 小窗自己那几句话（「正在初始化…」/ 失败屏）用哪种语言。
 // 没带参数（浏览器里直接打开预览），按中文（源码语言）。
 const PAGE_LANG = (new URLSearchParams(location.search).get("lang") || "zh").toLowerCase();
 const SHOW_ZH = PAGE_LANG.startsWith("zh");
@@ -310,68 +252,15 @@ if (!D || !D.frames || !D.palette) {
 const PAL = D.palette;
 boot("data-ok");
 
-// ── 随机句 ───────────────────────────────────────────────────────
-//
-// 句子不在代码里硬编码：主进程去读 `apps/desktop/` 那个
-//    `quotes.txt`，页面通过 `window.shell.quotes()` 拉回来。
-//    改 txt、重启，就生效，不碰代码、不重新构建。
-//    文件格式与"怎么写"写在那个 txt 自己头上（那才是用户看的地方），
-//    机械读者是 `tests/test_splash_quotes.py`。
-//
-
-//: 📌 内置兜底：只在读不到那个 txt 时用（文件被删 / 权限 / 打包路径变了）。
-//: 判据：宁可显示一句我们自己的话，也不要让右栏空着 —— 空着看起来像坏了。
-const FALLBACK_QUOTES = [
-  { orig: "This is only a foretaste of what is to come and only the shadow of what is going to be.",
-    zh: "“这只是未来的一点预尝，也只是将要到来之物投下的影子。”",
-    by: "Alan Turing, The Times, 1949" },
-  { orig: "We may say most aptly, that the Analytical Engine weaves algebraical patterns just as the Jacquard-loom weaves flowers and leaves.",
-    zh: "“我们可以说，解析机编织代数图案，就像雅卡尔提花机编织花与叶。”",
-    by: "Ada Lovelace, 1843" },
-];
-
-/** 挑一句显示。
- *
- *  每句单独成段，把内容交给浏览器去折行。
- *  若 `.quote .orig` 挂着 `white-space: pre-line`，而源文件里那几句是
- *  手动折过行的，折两次：源文件折一次、浏览器按栏宽再折一次，
- *  折出 `…the Analytical / Engine / weaves…` 那种碎句。
- *，源文件应当写成一行（txt 头上写着），这里也不保留换行。
- *
- *  `zh` 可以没有（原文本身就是中文的那几条），那一格整个隐掉，
- *  不是留一行空的（空行看着像"这句没译完"）。
- */
-function showQuote(q) {
-  const el = document.getElementById("q-orig");
-  el.textContent = q.orig;
-  //: 原文里一个拉丁字母都没有，它是中日文，去掉斜体（见上面 `.cjk` 那段）。
-  //:   用"有没有 Latin 字母"当判据，不是"有没有 CJK 字" ——
-  //:   俄文那条一个 CJK 都没有，但它该保留斜体（西文斜体是真字形）。
-  el.classList.toggle("cjk", !/[A-Za-z]/.test(q.orig));
-  const zh = document.getElementById("q-zh");
-  //: 非中文界面不显示译文（`SHOW_ZH` 见上面那个常量的说明）。
-  //:   原文本身是中文的那几条（没有 `zh`）照旧只有一段 —— 那是"原文"，不是译文。
-  const showZh = SHOW_ZH && !!q.zh;
-  zh.textContent = showZh ? q.zh : "";
-  zh.style.display = showZh ? "" : "none";
-  //: 只留原文，收紧"原文 → 出处"的间距（见 CSS `.quote.single`）。
-  document.querySelector(".quote").classList.toggle("single", !showZh);
-  //: 出处前面那个破折号也跟着语言走：中文用「—— 」，西文用一个长破折号。
-  document.getElementById("q-by").textContent = (SHOW_ZH ? "—— " : "— ") + q.by;
-  // 换了句子，右栏的高度变了，状态行要重新摆（见 `realignStatus` 的 docstring）
-  realignStatus();
-}
-
 // ── 素材 → 画布坐标 ──────────────────────────────────────────────
 // (1)-(6) 是逐帧的长树（32x32 格，图纸格距 30px）；
 // (7) 是常驻背景（27x18 格，格距 27px）—— 两者不在同一张画布上，
 // 所以这里由我们自己定"一格画多少像素"，对齐是由构造保证的。
 const BG_PX = 13;      // 背景一格
 const TREE_PX = 9;     // 生长树一格
-//: 整幅画往上挪几像素 —— 窗子收小的同时，上头的留白再收一点
-//:   （不然收完显得头重）。
-//: 只有这一个数，背景与树共用它。
-const TOP_SHIFT = 22;
+//: 地面（每帧最下面那一行棕色珠子）离画布底部多远。
+//: 状态行在画布下面，这两个数一起决定"文字离地面多近"。
+const GROUND_PAD = 10;
 
 /** 「最后一帧里最下面那一行珠子」= 那条棕色地面。 */
 function groundRowOf(fr) {
@@ -395,14 +284,12 @@ function drawBead(ctx, x, y, s, fill) {
   ctx.fill();
 }
 
-/** 背景（常驻，一次画好）。 */
-function drawBg(ctx, cw, ch) {
+/** 背景（常驻，一次画好）。左右居中；底边贴着地面。 */
+function drawBg(ctx, g) {
   const bg = D.background, w = bg.w;
   const total = w * BG_PX, totalH = bg.h * BG_PX;
-  // 背景居中放：不撑满，留白 —— 留白是这个画面的一部分。
-  // 那个 `- TOP_SHIFT` 与树那边共用同一个数（见 `treeGeom`）：
-  //    两处各写一个"往上挪几像素"，迟早会不同步，而症状只是"看着有点歪"。
-  const ox = (cw - total) / 2, oy = (ch - totalH) / 2 - TOP_SHIFT;
+  const ox = (g.cw - total) / 2;
+  const oy = g.groundY - totalH + BG_PX / 2;
   for (let i = 0; i < bg.cells.length; i++) {
     const v = bg.cells[i];
     if (!v) continue;
@@ -435,8 +322,8 @@ function resize() {
 function redraw() {
   const g = treeGeom();
   ctx.clearRect(0, 0, g.cw, g.ch);
-  drawBg(ctx, g.cw, g.ch);
-  // 生长树：居中（"在 7 的两棵树中间"）。
+  drawBg(ctx, g);
+  // 生长树：居中（"在背景那两棵树中间"）。
   // 直接画第 `frame` 帧 —— 颜色与形状就是图上那一张。
   //    而那条棕色地面在每一帧里都有（连第 1 帧都有），所以它
   //    "一开始就在"，不需要额外画一遍、也不该由动画把它长出来。
@@ -447,89 +334,21 @@ function redraw() {
     drawBead(ctx, g.ox + (i % F.w) * g.px, g.oy + ((i / F.w) | 0) * g.px,
              g.px, PAL[v - 1]);
   }
-  alignStatus(g);
 }
 
-/** 左边那棵树的几何 —— 一处算，画与"对齐状态行"共用它。
+/** 画与背景共用的几何 —— 一处算。
  *
- *  若拆成两处算（`redraw()` 里一份、对齐时又一份），以后改格距或窗高，
- *     只会动到一处，而症状是状态行跟地平线差了几像素 —— 不报错、只觉得有点歪。
+ *  若拆成两处算（`redraw()` 里一份、背景又一份），以后改格距或窗高，
+ *     只会动到一处，而症状是树与背景的地面差几像素 —— 不报错、只觉得有点歪。
  */
 function treeGeom() {
   const cw = cvs.width / (window.devicePixelRatio || 1);
   const ch = cvs.height / (window.devicePixelRatio || 1);
-  const px = TREE_PX, size = 32 * px;
-  const ox = (cw - size) / 2, oy = (ch - size) / 2 - TOP_SHIFT;
-  const groundY = oy + groundRowOf(D.frames[D.frames.length - 1]) * px + px / 2;
+  const px = TREE_PX;
+  const groundY = ch - GROUND_PAD;
+  const ox = (cw - 32 * px) / 2;
+  const oy = groundY - (groundRowOf(D.frames[D.frames.length - 1]) * px + px / 2);
   return { cw, ch, ox, oy, px, groundY };
-}
-
-/** 把「正在初始化…」放好 —— 它钉在地平线上不动，让文字整体上移。
- *
- *  判据是「与棕色地平线齐平」，前提是右栏是短句。
- *  而 `quotes.txt` 是用户自己加句子的地方，长度不可控 ——
- *  俄文 Циолковский 那条原文 7 行 + 译文 4 行，会直接压在状态行上。
- *
- *  取舍："把这段文字整体上移"（另一种做法是让状态行往下让路）。
- *  判据是视觉上的归属 —— 状态行与三颗珠子跟左边那棵树是同一套材质
- *  （用拼豆的颜色、贴地平线），它是左半边的；右栏那段字才是会变的那一半。
- *，谁可变，谁让位：字数变了就动文字，不让左半边跟着跳。
- *  若让"状态行逐句改位置"，换一句随机句它就挪一下地方 —— 看起来像没摆正。
- *
- *  三档，按序：
- *    ① 状态行永远落在地平线上；
- *    ② 文字整体上移（`padding-top` 收窄）给它腾地方 —— 足够短时原样不动；
- *    ③ 实在腾不出（用户塞了超长句），截断，别让它越过状态行。
- *
- *  一个函数里算完（一个口径一个地方）—— 状态行的位置、
- *  文字的 `padding-top`、截断线互相依赖，分开写迟早给出三个打架的答案。
- */
-//: 那个基数从 CSS 变量读（一个口径一个地方）——
-//:   别在这里再写一个 103，那迟早会和 `:root` 分叉，而症状只是"看着有点偏"。
-//:   `|| 103` 只是取不到时的兜底（变量被删 / 拼错），不是第二个真相源。
-const QUOTE_PAD_BASE = parseInt(getComputedStyle(document.documentElement)
-  .getPropertyValue("--quote-pad"), 10) || 103;
-const QUOTE_PAD_MIN = 22;     // 再挤也不许贴到顶边（"整体上移"有个头）
-
-function alignStatus(g) {
-  const el = document.querySelector(".status");
-  const quote = document.querySelector(".quote");
-  const h = el.offsetHeight || 16;
-  const GAP = 10;
-
-  // ① 状态行：就钉在地平线上（这个位置不随文字变化）
-  const statusTop = g.groundY - h / 2;
-  el.style.top = Math.round(statusTop) + "px";
-  const limit = statusTop - GAP;        // 文字的底边不许越过这里
-
-  // ② 量一遍"光文字有多高"：先摊平（去掉截断与内边距），量完再摆回去。
-  //    这三步必须成对 —— 只写不还原的话，下一轮量到的就是上一次截断后的高度，
-  //    于是内边距会一轮比一轮小（悄悄把字挤到顶上）。
-  quote.style.maxHeight = "";
-  quote.style.paddingTop = QUOTE_PAD_BASE + "px";
-  const contentH = Math.max(0, quote.scrollHeight - QUOTE_PAD_BASE);
-  const pad = Math.round(Math.max(QUOTE_PAD_MIN,
-                                  Math.min(QUOTE_PAD_BASE, limit - contentH)));
-  quote.style.paddingTop = pad + "px";
-
-  // ③ 兜底：真的放不下就截断（`overflow:hidden` 在 CSS 里），别越过状态行。
-  //    这里是 `limit`，不是 `limit - pad` —— `max-height` 量的是
-  //    盒子的总高（`* { box-sizing: border-box }` 那个 `*` 在文件顶上，
-  //    内边距算在里面）。写成 `limit - pad` 会把内边距扣第二次
-  //    长句当场被截掉一行半（渲染出来才看得见）。
-  const cap = Math.max(48, Math.round(limit)) + "px";
-  if (quote.style.maxHeight !== cap) quote.style.maxHeight = cap;
-}
-
-/** 文字换过之后要重新摆一次状态行（判据见 `alignStatus`）。
- *
- *  必须单独有这个口：`showQuote` 是异步的（真句子从主进程拉回来，
- *  见文件末尾那段），而摆位挂在 `redraw()` 上 —— 换句那一刻不会触发重画。
- *  少这一口，长句换上来时状态行还停在上一句的位置，于是又叠一次。
- *  起手时画布还没量过（`cvs.width === 0`），直接跳过，等 `resize()`。 */
-function realignStatus() {
-  if (!ctx || !cvs.width) return;
-  try { alignStatus(treeGeom()); } catch (e) { /* 只是摆位，别让它挡住换句 */ }
 }
 
 /** 一帧一帧地把树长出来（1 秒一帧）。
@@ -625,26 +444,6 @@ function demo(mode) {
   setTimeout(() => { ready = true; }, mode === "slow" ? 9000 : 2600);
 }
 
-// ── 起手 ────────────────────────────────────────────────────────
-// 先摆兜底那句（右栏一刻都不空着），再去主进程把真句子拉回来替换掉。
-//   顺序是有意的：反过来的话，"读 txt" 那一步（磁盘/权限/打包路径都可能出岔）
-//   会让右栏空着几百毫秒，而空着看起来像坏了。
-showQuote(FALLBACK_QUOTES[Math.floor(Math.random() * FALLBACK_QUOTES.length)]);
-(async () => {
-  try {
-    const qs = (window.shell && window.shell.quotes) ? await window.shell.quotes() : [];
-    if (qs && qs.length) {
-      showQuote(qs[Math.floor(Math.random() * qs.length)]);
-      boot("quotes:" + qs.length);
-    } else {
-      boot("quotes:fallback");     // 读不到，用兜底那句，并在终端里留个记号
-    }
-  } catch (e) {
-    console.warn("[splash] 取随机句失败，继续用兜底那句:", e);
-    boot("quotes:error");
-  }
-})();
-
 const PARAMS = new URLSearchParams(location.search);
 //: 主进程建这个窗口时会带 `?shell=1`（见 `main.cjs` 的 `openSplash()`）。
 //: 它同时管两件事：① 页面底色透明（壳里那个窗口是 transparent + 无边框）；
@@ -662,16 +461,6 @@ try {
   resize();
   boot("first-paint");     // ← 到这里画布上就该有东西了（第一帧 = 地面 + 小芽）
 
-  // 右栏一换大小就重摆状态行（`alignStatus` 那三档）。
-  //    为什么要有这一道，而不是只在 `showQuote` 里喊一声："记得调用"不是机制。
-  //       随机句有两条来路（起手那句兜底 + 主进程拉回来的真句子），
-  //       以后难保不加第三条；`ResizeObserver` 盯的是结果（文字真的变高了），
-  //       所以谁换的、什么时候换的都不用管。
-  //    不会自激：`alignStatus` 里那个 `max-height` 只依赖 `offsetTop` 与状态行高度
-  //       （都不随高度变），第二次算出来是同一个值，写回不动，不再触发。
-  if (typeof ResizeObserver === "function") {
-    new ResizeObserver(realignStatus).observe(document.querySelector(".quote"));
-  }
   if (IN_SHELL) {
     // 主进程喊话的唯一入口（见 `splash-preload.cjs`）。
     //   判据是 `window.shell` 在不在，不是 `IN_SHELL` —— 万一 preload 没挂上

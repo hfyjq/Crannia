@@ -11,7 +11,7 @@ CycloneDX SBOM：[`sbom.json`](sbom.json)（Windows x64）·
 
 ---
 
-## 1. 厂商图标（`web/static/img/provider-*.svg`，16 个）
+## 1. 厂商图标（`web/static/img/provider-*.svg`，21 个）
 
 | | |
 |---|---|
@@ -25,7 +25,7 @@ CycloneDX SBOM：[`sbom.json`](sbom.json)（Windows x64）·
 
 ```bash
 grep -l 'lobe-icons' web/static/img/provider-*.svg          # 渐变类
-grep -l 'style="flex:none;line-height:1"' web/static/img/provider-*.svg | wc -l   # 应当是 16
+grep -l 'style="flex:none;line-height:1"' web/static/img/provider-*.svg | wc -l   # 应当是 21
 ```
 
 **商标**：图标里的图形为各家厂商的商标。仅以此来指代那一家（指名使用），并不等于得到
@@ -136,16 +136,14 @@ Apache-2.0 那一支履约）。
 
 ---
 
-## 6. 自绘素材与语录
+## 6. 自绘素材
 
 | 素材 | 来源 | 许可 |
 |---|---|---|
 | `web/static/img/logo.svg` · `crannia.ico` | **本项目自绘**的干净绿色像素 C（`scripts/make_brand_assets.py`，3×4 格、透明底） | 本项目 Apache-2.0 |
 | `packages/ui/src/assets/avatar/slot-0..7.png` | **本项目自绘像素头像**（`scripts/prepare_avatars.py`，纯代码生成） | 本项目 Apache-2.0 |
 | `web/static/audio/safety-mode.mp3` | **Pixabay**（pixabay.com/zh/sound-effects/） | **Pixabay Content License**：可商用、**无需署名**、不可把音频**原样单独再分发**；嵌入应用作为界面音效属于衍生使用。该许可没有署名要求，所以具体作品 URL 不记也不影响许可结论 |
-| `apps/desktop/quotes.txt` | 逐条标注**作者 / 出处**的短引文 | **不是本项目授权内容**；版权归原作者。仅作为启动界面的**短引文展示**（署名随文可见），不构成对原文的再许可 |
-
-上表「本项目自绘」的每一样均可使用对应脚本重绘；引文的版权归原作者。
+上表「本项目自绘」的每一样均可使用对应脚本重绘。
 
 ---
 

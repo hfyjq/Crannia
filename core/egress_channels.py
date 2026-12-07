@@ -78,7 +78,7 @@ class EgressChannel:
 # 框架自带的出网工具
 #
 # 只收"真的会发出网络请求"的那些工具。`file_parser` 的本地工具、
-# `net_ifaces` / `net_routes`（只读本机状态，不出网）不在表里 ——
+# `net_local`（只读本机网卡 / 路由，不出网）不在表里 ——
 # 它们没有目的地，审批与审计以目的地为单位，没有目的话这两件事无从谈起。
 FRAMEWORK_CHANNELS: dict[str, EgressChannel] = {
     # 取网页 / 下载二进制。GET 一族，走地板 + 域名闸。

@@ -45,8 +45,21 @@ function basename(path) {
  * 名字写"图片 N"：宁可少一张缩略图，也不显示一张取不回来的图
  * （裂图看起来像"图丢了"，而它其实从来没落过盘）。
  */
+/** 框架在用户消息最前面插的那段「上一轮被打断」提示。
+ *
+ *  产地：`core/pipeline/stages/pre_process.py`（一条在工具执行中被停下时，
+ *  下一条用户消息前面会加这句）。它是给模型的背景事实，不是用户说的话 ——
+ *  界面上整段剥掉，与附件前言同一条规矩。
+ *
+ *  形状：以「（框架提示：」开头、到第一个「）」结束，后面跟空行。
+ *  后端改那句话的写法要同步这里，否则它原样漏进气泡
+ *  （`packages/ui/tests/attachments.test.mjs` 钉着当前这一种）。
+ */
+const FRAMEWORK_HINT = /^（框架提示：[^）]*）[ \t]*\n+/;
+
 export function parseAttachments(content) {
-  const lines = String(content || "").split("\n");
+  const body = String(content || "").replace(FRAMEWORK_HINT, "");
+  const lines = body.split("\n");
   const attachments = [];
   const rest = [];
 

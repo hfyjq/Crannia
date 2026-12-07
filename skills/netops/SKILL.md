@@ -4,7 +4,7 @@ description: Structured, cross-platform network diagnostics — local interfaces
 metadata:
   kind: skill
   loader: manifest.yaml
-  tools: net_ifaces, net_routes, net_dns, net_ports, net_http_probe
+  tools: net_local, net_dns, net_ports, net_http_probe
 ---
 
 # 网络诊断（netops）
@@ -14,8 +14,8 @@ metadata:
 
 ## 什么时候用
 
-- 看网卡 / IP / 网关 / 速率 ⇒ `net_ifaces`
-- 跨网段不通、怀疑路由写错 ⇒ `net_routes`（先看路由，再 tracert）
+- 看网卡 / IP / 网关 / 速率 ⇒ `net_local(kind="ifaces")`
+- 跨网段不通、怀疑路由写错 ⇒ `net_local(kind="routes")`（先看路由，再 tracert）
 - 域名解析 / TTL / CNAME ⇒ `net_dns`
 - 某主机端口通不通 ⇒ `net_ports`（给明确列表，不扫网段）
 - HTTP 状态 / 重定向 / 证书 / 安全头 ⇒ `net_http_probe`

@@ -19,10 +19,13 @@
 
         search_and_replace_text   命中 `search_`，read，而它 `doc.save()` 改文档
         extract_archive           命中 `extract_`，read，而它 `mkdir` + 解压写盘
-        extract_pages             命中 `extract_`，read，而它 `out_doc.save()` 写新 PDF
         mock_image                `mock_` 是写前缀，却被显式覆盖成 read，而它 `img.save()`
         create_document           `create_` 是写前缀，却被显式覆盖成 read，
                                   而它写 `_wip_*.docx` 且 `store.create()` 改共享 `_sessions`
+        set_slide_design          两张表里各写了一次（谁赢看顺序），而它改 `session.spec_lock`
+
+（`extract_pages` 原本也在这一列 —— v0.11.1159 并入 `pdf_edit` 之后
+不再是独立工具，那一格从守则里摘掉。）
 
 最后两条的形状特别值得记：它们同时出现在两张表里（`create_`/`mock_`
 在写表、名字本身在读表），而读表先查，结果落成 `read`。
@@ -306,8 +309,6 @@ def test_c2_offenders_stay_fixed():
         "search_and_replace_text": "write",
         # 解压写盘：`out_dir.mkdir()` / 必要时 `shutil.rmtree()`
         "extract_archive":         "write",
-        # 产出新 PDF：`out_doc.save()`
-        "extract_pages":           "write",
         # 写图片文件：`img.save()` + `open(..., "w")`
         "mock_image":              "write",
         # 写 `_wip_*.docx` 且 `store.create()` 改共享 `_sessions` 字典
@@ -326,7 +327,7 @@ def test_c2_offenders_stay_fixed():
     for name in ("get_design_context", "read_excel_data", "glob", "grep"):
         assert R.get_tool_permission(name) == "read", \
             "%s 被误改成了 write（只读的东西不该因为这一批一起变）" % name
-    print("  [ok] C2 那 6 条仍是 write；4 个真只读未被误伤")
+    print("  [ok] C2 那 5 条仍是 write；4 个真只读未被误伤")
 
 
 # ------------------------------------------------------------------

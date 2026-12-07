@@ -92,6 +92,25 @@ contextBridge.exposeInMainWorld("crannia", {
   // 接管期间一轮结束，把主窗拉回前台。
   //   与上面同一个判据：只给具名动作，不给 `ipcRenderer` 裸句柄。
   focusWindow: () => ipcRenderer.send("window:focus"),
+  // 「保持运行」—— 主进程启停 `powerSaveBlocker`（防系统休眠）。
+  //   只收一个布尔；值本身存在服务端（`keep_awake`），这里只负责转给壳。
+  setKeepAwake: (on) => ipcRenderer.send("power:keep-awake", on === true),
+  // 右栏「终端」—— 主进程起 shell，输出从 `terminal:data` 回来。
+  //   与上面同一条最小白名单：三个具名动作 + 一条只读订阅，不给裸 `ipcRenderer`。
+  terminalStart: () => ipcRenderer.invoke("terminal:start"),
+  terminalWrite: (text) => ipcRenderer.send("terminal:input",
+    String(text == null ? "" : text)),
+  terminalStop: () => ipcRenderer.send("terminal:stop"),
+  //: 订阅输出。返回取消函数 —— 面板卸载时一定要调，否则重开一次面板
+  //: 就多挂一个监听器（同一条输出被写进好几块屏）。
+  onTerminalData: (cb) => {
+    if (typeof cb !== "function") return () => {};
+    const handler = (_event, chunk) => {
+      try { cb(String(chunk == null ? "" : chunk)); } catch { /* 渲染侧出错不拖垮 preload */ }
+    };
+    ipcRenderer.on("terminal:data", handler);
+    return () => ipcRenderer.removeListener("terminal:data", handler);
+  },
   // 主题模式（浅色 / 深色 / 跟随系统）—— 主进程据此设
   //   `nativeTheme.themeSource`：窗口底色、以及启动小窗（另一个 origin、
   //   读不到这里的 localStorage）都跟着用户的显式选择走。

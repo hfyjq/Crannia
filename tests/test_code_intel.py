@@ -542,6 +542,30 @@ def test_uri_key_normalizes_drive_letter():
     check("非 file URI 原样", CI._uri_key("untitled:1") == "untitled:1")
 
 
+def test_catalog_covers_many_languages():
+    """内置探测表按"语言覆盖面"维护，不按我们自己用什么。
+
+    形状不合法 = 启动时静默少一门语言（探测是 fail-open 的：找不到就跳过），
+    所以这里把形状与最低覆盖面钉住 —— 加语言时不用改这条，删语言才红。
+    """
+    ids = [e["id"] for e in CI._CATALOG]
+    check("id 不重复", len(ids) == len(set(ids)), repr(ids))
+    bad = [e["id"] for e in CI._CATALOG
+           if not e.get("commands") or not e.get("ext_map")]
+    check("每条都有 commands 与 ext_map", not bad, repr(bad))
+    bad_ext = [k for e in CI._CATALOG for k in e["ext_map"]
+               if not k.startswith(".")]
+    check("扩展名全带点", not bad_ext, repr(bad_ext))
+    need = {"python", "typescript", "go", "rust", "clangd", "java",
+            "csharp", "fsharp", "kotlin", "scala", "swift", "dart", "zig",
+            "ocaml", "haskell", "gleam", "erlang", "elixir", "nix", "lua",
+            "ruby", "php", "bash", "yaml", "json", "html", "css", "vue",
+            "svelte", "sql", "terraform", "cmake", "latex", "markdown",
+            "toml", "verilog"}
+    missing = sorted(need - set(ids))
+    check("至少覆盖这些语言（当前 %d 条）" % len(ids), not missing, repr(missing))
+
+
 def main():
     for fn in (test_no_config_says_so,
                test_project_config_needs_trust,
@@ -559,7 +583,8 @@ def main():
                test_empty_results_carry_a_route,
                test_relative_path_resolution_matches_file_tools,
                test_uri_key_normalizes_drive_letter,
-               test_parsing_rejects_bad_specs):
+               test_parsing_rejects_bad_specs,
+               test_catalog_covers_many_languages):
         print("\n-- %s --" % fn.__name__)
         try:
             fn()

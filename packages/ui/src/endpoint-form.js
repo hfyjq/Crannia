@@ -15,9 +15,11 @@
 import { t } from "./i18n.js";
 
 /** 一张空白的新建表单。`card` 由点开的那张卡给定。 */
-export function blankConfig(card = "") {
+export function blankConfig(card = "", mode = "") {
   return {
     card,
+    //: 这张卡的哪条计费方式（空串 = 默认通道）。地址与模型名跟着它走。
+    mode,
     name: "",
     model: "",
     base_url: "",
@@ -26,10 +28,64 @@ export function blankConfig(card = "") {
     //:能力覆盖三态。默认 auto —— 与现有条目的行为同义（查表 > 默认）。
     //:   另外两档是用户自己的口子：中转站 / 自建模型查不到表时用。
     capabilities: { vision: "auto", audio: "auto" },
+    //: 自定义请求头（名字 + 值）。编辑时值留空 = 不改原来那条。
+    headers: [],
     //: 「高级选项」默认收着 —— 红横幅说的是「不清楚就别改」，
-    //:那它就该是要先点开才看得到的。
+    //:那它就要是先点开才看得到的。
     advanced: false,
   };
+}
+
+/** 某一条配置走的是哪条计费方式（后端已把 id 规范化，这里只兜底）。 */
+export function modeIdOf(row, modes) {
+  const list = modes || [];
+  const want = String((row && row.mode) || "");
+  if (list.some((m) => String(m.id || "") === want)) return want;
+  return String((list[0] && list[0].id) || "");
+}
+
+/** 当前模式下要显示的那些条目。 */
+export function rowsForMode(rows, modeId) {
+  const want = String(modeId || "");
+  return (rows || []).filter((r) => String(r.mode || "") === want);
+}
+
+/** 这张卡要不要摆「供货方式」切换（只有一条通道就不摆）。 */
+export function hasModeSwitch(modes) {
+  return (modes || []).length > 1;
+}
+
+/** 切模式时把"跟着默认值走"的那两格让出来。
+ *
+ * 判据：只有空值或恰好等于旧通道默认值的，才换成新通道的默认；
+ *   用户自己填的地址/模型一个字不动（他可能就是故意指向中转站）。
+ */
+export function switchFormMode(form, modeId, modes) {
+  const list = modes || [];
+  const pick = (id) => list.find((m) => String(m.id || "") === String(id || "")) || {};
+  const old = pick(form && form.mode);
+  const next = pick(modeId);
+  const base = String((form && form.base_url) || "").trim();
+  const model = String((form && form.model) || "").trim();
+  return {
+    ...form,
+    mode: String(modeId || ""),
+    base_url: (!base || base === String(old.base_url || "")) ? "" : form.base_url,
+    model: (!model || model === String(old.model || "")) ? "" : form.model,
+  };
+}
+
+/** 请求头 → 请求体。编辑态保留空值行（空值 = 后端按名字保留旧值）。 */
+function _headersOf(form, { keepEmpty }) {
+  const out = [];
+  for (const h of (form && form.headers) || []) {
+    const name = String((h && h.name) || "").trim();
+    const value = String((h && h.value) || "").trim();
+    if (!name) continue;
+    if (!value && !keepEmpty) continue;
+    out.push({ name, value });
+  }
+  return out;
 }
 
 /** 上下文容量那一格。回 `{ok, value, error}`。
@@ -115,6 +171,15 @@ export function validateConfig(form, limits = {}) {
       const v = capModeVerdict(c[key]);
       if (!v.ok) return { ok: false, error: v.error };
     }
+    //:请求头只判"有值却没名字"这一种 —— 名字的字符集与上限由后端判
+    //:   （判据只许一处；这一层只为不发一个注定 400 的请求）。
+    for (const h of f.headers || []) {
+      const name = String((h && h.name) || "").trim();
+      const value = String((h && h.value) || "").trim();
+      if (!name && value) {
+        return { ok: false, error: t("请求头填了值但没写名字") };
+      }
+    }
   }
   return { ok: true, error: "" };
 }
@@ -130,12 +195,14 @@ export function buildCreatePayload(form, limits = {}) {
   if (!validateConfig(form, limits).ok) return null;
   return {
     card: form.card,
+    mode: String(form.mode || ""),
     name: String(form.name || "").trim(),
     model: String(form.model || "").trim(),
     base_url: String(form.base_url || "").trim(),
     api: String(form.api || "").trim(),
     window: _windowOf(form, limits),
     capabilities: capabilitiesOf(form),
+    headers: _headersOf(form, { keepEmpty: false }),
   };
 }
 
@@ -149,11 +216,14 @@ export function buildUpdatePayload(id, form, limits = {}) {
   if (!validateConfig(form, limits).ok) return null;
   const body = {
     id,
+    mode: String(form.mode || ""),
     name: String(form.name || "").trim(),
     model: String(form.model || "").trim(),
     base_url: String(form.base_url || "").trim(),
     window: _windowOf(form, limits),
     capabilities: capabilitiesOf(form),
+    //: 空值的行照样发 —— 后端按名字保留旧值（界面拿不到明文）。
+    headers: _headersOf(form, { keepEmpty: true }),
   };
   const api = String(form.api || "").trim();
   if (api) body.api = api;
@@ -175,17 +245,23 @@ export function entryToForm(entry) {
     audio: capModeVerdict(modes.audio).value,
   };
   const anyOverride = capabilities.vision !== "auto" || capabilities.audio !== "auto";
+  //: 请求头只有名字与值尾（后端打码），编辑时值留空 = 不改原来那条。
+  const headers = (Array.isArray(e.headers) ? e.headers : [])
+    .map((h) => ({ name: String((h && h.name) || ""), value: "" }))
+    .filter((h) => h.name);
   return {
     card: e.card || "",
+    mode: e.mode || "",
     name: e.name || "",
     model: e.model || "",
     base_url: e.base_url || "",
     api: "",
     window: e.window == null ? "" : String(e.window),
     capabilities,
-    //:有覆盖时自动展开高级区（否则用户改过的档在界面上看不见，
+    headers,
+    //:有覆盖/有请求头时自动展开高级区（否则用户改过的东西在界面上看不见，
     //:下一次保存会静默把它带回去 —— 「标签在说谎」同族）。
-    advanced: e.window != null || anyOverride,
+    advanced: e.window != null || anyOverride || headers.length > 0,
   };
 }
 
@@ -220,6 +296,22 @@ export function canAdd(card, maxPerCard) {
  *  上游回了什么）。只给一句话的时候，用户看着「HTTP 404」无从下手 ——
  *  而这两样后端本来就发过来了（`tried` / `body`）。
  */
+/** 端配置页两颗回跳按钮该不该出现。
+ *
+ *  `frame*` 是滚动容器这一屏的上下边；`channelTop` 是通道卡的顶；
+ *  `topTop` 是页面标题的顶。40px 是容差：刚好压在边上时不算"看不见"。
+ */
+export function jumpState(frame = {}) {
+  const top = Number(frame.frameTop) || 0;
+  const bottom = Number(frame.frameBottom) || 0;
+  const ch = Number(frame.channelTop) || 0;
+  const pageTop = Number(frame.topTop) || 0;
+  return {
+    down: ch > bottom - 40,
+    up: pageTop < top - 40,
+  };
+}
+
 export function testVerdict(data) {
   const d = data || {};
   const tried = String(d.tried || "");

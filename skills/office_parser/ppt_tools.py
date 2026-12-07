@@ -130,12 +130,16 @@ def set_ppt_background(
     color_hex2: str = "",
     texture_path: str = "",
     angle: int = 0,
+    show_master_graphics: Optional[bool] = None,
 ) -> dict:
     """给若干页设背景。
 
     * `kind="solid"` —— 纯色（`color_hex`）
     * `kind="gradient"` —— 渐变（`color_hex` -> `color_hex2`，可选 `angle` 0~359）
     * `kind="texture"` —— 图片/纹理填充（`texture_path`）
+    * `kind="graphics"` —— 不改填充，只切换这几页的母版背景图形
+      （`showMasterSp`）：`show_master_graphics=False` 隐藏、`True` 显示。
+      `ppt1` 的"仅标题幻灯片不显示背景图形（右上角 LOGO 是母版上的）"是它。
 
     `ppt2` 的"纹理填充 · 纸纹2"、`ppt1` 的"中心辐射渐变"都是它。
     纹理那一路要手写 `a:blipFill` —— `python-pptx` 的 `fill` 只到
@@ -149,13 +153,27 @@ def set_ppt_background(
     if err:
         return err
     k = str(kind or "solid").strip().lower()
-    if k not in ("solid", "gradient", "texture"):
+    if k not in ("solid", "gradient", "texture", "graphics"):
         return {"success": False,
-                "error": f"kind 只认 solid / gradient / texture，收到 {kind!r}"}
+                "error": f"kind 只认 solid / gradient / texture / graphics，"
+                         f"收到 {kind!r}"}
     try:
         idx = _pick(prs.slides, slides)
     except ValueError as ve:
         return {"success": False, "error": str(ve)}
+
+    if k == "graphics":
+        show = bool(show_master_graphics)
+        try:
+            for i in idx:
+                prs.slides[i]._element.set("showMasterSp", "1" if show else "0")
+            prs.save(str(path))
+        except Exception as e:
+            return {"success": False,
+                    "error": f"设母版背景图形失败: {type(e).__name__}: {e}"}
+        return {"success": True,
+                "message": "已%s %d 张幻灯片的母版背景图形"
+                           % ("显示" if show else "隐藏", len(idx))}
 
     tex: Optional[Path] = None
     if k == "texture":

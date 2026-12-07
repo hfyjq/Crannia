@@ -181,8 +181,8 @@ def test_index_is_generated_not_hardcoded():
 _MOVED_MUST_BE_FINDABLE = [
     ("parse_pdf", "读一下这个 pdf"),
     ("parse_csv", "解析 csv 表格"),
-    ("split_pdf", "把这个 pdf 拆开"),
-    ("merge_pdfs", "把几个 pdf 合成一个"),
+    ("pdf_edit", "把这个 pdf 拆开"),
+    ("image_edit", "把图片转成 jpg"),
     ("add_slide", "加一页幻灯片"),
     ("export_document", "把文档保存成文件"),
     ("extract_archive", "解压这个压缩包"),
@@ -213,7 +213,6 @@ _REACH_PHRASINGS = [
     ("plot_excel_data",    "画一张价格走势图"),
     ("remove_excel_duplicates", "去掉这张表里重复的行"),
     ("filter_excel_data",  "把销售额大于一万的筛出来"),
-    ("freeze_excel_panes", "冻结首行"),
 ]
 
 #: 负对照：不该命中的那一条。它证明上面那张表不是恒真

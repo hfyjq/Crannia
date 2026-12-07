@@ -118,6 +118,25 @@ check("main.cjs no longer passes dir via -ArgumentList",
 check("main.cjs checks the install dir before installing",
   mainSrc.indexOf("checkInstallDir(dir)") >= 0, "");
 
+// ── (7) 代码包"未确认"状态的判定（2026-12-08 审查 P1）────────────
+// 状态文件 = 指针已切、但后端/框架还没起完就死了的现场。
+const act = U.unconfirmedCodePackAction;
+check("no state -> none",
+  act(null, { version: "1.2.1", previous: "payload/1.2.0/app" }) === "none", "");
+check("format 1 state -> none (handled by the other path)",
+  act({ version: "1.2.1", app_dir: "x" }, null) === "none", "");
+check("pointer still at the switched version + previous -> rollback",
+  act({ format: 2, version: "1.2.1", previous: "1.2.0" },
+      { version: "1.2.1", previous: "payload/1.2.0/app" }) === "rollback", "");
+check("switched version with no previous -> clear",
+  act({ format: 2, version: "1.2.1", previous: null },
+      { version: "1.2.1", previous: null }) === "clear", "");
+check("pointer moved on -> clear",
+  act({ format: 2, version: "1.2.1", previous: "1.2.0" },
+      { version: "1.2.2", previous: "payload/1.2.1/app" }) === "clear", "");
+check("pointer unreadable -> clear (do not hang forever)",
+  act({ format: 2, version: "1.2.1", previous: "1.2.0" }, null) === "clear", "");
+
 if (failed.length) {
   console.log("FAILED:");
   for (const f of failed) console.log("  - " + f);

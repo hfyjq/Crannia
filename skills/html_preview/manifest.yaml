@@ -1,0 +1,50 @@
+kind: skill
+name: html_preview
+version: "0.1.0"
+draft: false
+load_strategy: on_demand
+#: 这个技能只读：渲染一个本地 HTML 并截图，不写任何东西。
+#:   页面 JS 跑在壳的沙箱渲染进程里（`sandbox` + 无 `nodeIntegration`），
+#:   拿不到文件系统与 Electron API —— 所以自动模式不需要再判一遍。
+review_input: none
+description: "网页预览：把本地 HTML 文件渲染成截图（附控制台报错），核对排版 / CSS 用。仅在桌面版可用。"
+summary: "HTML 渲染截图"
+
+tools:
+  - name: render_html
+    permission: read
+    destructive: false
+    #: 控制台报错是**页面写的自由文本** → 走隔离（`output_kind: prose`，fail-closed 那一侧）。
+    output_kind: prose
+    description: >
+      把一个本地 HTML 文件真实渲染成截图并附在回执里，同时返回页面控制台的
+      warning / error 与加载失败的资源。改完 HTML/CSS 后用它核对真实效果
+      （布局、溢出、配色、窄屏断点）。只接受本地 .html/.htm/.xhtml/.svg 文件，
+      不接受任意网址；可指定视口宽度、是否整页截图。
+      需要桌面版（渲染在桌面壳的隐藏 Chromium 窗口里做）；纯命令行 / TUI 下会明确说不可用。
+    inputSchema:
+      $schema: "https://json-schema.org/draft/2020-12/schema"
+      type: object
+      properties:
+        file_path:
+          type: string
+          description: "要渲染的本地 HTML 文件路径（绝对路径，或相对工作区的路径）"
+        width:
+          type: integer
+          minimum: 320
+          maximum: 2560
+          description: "视口宽度（CSS 像素），默认 1280；核对窄屏时用 375 / 768"
+        height:
+          type: integer
+          minimum: 240
+          maximum: 4000
+          description: "视口高度（CSS 像素），默认 800"
+        full_page:
+          type: boolean
+          description: "是否截整页（默认 true；整页最高 4000px，超出按 4000 截）"
+        wait_ms:
+          type: integer
+          minimum: 0
+          maximum: 5000
+          description: "加载完成后额外等待的毫秒数（等字体 / 动画稳定），默认 300"
+      required: ["file_path"]

@@ -956,8 +956,9 @@ class Compressor:
         transcript = "\n".join(transcript_lines)
 
         try:
+            from core.prompt_overrides import compression_prompt as _compression_prompt
             response = provider.chat([
-                {"role": "system", "content": COMPRESSION_PROMPT},
+                {"role": "system", "content": _compression_prompt(COMPRESSION_PROMPT)},
                 {"role": "user", "content": transcript},
             ])
             return (response.content or "").strip()

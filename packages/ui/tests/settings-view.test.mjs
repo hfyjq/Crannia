@@ -111,9 +111,9 @@ check("★ 记忆接续三档的口径与后端一致（fresh / balanced / memor
     === "fresh,balanced,memory");
 
 //: 「本版多出来的」判据只有一处（`isExtra`）—— 组件只问它。
-check("★★ `isExtra` 认两种写法（行自带的 `extra` 与那张名单）",
-  isExtra({ id: "mode_default", extra: true }) && isExtra({ id: "approval_wait" })
-  && !isExtra({ id: "cross_zone" }));
+check("★★ `isExtra` 认行自带的 `extra`；名单清空后不再有额外项",
+  isExtra({ id: "mode_default", extra: true })
+  && !isExtra({ id: "approval_wait" }) && !isExtra({ id: "cross_zone" }));
 
 //:没做 / 在别处那几格必须带 why（node 这侧也钉一条；后端那侧还有一条）。
 check("★★ 「没做 / 在别处」每一格都写了为什么",

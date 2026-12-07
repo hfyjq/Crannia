@@ -54,8 +54,8 @@ _SCAN_DIRS = ("core", "bus", "web", "skills")
 #:
 #: 改这张表 = 改一次决定。新加一行红，删一行也红。
 _TABLE = {
-    ("core/pipeline/stages/agent_loop.py", "process", "session_id", "read"): (7, {
-        "通道键": "档位(`spec`)· 日期提示 · 一处日志 · 两处 `agent_loop(...session_id=)` · 重放派发 · 权限解禁 `pin`",
+    ("core/pipeline/stages/agent_loop.py", "process", "session_id", "read"): (8, {
+        "通道键": "档位(`spec`)· 日期提示 · 一处日志 · 三处 `agent_loop(...session_id=)` · 重放派发 · 权限解禁 `pin` · 输出 schema 取回",
     }),
     #: 轮首把这一段的工作目录钉进上下文。
     #: 它要的是存储键 —— 那一格记录（`session_workspaces`）是按

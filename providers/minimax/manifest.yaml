@@ -1,11 +1,11 @@
 kind: provider
 name: minimax
 version: 0.2.0
-description: MiniMax — M2.7 / M3 系列
+description: MiniMax — M3 系列
 api_mode: openai_compat
 config:
-  base_url: https://api.minimax.chat/v1
-  default_model: MiniMax-M2.7
+  base_url: https://api.minimaxi.com/v1
+  default_model: MiniMax-M3.1-Flash
   context_window: 131072
   supports_function_calling: true
   supports_streaming: true

@@ -236,7 +236,12 @@ function Schedules({ client, connected, onToast }) {
             </div>
           ))}
           {!jobs.length && (
-            <p className="muted">{t("还没有定时任务")}</p>
+            <div className="cron-empty">
+              {/* 装饰图：笔画用主题色描出来（见 `.cron-empty-art` 的 mask），
+                  不引入第二套明暗规则。 */}
+              <span className="cron-empty-art" aria-hidden="true" />
+              <p className="muted">{t("还没有定时任务")}</p>
+            </div>
           )}
         </div>
       )}

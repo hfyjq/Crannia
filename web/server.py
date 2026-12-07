@@ -755,7 +755,7 @@ def _model_api_ready() -> bool:
         cid = _mc.default_id()
         if cid:
             entry = _mc.get(cid) or {}
-            provider_dir = _mc.CARD_PROVIDER.get(str(entry.get("card") or ""), "")
+            provider_dir = _mc.provider_dir_for(entry) if entry else ""
             if provider_dir in ("ollama", "lmstudio"):
                 return True
             return bool(_mc.api_for(cid).strip())
@@ -1948,7 +1948,9 @@ def api_model_configs_create():
         entry = _mc.create(card=data.get("card"), name=data.get("name"),
                            model=data.get("model"), base_url=data.get("base_url") or "",
                            api=data.get("api") or "", window=data.get("window"),
-                           capabilities=data.get("capabilities"))
+                           capabilities=data.get("capabilities"),
+                           mode=data.get("mode") or "",
+                           headers=data.get("headers"))
         return jsonify({"ok": True, "entry": entry,
                         "message": tr("配置已保存：%s") % entry["name"]})
     except ValueError as e:
@@ -1968,7 +1970,8 @@ def api_model_configs_update():
     if not cid:
         return jsonify({"ok": False, "error": tr("缺少 id")}), 400
     kw = {}
-    for key in ("name", "model", "base_url", "api", "window", "capabilities"):
+    for key in ("name", "model", "base_url", "api", "window", "capabilities",
+                "mode", "headers"):
         if key in data:
             kw[key] = data[key]
     try:
@@ -2926,6 +2929,13 @@ def api_health():
         "cache_hit_tokens": token_stats.get("cache_hit_tokens", 0),
         "cache_reported_calls": token_stats.get("cache_reported_calls", 0),
         "cache_hit_rate": token_stats.get("cache_hit_rate"),
+        # 模型身份：请求串 / 上游回执串，各是「串 → 次数」表。
+        # 回执那张是上游自己回显的，跑批留证靠它（不是靠我们配的那个名字）。
+        "wire_model_requested": token_stats.get("wire_model_requested") or {},
+        "wire_model_reported": token_stats.get("wire_model_reported") or {},
+        # 模型调用时间拆解：TTFT / 生成时长 / 推理字符数的 max 与累计。
+        # 判「请求卡住」与「模型长思考」靠 max_ttft_ms 与 max_gen_ms 这一对。
+        "timing": token_stats.get("timing") or {},
         # 成本。三格必须一起看：
         #   · `cost_usd` 是算得出来的那几次之和；
         #   · `cost_unpriced_calls` 是算不出来的次数（表里没这个模型）；
@@ -3783,7 +3793,13 @@ def _thread_title(raw: str) -> str:
 
 
 def _thread_title_of(st, storage_id: str) -> str:
-    """名册里那一格 —— 拿全文再判（`limit=None`），判完才截断。"""
+    """名册里那一格 —— 用户起的名字优先；否则拿全文再判（判完才截断）。"""
+    try:
+        custom = st.thread_title(storage_id)
+        if custom:
+            return custom
+    except Exception:                                            # noqa: BLE001
+        pass
     try:
         return _thread_title(st.first_user_text(storage_id, limit=None))
     except Exception:                                            # noqa: BLE001
@@ -5466,7 +5482,7 @@ def api_get_settings():
             settings.update(ws_data)
     except Exception:
         pass
-    # 规避目录：只有"从没配过"才给默认那一批。
+    # 规避目录：从没配过 = 空表（2026-11-30 起不再预置任何默认目录）。
     #
     # 配过就照用户那份原样交出去 —— 包括空表。此前是每次 GET 都把默认并回来，
     # 于是界面上删掉任何一条与默认重合的目录，下一次拉取它又回来了；
@@ -5545,7 +5561,7 @@ def api_get_settings():
                    # 「权限解禁」—— 只影响完全权限模式；GET 给生效值。
                    ("full_access_unlock", False),
                    ("relax_command_tier", False), ("no_ask_readonly", False),
-                   ("stream_output", False), ("context_sliding_window", True),
+                   ("stream_output", True), ("context_sliding_window", True),
                    ("boot_on_startup", False), ("auto_start_channel", True),
                    # 通道与定时任务的共享开关。缺键 = 开（既有安装行为不变）；
                    #   TUI 首启播种会显式写成 false。
@@ -5556,6 +5572,11 @@ def api_get_settings():
                    #   这一条要跨重启，所以它必须有一个看得见的撤回口
                    #   （= 设置页那一格）。
                    ("thread_notice_off", False),
+                   # 「保持运行」（防休眠）。默认关 ——
+                   #   它改的是机器的电源行为，不该替用户默认打开。
+                   #   真正的执行在桌面壳（`apps/desktop/main.cjs` 的
+                   #   `powerSaveBlocker`）；这里只负责把值存住、发出去。
+                   ("keep_awake", False),
                    ("delete_batch_limit", 35),
                    # 逐条轨迹的开关。默认关
                    #   （与逐字输出同一条判据：口碑五五开，别替用户决定）。
@@ -5879,6 +5900,15 @@ def api_save_settings():
             return jsonify({"ok": False, "error": (
                 f"thread_notice_off 要是 true / false（收到 {v!r}）")}), 400
         settings["thread_notice_off"] = v
+    # 「保持运行」（防休眠）。与上面同一条规矩：只收真 bool。
+    #   读取端是前端那条同步（`App.jsx` → preload → 壳），
+    #   设置页显示的值与服务端存的必须是同一个。
+    if "keep_awake" in data:
+        v = data["keep_awake"]
+        if not isinstance(v, bool):
+            return jsonify({"ok": False, "error": (
+                f"keep_awake 要是 true / false（收到 {v!r}）")}), 400
+        settings["keep_awake"] = v
     if "recap_after_minutes" in data:
         from core.session_recap import (MAX_MINUTES as _R_MAX,
                                         MIN_MINUTES as _R_MIN)
@@ -6918,6 +6948,48 @@ def api_threads_delete():
                     "was_current": was_current, "new_storage_id": fresh})
 
 
+@app.route("/api/threads/rename", methods=["POST"])
+def api_threads_rename():
+    """给一段对话起个名字（覆盖"第一句"那个自动标题）。
+
+    归属核对照抄 `/api/threads/delete`：`storage_id` 必须在本通道名册里
+    —— 能不能改名，由服务端说了算，不由请求体说了算。
+    名字只影响名册那一格（`_thread_title_of` 优先读它），一条消息都不改；
+    空名 / 超长拒，不静默截断（截断改的是用户自己写的东西）。
+    """
+    if not _check_token():
+        return jsonify({"error": "unauthorized"}), 403
+    mm = _mem()
+    if mm is None or not getattr(mm, "short_term", None):
+        return jsonify({"ok": False, "error": tr("记忆库未连接：框架未启动。")}), 503
+    body = request.get_json(silent=True) or {}
+    sid = str(body.get("storage_id") or "")
+    name = " ".join(str(body.get("title") or "").split())
+    if not sid:
+        return jsonify({"ok": False, "error": tr("要给 storage_id")}), 400
+    if not name:
+        return jsonify({"ok": False, "error": tr("名称不能为空。")}), 400
+    if len(name) > 80:
+        return jsonify({"ok": False, "error": tr("名称太长（最多 80 个字符）。")}), 400
+
+    st = mm.short_term
+    key = session_key_for(_web_session())
+    try:
+        owner = st.thread_channel(sid)
+    except Exception as exc:                          # noqa: BLE001
+        return jsonify({"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}), 500
+    if not owner or owner != key:
+        return jsonify({"ok": False,
+                        "error": tr("此对话不属于当前通道，无法重命名。")}), 403
+    try:
+        ok = st.set_thread_title(sid, name)
+    except Exception as exc:                          # noqa: BLE001
+        return jsonify({"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}), 500
+    if not ok:
+        return jsonify({"ok": False, "error": tr("名称不能为空。")}), 400
+    return jsonify({"ok": True, "title": name})
+
+
 @app.route("/api/pins", methods=["POST"])
 def api_pins_set():
     """置顶 / 取消置顶（「置顶此对话 / 此集」）。
@@ -7900,8 +7972,12 @@ def _active_model_info() -> dict:
             out["provider"] = act.get("provider") or ""
     except Exception:                                           # noqa: BLE001
         pass
-    # 模型名以实例为准（它是 wire 上真发的那个串）—— 实例在就盖过配置条目
-    #   里那个名字（正常情况下两者相等；不等就是"装的不是你以为的那条"）。
+    # 有默认条目时，界面显示的是条目那个名字。
+    #   判据：用户刚在端配置页把 A 设成默认，抬头必须立刻看得见 A，
+    #   否则他会以为"设默认没生效"。
+    #   这不代表请求已经换过去了：正在跑的实例要重启才换（端配置页
+    #   自己写着这一句），所以这里显示的是"下一次启动会用哪条"。
+    #   实例只在没有默认条目时兜底（那时它是唯一的真相）。
     #: 读的是调度器手里的那个实例：`_apply_configured_model` 换掉的是它，
     #:   本模块的 `_provider` 是启动那一刻按 `config.yaml` 造的老实例，之后不再更新
     #:   （两个源会分叉 —— 那是"标签在说谎"：显示 deepseek-v4-flash，实际发
@@ -7911,12 +7987,13 @@ def _active_model_info() -> dict:
     if prov is None:
         prov = _provider
     live = getattr(prov, "_model", "") if prov is not None else ""
-    if live:
-        out["model"] = live
-        out["provider"] = getattr(prov, "_provider_name", "") or out["provider"]
     if not out["model"]:
-        out["model"] = _config.get("model", {}).get("model_name", "")
-        out["provider"] = out["provider"] or _config.get("model", {}).get("provider", "")
+        if live:
+            out["model"] = live
+            out["provider"] = getattr(prov, "_provider_name", "") or out["provider"]
+        else:
+            out["model"] = _config.get("model", {}).get("model_name", "")
+            out["provider"] = out["provider"] or _config.get("model", {}).get("provider", "")
     return out
 
 
@@ -7942,7 +8019,7 @@ def _read_models(config: dict) -> list[dict]:
     try:
         from core import model_configs as _mc
         for _e in _mc.all_entries()["configs"].values():
-            _d = _mc.CARD_PROVIDER.get(str(_e.get("card") or ""))
+            _d = _mc.provider_dir_for(_e)
             if not _d:
                 continue
             by_dir.setdefault(_d, []).append({

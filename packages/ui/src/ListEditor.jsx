@@ -73,7 +73,7 @@ export function ListEditor({ row, items, busy, connected, onBack,
   return (
     <div className="mem-page">
       <div className="mem-head">
-        <button className="mem-back" onClick={onBack}>{t("← 返回设置")}</button>
+        <button className="mem-back" onClick={onBack}>{t("返回设置")}</button>
         <h2>{t(row.label)}
           {items.length ? <small>{t("（{n} 条）", { n: items.length })}</small> : null}
         </h2>

@@ -31,6 +31,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 #: 一张图最多几步 —— 再多多半是模型不会拆（也防止一次调用烧穿账单）。
@@ -51,6 +52,18 @@ _ON_FAILURE = frozenset({"continue", "abort"})
 #: 每一步回给父的文本上限 —— 12 步 × 完整报告也要收得住。
 STEP_OUTPUT_CAP = 4000
 
+#: `output_schema` 只支持这个子集；别的关键字一律拒（不静默忽略）。
+#: 判据：先窄后宽 —— 支持面越宽，校验器的行为越难说清。
+_SCHEMA_KEYS = frozenset({
+    "type", "properties", "required", "enum", "items",
+    "additionalProperties", "description", "title", "$schema",
+})
+_SCHEMA_TYPES = frozenset({
+    "object", "array", "string", "integer", "number", "boolean", "null",
+})
+#: schema 本体的大小上限（序列化后）。
+SCHEMA_MAX_CHARS = 4000
+
 TOOL_NAME = "run_workflow"
 
 
@@ -69,6 +82,139 @@ def _as_int(value, default: int, *, low: int, high: int, name: str) -> int:
         raise WorkflowError("%s 要在 %d–%d 之间（收到 %d）"
                             % (name, low, high, value))
     return value
+
+
+def _check_schema(schema, sid: str, *, path: str = "schema",
+                  depth: int = 0) -> None:
+    """校验 `output_schema` 的形状。只收 `_SCHEMA_KEYS` 里的键，别的直接拒。"""
+    if depth > 8:
+        raise WorkflowError("步骤 %r 的 output_schema 嵌套太深（>8 层）" % sid)
+    if not isinstance(schema, dict):
+        raise WorkflowError("步骤 %r 的 output_schema 必须是对象（%s）" % (sid, path))
+    unknown = sorted(set(schema) - _SCHEMA_KEYS)
+    if unknown:
+        raise WorkflowError(
+            "步骤 %r 的 output_schema 用了不支持的键：%s（支持：%s）"
+            % (sid, ", ".join(unknown), ", ".join(sorted(_SCHEMA_KEYS))))
+    t = schema.get("type")
+    if t is not None:
+        names = t if isinstance(t, list) else [t]
+        bad = [n for n in names if n not in _SCHEMA_TYPES]
+        if bad:
+            raise WorkflowError("步骤 %r 的 output_schema type 不认识：%r"
+                                % (sid, bad))
+    req = schema.get("required")
+    if req is not None and (not isinstance(req, list)
+                            or any(not isinstance(x, str) for x in req)):
+        raise WorkflowError("步骤 %r 的 output_schema.required 要是字符串数组" % sid)
+    enum = schema.get("enum")
+    if enum is not None and not isinstance(enum, list):
+        raise WorkflowError("步骤 %r 的 output_schema.enum 要是数组" % sid)
+    ap = schema.get("additionalProperties")
+    if ap is not None and not isinstance(ap, bool):
+        raise WorkflowError("步骤 %r 的 additionalProperties 只认 true/false" % sid)
+    props = schema.get("properties")
+    if props is not None:
+        if not isinstance(props, dict):
+            raise WorkflowError("步骤 %r 的 output_schema.properties 要是对象" % sid)
+        for key, sub in props.items():
+            _check_schema(sub, sid, path="%s.%s" % (path, key), depth=depth + 1)
+    items = schema.get("items")
+    if items is not None:
+        _check_schema(items, sid, path=path + "[]", depth=depth + 1)
+
+
+def _type_ok(value, name: str) -> bool:
+    if name == "object":
+        return isinstance(value, dict)
+    if name == "array":
+        return isinstance(value, list)
+    if name == "string":
+        return isinstance(value, str)
+    if name == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if name == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if name == "boolean":
+        return isinstance(value, bool)
+    if name == "null":
+        return value is None
+    return False
+
+
+def validate_data(value, schema, path: str = "value") -> str:
+    """按支持的子集校验一个值。返回错误串（`""` = 通过）。"""
+    if not isinstance(schema, dict):
+        return "%s: schema 不是对象" % path
+    enum = schema.get("enum")
+    if isinstance(enum, list) and not any(value == e for e in enum):
+        return "%s: 必须是 %r 之一（收到 %r）" % (path, enum, value)
+    t = schema.get("type")
+    if t is not None:
+        names = t if isinstance(t, list) else [t]
+        if not any(_type_ok(value, n) for n in names):
+            return "%s: 期望 %s，收到 %s" % (
+                path, "/".join(str(n) for n in names), type(value).__name__)
+    if isinstance(value, dict):
+        req = schema.get("required") or []
+        missing = [k for k in req if k not in value]
+        if missing:
+            return "%s 缺少必填字段：%s" % (path, ", ".join(missing))
+        props = schema.get("properties") or {}
+        if schema.get("additionalProperties") is False:
+            extra = sorted(set(value) - set(props))
+            if extra:
+                return "%s 有未定义的字段：%s" % (path, ", ".join(extra))
+        for key, sub in props.items():
+            if key in value:
+                err = validate_data(value[key], sub, "%s.%s" % (path, key))
+                if err:
+                    return err
+    if isinstance(value, list) and isinstance(schema.get("items"), dict):
+        for i, item in enumerate(value):
+            err = validate_data(item, schema["items"], "%s[%d]" % (path, i))
+            if err:
+                return err
+    return ""
+
+
+def parse_step_output(text: str, schema: dict) -> tuple[Any, str]:
+    """把子 agent 的文本解析成 JSON 并校验。返回 `(data, error)`。
+
+    容忍 ```json 围栏和前后多余文字 —— 先剥围栏；还不行就取第一个
+    `{`/`[` 到最后一个 `}`/`]`。解析出来的值仍然要过 `validate_data`。
+    """
+    raw = str(text or "").strip()
+    if raw.startswith("```"):
+        lines = raw.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        raw = "\n".join(lines).strip()
+    candidates = [raw]
+    for open_ch, close_ch in (("{", "}"), ("[", "]")):
+        start = raw.find(open_ch)
+        end = raw.rfind(close_ch)
+        if start != -1 and end > start:
+            candidates.append(raw[start:end + 1])
+    data = None
+    parsed = False
+    last_err = ""
+    for cand in candidates:
+        try:
+            data = json.loads(cand)
+            parsed = True
+            break
+        except ValueError as exc:
+            last_err = str(exc)
+    if not parsed:
+        return None, ("输出不是合法 JSON（%s）。只回一个 JSON 对象，"
+                      "不要解释、不要代码围栏。" % (last_err or "空输出"))
+    err = validate_data(data, schema)
+    if err:
+        return None, "JSON 校验失败：%s" % err
+    return data, ""
 
 
 def validate(steps, *, max_parallel=None, on_failure=None) -> dict:
@@ -121,8 +267,26 @@ def validate(steps, *, max_parallel=None, on_failure=None) -> dict:
             deps.append(ds)
         retries = _as_int(raw.get("retries"), DEFAULT_RETRIES,
                           low=0, high=MAX_RETRIES, name="retries(%s)" % sid)
+        schema = raw.get("output_schema")
+        if schema is not None:
+            _check_schema(schema, sid)
+            try:
+                size = len(json.dumps(schema, ensure_ascii=False))
+            except (TypeError, ValueError):
+                raise WorkflowError("步骤 %r 的 output_schema 不是合法 JSON" % sid)
+            if size > SCHEMA_MAX_CHARS:
+                raise WorkflowError(
+                    "步骤 %r 的 output_schema 太大（%d 字符，上限 %d）"
+                    % (sid, size, SCHEMA_MAX_CHARS))
+        iso = raw.get("isolate")
+        if iso is None:
+            iso = False
+        elif not isinstance(iso, bool):
+            raise WorkflowError("步骤 %r 的 isolate 只认真布尔（收到 %r）"
+                                % (sid, iso))
         norm.append({"id": sid, "task": task, "depends_on": deps,
-                     "retries": retries})
+                     "retries": retries, "output_schema": schema,
+                     "isolate": iso})
 
     ids = {s["id"] for s in norm}
     for s in norm:
@@ -171,12 +335,28 @@ def build_step_directive(step: dict, dep_outputs: dict, *,
     if dep_outputs:
         blocks = []
         for sid, out in dep_outputs.items():
-            body = str(out or "").strip()
+            data = None
+            if isinstance(out, dict):
+                body = str(out.get("output") or "").strip()
+                data = out.get("data")
+            else:
+                body = str(out or "").strip()
             if len(body) > STEP_OUTPUT_CAP:
                 body = body[:STEP_OUTPUT_CAP] + "\n…（已截断）"
-            blocks.append('<step id="%s">\n%s\n</step>' % (sid, body))
+            item = '<step id="%s">\n%s\n</step>' % (sid, body)
+            if data is not None:
+                item = ('<step id="%s">\n%s\n<data>\n%s\n</data>\n</step>'
+                        % (sid, body,
+                           _clip(json.dumps(data, ensure_ascii=False),
+                                 SCHEMA_MAX_CHARS)))
+            blocks.append(item)
         text += ("\n\n以下是**你依赖的那几步**的结果（只读参考，别重复做）：\n"
                  + "\n".join(blocks))
+    schema = step.get("output_schema")
+    if schema:
+        text += ("\n\n这一次**只回一个 JSON 对象**（不要解释、不要代码围栏），"
+                 "严格符合下面的 schema：\n<json_schema>\n%s\n</json_schema>"
+                 % json.dumps(schema, ensure_ascii=False, indent=1))
     if attempt > 1:
         why = str(previous_error or "").strip()
         if len(why) > 300:
@@ -202,14 +382,19 @@ def format_report(steps: list[dict], *, on_failure: str,
         status = str(s.get("status") or "")
         if status in counts:
             counts[status] += 1
-        rows.append({
+        row = {
             "id": s.get("id"),
             "status": status,
             "attempts": int(s.get("attempts") or 0),
             "output": _clip(s.get("output") or ""),
             "error": _clip(s.get("error") or "", 800),
             "skipped_reason": _clip(s.get("skipped_reason") or "", 300),
-        })
+        }
+        if s.get("data") is not None:
+            row["data"] = s["data"]
+        if s.get("worktree"):
+            row["worktree"] = s["worktree"]
+        rows.append(row)
     ok = (counts["failed"] == 0 and counts["skipped"] == 0
           and counts["cancelled"] == 0 and not cancelled and not aborted)
     return json.dumps({
@@ -232,6 +417,11 @@ WORKFLOW_TOOL_SCHEMA: dict = {
         "★ 别用它做：一两步能完成的事、需要逐步看结果再决定下一步的事 —— "
         "它一次就把整张图跑完，中间你看不到过程。"
         "每步写清要回什么（文件:行号 / 清单 / 结论）；依赖别的步骤就写 depends_on。"
+        "★ 需要可靠编排时给那一步一个 output_schema（JSON Schema 子集："
+        "type / properties / required / enum / items / additionalProperties）——"
+        "子 agent 只回 JSON，框架校验，不合格会带着错误重试；报告里该步多一个 data。"
+        "★ 并行改代码时给步骤写 isolate=true：每步一个独立 git worktree + 分支，"
+        "互不踩；改动在分支上，父合并后才进主工作区（依赖它的步骤看不到未合并的改动）。"
         "★ 失败不会卡住整张图：失败步记 null、依赖它的跳过、其余照跑，"
         "报告里逐条列出来 —— 你拿到报告后可以自己补做或再派一次。"
         "★ 只在 ultra 档可用。"
@@ -255,6 +445,21 @@ WORKFLOW_TOOL_SCHEMA: dict = {
                             "type": "integer",
                             "description": "失败后最多重试几次（0–2，默认 1）",
                         },
+                        "output_schema": {
+                            "type": "object",
+                            "description": (
+                                "这一步要回的 JSON 形状（JSON Schema 子集："
+                                "type / properties / required / enum / items / "
+                                "additionalProperties）。给了它，子 agent 只回 JSON，"
+                                "框架校验后把解析结果放进报告的 data。"),
+                        },
+                        "isolate": {
+                            "type": "boolean",
+                            "description": (
+                                "true = 这一步在独立 git worktree 里跑，改动落在"
+                                " `crannia/<slug>` 分支上；父合并后才进主工作区。"
+                                "并行改代码时用。工作区不是 git 仓库时会拒这一步。"),
+                        },
                     },
                     "required": ["id", "task"],
                 },
@@ -276,7 +481,9 @@ WORKFLOW_TOOL_SCHEMA: dict = {
 
 __all__ = [
     "MAX_STEPS", "MAX_PARALLEL", "DEFAULT_PARALLEL", "MAX_RETRIES",
-    "DEFAULT_RETRIES", "DEFAULT_ON_FAILURE", "STEP_OUTPUT_CAP", "TOOL_NAME",
+    "DEFAULT_RETRIES", "DEFAULT_ON_FAILURE", "STEP_OUTPUT_CAP",
+    "SCHEMA_MAX_CHARS", "TOOL_NAME",
     "WorkflowError", "validate", "waves", "build_step_directive",
+    "validate_data", "parse_step_output",
     "format_report", "WORKFLOW_TOOL_SCHEMA",
 ]

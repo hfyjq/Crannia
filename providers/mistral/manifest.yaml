@@ -1,0 +1,16 @@
+kind: provider
+name: mistral
+version: 0.2.0
+description: Mistral AI — Medium / Small / Codestral
+api_mode: openai_compat
+config:
+  base_url: https://api.mistral.ai/v1
+  default_model: mistral-medium-3.5
+  context_window: 131072
+  supports_function_calling: true
+  supports_streaming: true
+  tokenizer_encoding: cl100k_base
+  creator: mistral
+  website: https://mistral.ai/
+env_keys:
+- MISTRAL_API_KEY

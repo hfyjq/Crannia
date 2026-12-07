@@ -1,7 +1,7 @@
 [project]
 name = "crannia"
 # NOTE: Keep in sync with core/version.py __version__
-version = "1.2.0"
+version = "1.2.1"
 description = "Modular AI Agent Framework"
 readme = "README.md"
 license = "Apache-2.0"

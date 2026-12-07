@@ -36,7 +36,7 @@ export function HelpPanel({ docId, onBack }) {
   return (
     <div className="mem-page help-page">
       <div className="mem-head">
-        <button className="mem-back" onClick={onBack}>{t("← 返回")}</button>
+        <button className="mem-back" onClick={onBack}>{t("返回")}</button>
         <h2>{t(doc.title)}</h2>
       </div>
       <div className="help-body">

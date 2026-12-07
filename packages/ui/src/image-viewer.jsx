@@ -14,7 +14,7 @@
 // token 走查询串（`<img>` 发不了自定义 header，与 `api.js::sseUrl` 同一条）：
 //   地址由 `client.artifactUrl(id)` 异步取回 —— 这里只拿 id，不碰磁盘路径。
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 
@@ -60,6 +60,27 @@ export function ImageViewer({ items, index = 0, onClose, client }) {
   const closeRef = useRef(null);
   const restoreRef = useRef(null);
 
+  //:开关要有"放大 / 缩小"，不是闪现。
+  //:   父组件一收到 `onClose` 就把这块整个卸载，退场动画只能自己等：
+  //:   先挂 `closing` 播 160ms 的淡出 + 缩小，再真的调 `onClose`。
+  //:   `reduced` 那档（少动）不等待，直接关。
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
+  const closeTimer = useRef(0);
+  const requestClose = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    setClosing(true);
+    const reduced = typeof window !== "undefined" && window.matchMedia
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    closeTimer.current = window.setTimeout(() => {
+      try { onClose(); } catch { /* 父组件已经卸了 */ }
+    }, reduced ? 0 : 170);
+  }, [onClose]);
+  useEffect(() => () => {
+    if (closeTimer.current) window.clearTimeout(closeTimer.current);
+  }, []);
+
   const step = (d) => setAt((i) => (list.length ? (i + d + list.length) % list.length : 0));
 
   useEffect(() => {
@@ -68,7 +89,7 @@ export function ImageViewer({ items, index = 0, onClose, client }) {
       ? document.activeElement : null;
     closeRef.current?.focus();
     const onKey = (e) => {
-      if (e.key === "Escape") { e.preventDefault(); onClose(); }
+      if (e.key === "Escape") { e.preventDefault(); requestClose(); }
       else if (e.key === "ArrowLeft") { e.preventDefault(); step(-1); }
       else if (e.key === "ArrowRight") { e.preventDefault(); step(1); }
     };
@@ -77,19 +98,20 @@ export function ImageViewer({ items, index = 0, onClose, client }) {
       window.removeEventListener("keydown", onKey);
       restoreRef.current?.focus();
     };
-    // 依赖只有 `onClose`：`step` 用的是函数式 set，不需要重挂监听。
+    // 依赖只有 `requestClose`（它随 `onClose` 变）：`step` 用的是函数式 set。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onClose]);
+  }, [requestClose]);
 
   if (!list.length) return null;
   const multi = list.length > 1;
 
   return createPortal(
-    <div className="backdrop img-viewer" role="dialog" aria-modal="true"
-         aria-label={t("图片预览")} onClick={onClose}>
+    <div className={"backdrop img-viewer" + (closing ? " closing" : "")}
+         role="dialog" aria-modal="true"
+         aria-label={t("图片预览")} onClick={requestClose}>
       <button ref={closeRef} type="button" className="artifact-close"
               title={t("关闭")} aria-label={t("关闭")}
-              onClick={(e) => { e.stopPropagation(); onClose(); }}>
+              onClick={(e) => { e.stopPropagation(); requestClose(); }}>
         <X size={18} />
       </button>
       {multi ? (

@@ -5,14 +5,14 @@
 //   `tests/test_desktop_endpoint.py` 那边按盘上的文件反查。
 //
 // 图标从哪来：
-//    `web/static/img/provider-*.svg` 这 16 个是 LobeHub `@lobehub/icons` 的产物
-//    （MIT，`Copyright (c) 2023 LobeHub`）—— 见仓根 `THIRD-PARTY.md`。
+//    `web/static/img/provider-*.svg` 里，除小米 MiMo 一张是自绘字形外，
+//    其余是 LobeHub `@lobehub/icons` 的产物（MIT，`Copyright (c) 2023 LobeHub`）
+//    —— 见仓根 `THIRD-PARTY.md`。
 //    所以改这张表时，署名那一份也要跟着动（打包白名单里有它，
 //      否则发出去的包里没有署名 = 等于没署）。
 //
-// 「其他」那张卡故意没有图标：它承接的是 `azure` / `ollama` / `lmstudio` /
-//    `openrouter` / `siliconflow` 这些平台与中转站，拿任何一家的 logo 去代表它
-//    都是指错人（用户会以为自己配的是 OpenAI）。用下面那个自绘的兜底字形。
+// 「其他」那张卡故意没有图标：它承接的是用户自建的中转站与其它端点，
+// 拿任何一家的 logo 去代表它都是指错人。用下面那个自绘的兜底字形。
 
 /** 卡片 id -> `web/static/img/` 下的文件名。
  *
@@ -32,6 +32,16 @@ export const PROVIDER_ICON = {
   minimax: "provider-minimax.svg",
   volcengine: "provider-volcengine.svg",
   hunyuan: "provider-hunyuan.svg",
+  mimo: "provider-mimo.svg",
+  longcat: "provider-longcat.svg",
+  stepfun: "provider-stepfun.svg",
+  mistral: "provider-mistral.svg",
+  azure: "provider-azure.svg",
+  openrouter: "provider-openrouter.svg",
+  siliconflow: "provider-siliconflow.svg",
+  lmstudio: "provider-lmstudio.svg",
+  together: "provider-together.svg",
+  deepinfra: "provider-deepinfra.svg",
   ollama: "provider-ollama.svg",
   other: "",                       // ← 有意留空，见文件头
 };
@@ -75,9 +85,18 @@ export const MODEL_EXAMPLE = {
   kimi: "kimi-k2.6",
   gemini: "gemini-3.8-flash",
   grok: "grok-4.6",
-  minimax: "minimax-m2.5",
+  minimax: "MiniMax-M3.1-Flash",
   volcengine: "doubao-seed-2-1-pro-260628",   // 范例
   hunyuan: "hunyuan-turbo",           // 范例
+  longcat: "LongCat-2.5",
+  stepfun: "step-5-preview",
+  mistral: "mistral-medium-3.5",
+  azure: "gpt-4o",
+  openrouter: "deepseek/deepseek-chat",
+  siliconflow: "deepseek-ai/DeepSeek-V3",
+  lmstudio: "local-model",
+  together: "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+  deepinfra: "meta-llama/Meta-Llama-3.1-70B-Instruct",
   //:本地那条：填你 `ollama list` 里真有的那个名字（这里给的是
   //: `providers/ollama/manifest.yaml` 的 `default_model`，与仓库数据一致）。
   ollama: "llama3.1",
@@ -130,12 +149,32 @@ export const ADDRESS_HINT = {
             note: "OpenAI 兼容，以 /v1beta/openai 结尾" },
   grok: { example: "https://api.x.ai/v1",
           note: "OpenAI 兼容，以 /v1 结尾" },
-  minimax: { example: "https://api.minimax.chat/v1",
-             note: "OpenAI 兼容，以 /v1 结尾" },
+  minimax: { example: "https://api.minimaxi.com/v1",
+             note: "OpenAI 兼容，以 /v1 结尾；订阅套餐的 Key 也填这里" },
   volcengine: { example: "https://ark.cn-beijing.volces.com/api/v3",
                 note: "OpenAI 兼容，以 /api/v3 结尾" },
   hunyuan: { example: "https://api.hunyuan.cloud.tencent.com/v1",
              note: "OpenAI 兼容，以 /v1 结尾" },
+  mimo: { example: "https://api.xiaomimimo.com/v1",
+          note: "OpenAI 兼容，以 /v1 结尾" },
+  longcat: { example: "https://api.longcat.chat/openai/v1",
+             note: "OpenAI 兼容，以 /openai/v1 结尾" },
+  stepfun: { example: "https://api.stepfun.com/v1",
+             note: "OpenAI 兼容，以 /v1 结尾" },
+  mistral: { example: "https://api.mistral.ai/v1",
+             note: "OpenAI 兼容，以 /v1 结尾" },
+  azure: { example: "https://YOUR_RESOURCE.openai.azure.com/openai/v1",
+           note: "Azure v1，以 /openai/v1 结尾；模型一栏填部署名" },
+  openrouter: { example: "https://openrouter.ai/api/v1",
+                note: "OpenAI 兼容，以 /v1 结尾" },
+  siliconflow: { example: "https://api.siliconflow.cn/v1",
+                 note: "OpenAI 兼容，以 /v1 结尾" },
+  lmstudio: { example: "http://localhost:1234/v1",
+              note: "本地模型，以 /v1 结尾" },
+  together: { example: "https://api.together.ai/v1",
+              note: "OpenAI 兼容，以 /v1 结尾" },
+  deepinfra: { example: "https://api.deepinfra.com/v1/openai",
+               note: "OpenAI 兼容，以 /v1/openai 结尾" },
   //:本地这条：本地模型不是新机制，
   //:就是个指向本机、不要 key 的 OpenAI 兼容端点。
   ollama: {

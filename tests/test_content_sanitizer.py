@@ -759,8 +759,12 @@ def test_negative_control_metadata_tool_is_not_wrapped():
 
     没有它，上面那条可能是"所有工具都被包装了"这种恒真 --
     而"哪些要隔离"正是这份名单要区分的那件事。
+
+    用框架自己的 `memory_search` 当靶子（而不是某个 skill 的工具）：
+    框架替身覆盖同名技能工具会把它从技能里挤掉，后续 reload 时
+    技能那侧会被拒（"name is already taken by framework"）—— 那是测试污染。
     """
-    blob = _run_with("get_workbook_metadata", {"sheets": [MARK]})
+    blob = _run_with("memory_search", {"results": [MARK]})
     assert MARK in blob, "setup: 载荷没进 messages"
     assert "<user_document" not in blob, (
         "豁免表里的工具也被包装了 -- 上面那条测试没有被验到"

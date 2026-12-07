@@ -356,6 +356,20 @@ _DESTRUCTIVE_TRUE = frozenset({
     #   · `cron_delete`：删掉的定义回不来（与 `delete_files` 同族）。
     "cron_create",
     "cron_delete",
+    # 办公删除四件（`v0.11.1155`）—— 原声明 false，而删掉的单元格 /
+    #   表格行 / 段落 / 整张工作表写进文件就回不来。`delete_worksheet`
+    #   连表一起没，判据同 `delete_files`。
+    "delete_excel_cells",
+    "delete_table_cells",
+    "delete_paragraph",
+    "delete_worksheet",
+    # GitHub 合并 PR（`v0.11.1157`）—— 合并不可逆，且通常顺带删分支。
+    #   它没有自己的审批发射点，走兜底闸（见下面那条爆炸半径）。
+    "github_pr_merge",
+    # GitHub 删评论（`v0.11.1160`）—— GitHub 没有回收站，
+    #   删掉原评论的时间与作者身份回不来。同 `github_pr_merge`，
+    #   不可逆单独成入口、走兜底闸。
+    "github_comment_delete",
     # `run_program` —— 子进程里能跑任意 Python（与 `run_command` 同级），
     #   脚本里又没有审批可挂（没有"回答变成下一轮"）。
     #按「改得回来吗」如实判 True，走兜底闸每次问。
@@ -435,7 +449,10 @@ def test_the_gate_blast_radius_is_exactly_five():
     from core.agent_loop import _APPROVAL_CAPABLE_TOOLS as CAP
     hits = sorted(n for n, v in R._registry["tool_destructive"].items()
                   if v and n not in CAP)
-    assert hits == ["cron_create", "cron_delete", "memory_delete",
+    assert hits == ["cron_create", "cron_delete",
+                    "delete_excel_cells", "delete_paragraph",
+                    "delete_table_cells", "delete_worksheet",
+                    "github_comment_delete", "github_pr_merge", "memory_delete",
                     "recalculate_excel_formulas",
                     "remove_excel_duplicates", "run_program",
                     "send_email", "send_outbound",

@@ -73,12 +73,9 @@ tools:
     permission: read
     destructive: false
     description: >
-      Extract document outline/structure from Word (.docx) or PowerPoint
-      (.pptx) files without full text parsing. For Word: returns heading
-      hierarchy with levels, text, and paragraph positions. For PowerPoint:
-      returns slide numbers, layout types, and titles.
-      Use to quickly understand document organization before deciding
-      whether to do a full parse.
+      看文档的大纲结构（不解析全文）：Word 返回标题层级（级别 / 文字 / 段落位置），
+      PowerPoint 返回每页的页码 / 版式 / 标题，用来快速看清整份文档的组织方式、
+      再决定要不要全文解析。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -109,8 +106,6 @@ tools:
 
       PPT：建会话后用 add_slide 逐步构建，export_document 渲染。
       Excel：直接用 write_excel_data（无需 session）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -163,8 +158,6 @@ tools:
       ★★ **报告很长（>20 块）时别用它** —— 走
       `create_document(source_file=…)`：先把正文写成文件，一次成形。
       逐块加出来的长文档**会丢掉标题层级**（到上限就只能压成大段落）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -202,8 +195,6 @@ tools:
       Append a slide to a PowerPoint presentation under construction.
       Slide types: title (title+subtitle), content (title+bullets),
       image (title+picture), table (title+data rows).
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
       【中文】往一个正在制作的 PPT 里加一页（简版路线，4 种版式）。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
@@ -240,9 +231,7 @@ tools:
       Word: 重命名工作文件为最终文件名（add_block 已实时写盘，无需渲染）。
       ★ 目标文件**已存在**时必须先读过它（`get_document_text`）—— 这一步是**整本覆盖**，盖掉一份你没读过的文件会被拒。
       PPT/PPT_SVG: 从累积的幻灯片渲染为 .pptx 文件并保存到磁盘。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-      ★ **生成完还能继续改**：背景 / 裁剪 / 音频 / 母版样式 / 隐藏母版图形交给**幻灯片美化**那五件（`set_ppt_background` · `set_ppt_background_graphics` · `crop_ppt_picture` · `add_ppt_audio` · `set_ppt_master_text_style`）—— 那些是 SVG 表达不了的东西。
+      ★ **生成完还能继续改**：背景 / 裁剪 / 音频 / 母版样式 / 隐藏母版图形交给**幻灯片美化**那几件（`set_ppt_background`（含 `kind=graphics` 的母版图形开关）· `crop_ppt_picture` · `add_ppt_audio` · `set_ppt_master_text_style`）—— 那些是 SVG 表达不了的东西。
       【中文】把会话里的内容**渲染成最终文件**（Word 是重命名，PPT 是从累积的幻灯片导出 .pptx）。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
@@ -259,26 +248,6 @@ tools:
   # ==================================================================
   # v0.5.0: Full Excel manipulation suite (ported from excel-mcp-server)
   # ==================================================================
-
-  - name: get_workbook_metadata
-    permission: read
-    destructive: false
-    output_kind: structured
-    description: >
-      获取 Excel 工作簿的元数据：工作表列表、数量、文件大小。
-      可选 include_ranges=true 获取每个工作表的已使用范围。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: ".xlsx 文件路径"
-        include_ranges:
-          type: boolean
-          default: false
-          description: "是否包含每个工作表的已使用范围"
-      required: ["file_path"]
 
   - name: read_excel_data
     permission: read
@@ -366,8 +335,6 @@ tools:
       ★ 文件**已存在**时必须先读过它（`read_excel_data`）—— 写的是**模型给的那块数据**，盖掉一份你没读过的表会被拒。
       data 为二维列表，每行是一个列表。
       ★ 以 `=` 开头的值**默认按文本写**（它们不会变成公式）。要写真公式：用 `apply_formula`，或传 `allow_formula=true`。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -401,8 +368,6 @@ tools:
     description: >
       向单元格应用 Excel 公式（如 SUM/AVERAGE/VLOOKUP/IF 等）。
       先验证公式语法再写入。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -420,28 +385,6 @@ tools:
           description: "Excel 公式，如 '=SUM(A1:A10)'"
       required: ["file_path", "sheet_name", "cell", "formula"]
 
-  - name: validate_formula_syntax
-    permission: write
-    destructive: false
-    description: >
-      验证 Excel 公式语法（括号匹配、单元格引用合法性），不实际写入。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: ".xlsx 文件路径"
-        sheet_name:
-          type: string
-        cell:
-          type: string
-        formula:
-          type: string
-      required: ["file_path", "sheet_name", "cell", "formula"]
-
   - name: format_excel_range
     permission: write
     destructive: false
@@ -449,8 +392,6 @@ tools:
       对单元格区域应用格式：字体（加粗/斜体/下划线/大小/颜色）、
       背景色、边框（样式/颜色）、数字格式、对齐方式、自动换行、
       合并单元格、条件格式（色阶/数据条/图标集/公式规则）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -534,8 +475,6 @@ tools:
       （每条腿自带 chart_type 与 data_range）—— 「柱形 + 折线同图」就用它。
       ★ 子类型用 grouping（clustered/stacked/percentStacked，柱/线/面积）；
       bar_dir 区分柱('col')与条('bar')；marker=true 给折线加数据标记。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -615,8 +554,6 @@ tools:
     description: >
       创建透视汇总表（新工作表）。按 rows 字段分组，对 values 字段
       执行聚合（sum/average/count/min/max）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -647,99 +584,11 @@ tools:
           default: "sum"
       required: ["file_path", "sheet_name", "data_range", "rows", "values"]
 
-  - name: create_excel_table
-    permission: write
-    destructive: false
-    description: >
-      将指定区域转换为原生 Excel 表格，带条纹样式和筛选器。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        sheet_name:
-          type: string
-        data_range:
-          type: string
-          description: "表格数据范围，如 'A1:D20'"
-        table_name:
-          type: string
-          description: "表格名称（可选，自动生成）"
-        table_style:
-          type: string
-          default: "TableStyleMedium9"
-          description: "表格样式名，如 TableStyleMedium9"
-      required: ["file_path", "sheet_name", "data_range"]
-
-  - name: copy_worksheet
-    permission: write
-    destructive: false
-    description: >
-      在同一工作簿内复制工作表。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        source_sheet:
-          type: string
-          description: "源工作表名称"
-        target_sheet:
-          type: string
-          description: "目标工作表名称（不能已存在）"
-      required: ["file_path", "source_sheet", "target_sheet"]
-
-  - name: delete_worksheet
-    permission: write
-    destructive: false
-    description: >
-      从工作簿中删除工作表（不能删除唯一的工作表）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        sheet_name:
-          type: string
-      required: ["file_path", "sheet_name"]
-
-  - name: rename_worksheet
-    permission: write
-    destructive: false
-    description: >
-      重命名工作簿中的工作表。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        old_name:
-          type: string
-          description: "当前工作表名称"
-        new_name:
-          type: string
-          description: "新工作表名称"
-      required: ["file_path", "old_name", "new_name"]
-
   - name: merge_excel_cells
     permission: write
     destructive: false
     description: >
-      合并单元格区域。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
+      合并或取消合并单元格区域（`merge=true` 合并 / `merge=false` 取消合并）。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -752,52 +601,18 @@ tools:
           type: string
         end_cell:
           type: string
+        merge:
+          type: boolean
+          default: true
+          description: "true 合并 / false 取消合并"
       required: ["file_path", "sheet_name", "start_cell", "end_cell"]
 
-  - name: unmerge_excel_cells
-    permission: write
-    destructive: false
-    description: >
-      取消合并单元格区域。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        sheet_name:
-          type: string
-        start_cell:
-          type: string
-        end_cell:
-          type: string
-      required: ["file_path", "sheet_name", "start_cell", "end_cell"]
-
-  - name: get_merged_cells
-    permission: read
-    destructive: false
-    output_kind: structured
-    description: >
-      获取工作表中所有已合并的单元格区域列表。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        sheet_name:
-          type: string
-      required: ["file_path", "sheet_name"]
 
   - name: copy_excel_range
     permission: write
     destructive: false
     description: >
       将单元格区域复制到另一个位置（同工作表或跨工作表）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -820,146 +635,6 @@ tools:
           description: "目标工作表（可选，默认同工作表）"
       required: ["file_path", "sheet_name", "source_start", "source_end", "target_start"]
 
-  - name: delete_excel_range
-    permission: write
-    destructive: false
-    description: >
-      删除单元格区域并移动剩余单元格（向上或向左）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        sheet_name:
-          type: string
-        start_cell:
-          type: string
-        end_cell:
-          type: string
-        shift_direction:
-          type: string
-          enum: ["up", "left"]
-          default: "up"
-      required: ["file_path", "sheet_name", "start_cell", "end_cell"]
-
-  - name: insert_excel_rows
-    permission: write
-    destructive: false
-    description: >
-      在指定行之前插入一行或多行。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        sheet_name:
-          type: string
-        start_row:
-          type: integer
-          description: "在此行之前插入"
-        count:
-          type: integer
-          default: 1
-          description: "插入行数"
-      required: ["file_path", "sheet_name", "start_row"]
-
-  - name: insert_excel_columns
-    permission: write
-    destructive: false
-    description: >
-      在指定列之前插入一列或多列。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        sheet_name:
-          type: string
-        start_col:
-          type: integer
-          description: "在此列之前插入"
-        count:
-          type: integer
-          default: 1
-          description: "插入列数"
-      required: ["file_path", "sheet_name", "start_col"]
-
-  - name: delete_excel_rows
-    permission: write
-    destructive: false
-    description: >
-      从指定行开始删除一行或多行。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        sheet_name:
-          type: string
-        start_row:
-          type: integer
-          description: "起始行号"
-        count:
-          type: integer
-          default: 1
-      required: ["file_path", "sheet_name", "start_row"]
-
-  - name: delete_excel_columns
-    permission: write
-    destructive: false
-    description: >
-      从指定列开始删除一列或多列。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        sheet_name:
-          type: string
-        start_col:
-          type: integer
-          description: "起始列号"
-        count:
-          type: integer
-          default: 1
-      required: ["file_path", "sheet_name", "start_col"]
-
-  # ==================================================================
-  # v0.5.0: Full Word manipulation suite (ported from Office-Word-MCP-Server)
-  # ==================================================================
-
-  # -- Document management --
-
-  - name: get_document_info
-    permission: read
-    destructive: false
-    output_kind: structured
-    description: >
-      获取 Word 文档的元数据：标题、作者、段落数、表格数、文件大小。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: ".docx 文件路径"
-      required: ["file_path"]
-
   - name: get_document_text
     permission: read
     destructive: false
@@ -974,43 +649,12 @@ tools:
           type: string
       required: ["file_path"]
 
-  - name: get_document_outline
-    permission: read
-    destructive: false
-    output_kind: structured
-    description: >
-      提取 Word 文档的大纲结构（所有标题的级别、文本、段落索引）。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-      required: ["file_path"]
-
-  - name: list_available_documents
-    permission: read
-    destructive: false
-    output_kind: structured
-    description: >
-      列出指定目录中的所有 .docx 文件及其大小。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        directory:
-          type: string
-          default: "."
-          description: "搜索目录（默认 workspace）"
-
   - name: copy_document
     permission: write
     destructive: false
     description: >
       创建 Word 文档的副本。
       ★ 目标文件**已存在**时必须先读过它（`get_document_text`）—— 副本是**整本覆盖**，盖掉一份你没读过的文件会被拒。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1029,8 +673,6 @@ tools:
     description: >
       将多个 Word 文档合并为一个文档。可选择在文档间插入分页符。自动复制表格。
       ★ 目标文件**已存在**时必须先读过它（`get_document_text`）—— 本工具是**整本覆盖**，盖掉一份你没读过的文件会被拒。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1055,8 +697,6 @@ tools:
     destructive: false
     description: >
       向 Word 文档添加带格式的标题。支持字体/大小/加粗/斜体/底部边框。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1091,8 +731,6 @@ tools:
     destructive: false
     description: >
       向 Word 文档添加带格式的段落。支持字体/大小/加粗/斜体/颜色/样式。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1133,8 +771,6 @@ tools:
       手写的 `图1 系统架构` 收不进来，得先用 `replace_manual_captions` 换掉编号。
       ★ 域要有内容得让引擎算一次：Word/WPS 打开时会提示更新（我们开了
       `updateFields`），LibreOffice 自己重算；在那之前那处显示占位符。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1170,11 +806,9 @@ tools:
 
   - name: delete_paragraph
     permission: write
-    destructive: false
+    destructive: true
     description: >
       按索引删除 Word 文档中的段落（0-based）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1192,8 +826,6 @@ tools:
     output_kind: structured
     description: >
       在 Word 文档中搜索并替换文本（全文+表格）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1213,8 +845,6 @@ tools:
     destructive: false
     description: >
       在包含指定文本的段落之前或之后插入新段落。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1244,8 +874,6 @@ tools:
     description: >
       格式化段落内指定范围的文本（加粗/斜体/下划线/颜色/字体/大小）。
       按字符位置指定范围，不影响范围外文本。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1278,46 +906,11 @@ tools:
           description: "字体名"
       required: ["file_path", "paragraph_index", "start_pos", "end_pos"]
 
-  - name: create_custom_style
-    permission: write
-    destructive: false
-    description: >
-      在文档中创建自定义段落样式（字体/大小/加粗/斜体/颜色/继承基样式）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        style_name:
-          type: string
-          description: "新样式名称"
-        bold:
-          type: boolean
-        italic:
-          type: boolean
-        font_size:
-          type: integer
-        font_name:
-          type: string
-        color:
-          type: string
-        base_style:
-          type: string
-          description: "继承自哪个样式（默认 Normal）"
-      required: ["file_path", "style_name"]
-
-  # -- Table formatting (Word) --
-
   - name: format_word_table
     permission: write
     destructive: false
     description: >
       对 Word 表格应用边框样式（single/double/thick/none）和表头加粗。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1340,8 +933,6 @@ tools:
     destructive: false
     description: >
       为 Word 表格指定单元格设置背景色。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1364,8 +955,6 @@ tools:
     destructive: false
     description: >
       为 Word 表格应用交替行颜色（斑马条纹）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1389,8 +978,6 @@ tools:
     destructive: false
     description: >
       高亮 Word 表格的表头行（背景色+白色粗体文字）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1414,8 +1001,6 @@ tools:
     destructive: false
     description: >
       合并 Word 表格的矩形区域单元格。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1434,59 +1019,12 @@ tools:
           type: integer
       required: ["file_path", "table_index", "start_row", "start_col", "end_row", "end_col"]
 
-  - name: merge_table_cells_horizontal
-    permission: write
-    destructive: false
-    description: >
-      水平合并 Word 表格同一行中的多个单元格。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        table_index:
-          type: integer
-        row_index:
-          type: integer
-        start_col:
-          type: integer
-        end_col:
-          type: integer
-      required: ["file_path", "table_index", "row_index", "start_col", "end_col"]
-
-  - name: merge_table_cells_vertical
-    permission: write
-    destructive: false
-    description: >
-      垂直合并 Word 表格同一列中的多个单元格。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        table_index:
-          type: integer
-        col_index:
-          type: integer
-        start_row:
-          type: integer
-        end_row:
-          type: integer
-      required: ["file_path", "table_index", "col_index", "start_row", "end_row"]
-
   - name: set_table_cell_alignment
     permission: write
     destructive: false
     description: >
-      设置 Word 表格指定单元格的文本对齐方式（水平+垂直）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
+      设置 Word 表格文本对齐（水平+垂直）。给 row_index/col_index 就只改那一格；
+      省略它们就改整张表。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1497,32 +1035,8 @@ tools:
           type: integer
         row_index:
           type: integer
+          description: "省略（连同 col_index）就作用于整张表"
         col_index:
-          type: integer
-        horizontal:
-          type: string
-          enum: ["left", "center", "right", "justify"]
-          default: "left"
-        vertical:
-          type: string
-          enum: ["top", "center", "bottom"]
-          default: "top"
-      required: ["file_path", "table_index", "row_index", "col_index"]
-
-  - name: set_table_alignment_all
-    permission: write
-    destructive: false
-    description: >
-      设置 Word 表格所有单元格的对齐方式。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        table_index:
           type: integer
         horizontal:
           type: string
@@ -1534,39 +1048,13 @@ tools:
           default: "top"
       required: ["file_path", "table_index"]
 
-  - name: set_table_column_width
-    permission: write
-    destructive: false
-    description: >
-      设置 Word 表格指定列的宽度。支持 points/inches/cm/percent/auto。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        table_index:
-          type: integer
-        col_index:
-          type: integer
-        width:
-          type: number
-          description: "列宽值"
-        width_type:
-          type: string
-          enum: ["points", "inches", "cm", "percent", "auto"]
-          default: "points"
-      required: ["file_path", "table_index", "col_index", "width"]
 
   - name: set_table_width
     permission: write
     destructive: false
     description: >
-      设置 Word 表格的整体宽度。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
+      设置 Word 表格宽度。`mode=table` 改整表（需要 width）；`mode=column`
+      改某一列（需要 col_index + width）；`mode=auto` 按内容自适应。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1575,39 +1063,28 @@ tools:
           type: string
         table_index:
           type: integer
+        mode:
+          type: string
+          enum: ["table", "column", "auto"]
+          default: "table"
+        col_index:
+          type: integer
+          description: "mode=column 时必填"
         width:
           type: number
-          description: "表格宽度值"
+          description: "mode=table/column 时必填"
         width_type:
           type: string
           enum: ["points", "inches", "cm", "percent"]
           default: "percent"
-      required: ["file_path", "table_index", "width"]
-
-  - name: auto_fit_table
-    permission: write
-    destructive: false
-    description: >
-      设置 Word 表格列宽为自适应（根据内容自动调整）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        table_index:
-          type: integer
       required: ["file_path", "table_index"]
+
 
   - name: format_table_cell_text
     permission: write
     destructive: false
     description: >
       格式化 Word 表格指定单元格的文本（内容/加粗/斜体/下划线/颜色/字体/大小）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1642,8 +1119,6 @@ tools:
     destructive: false
     description: >
       设置 Word 表格指定单元格的内边距（上/下/左/右），支持 points/percent。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1672,63 +1147,11 @@ tools:
 
   # -- Comments --
 
-  - name: get_all_comments
-    permission: read
-    destructive: false
-    output_kind: prose
-    description: >
-      提取 Word 文档中的所有批注/评论（作者/日期/文本/ID）。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-      required: ["file_path"]
-
-  - name: get_comments_by_author
-    permission: read
-    destructive: false
-    output_kind: prose
-    description: >
-      按作者名筛选 Word 文档中的批注。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        author:
-          type: string
-          description: "作者名称"
-      required: ["file_path", "author"]
-
-  - name: get_comments_for_paragraph
-    permission: read
-    destructive: false
-    output_kind: prose
-    description: >
-      获取 Word 文档中指定段落的批注。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        paragraph_index:
-          type: integer
-          description: "段落索引（0-based）"
-      required: ["file_path", "paragraph_index"]
-
-  # -- Footnotes --
-
   - name: add_footnote
     permission: write
     destructive: false
     description: >
       向 Word 文档指定段落添加脚注。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1753,8 +1176,6 @@ tools:
     description: >
       把 Office 文件转换为 PDF。支持 .docx/.doc、.xlsx/.xls、.pptx/.ppt。
       使用 LibreOffice 无头模式进行跨平台转换。输出保存至 workspace/。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1771,8 +1192,6 @@ tools:
       把 PDF 文件转换为 Word (.docx) 或 Excel (.xlsx) 格式。
       使用 docvortex 进行 PDF→Word 转换，pdfplumber 进行 PDF→Excel 转换。
       输出保存至 workspace/。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1800,8 +1219,6 @@ tools:
       Returns the file path for embedding in SVG slides via <image> tags.
       Uses Pillow for PNG output when available; falls back to raw BMP
       (zero dependencies, universally readable).
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -1843,9 +1260,7 @@ tools:
       **Design Lock**: Read references/spec_lock.md and call get_design_context()
       before each slide to get the active color/font/layout contract. Every hex
       color and font-family must match spec_lock values exactly.
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-      ★ **生成完还能继续改**：背景 / 裁剪 / 音频 / 母版样式 / 隐藏母版图形交给**幻灯片美化**那五件（`set_ppt_background` · `set_ppt_background_graphics` · `crop_ppt_picture` · `add_ppt_audio` · `set_ppt_master_text_style`）—— 那些是 SVG 表达不了的东西。
+      ★ **生成完还能继续改**：背景 / 裁剪 / 音频 / 母版样式 / 隐藏母版图形交给**幻灯片美化**那几件（`set_ppt_background`（含 `kind=graphics` 的母版图形开关）· `crop_ppt_picture` · `add_ppt_audio` · `set_ppt_master_text_style`）—— 那些是 SVG 表达不了的东西。
       【中文】往当前 PPT 会话里写一页幻灯片（用 SVG 描述版面）。「做一份 PPT」「生成演示文稿」「新建幻灯片」走这里 —— 逐页调用，最后用 `svgs_to_pptx` 合成出 .pptx 文件。⚠️ 它只写**版面**，出来的还是 SVG，**不是最终文件**。
       ★ **动手前先读**：`references/ppt-master/SKILL.md`（七步主流程）· `references/ppt-master/references/visual-styles/_index.md`（**19 种视觉风格**）。手上**已经有一份 pptx** 要改造时，看 `references/ppt-master/workflows/`：`beautify-pptx.md`（重排版）· `native-enhance-pptx.md`（原生增强）· `template-fill-pptx.md`（套模板换内容）· `customize-animations.md`（动画）。⚠️ 这批文档来自上游 **PPT Master**（MIT）—— **哪些能用、哪些我们没搬**见 `references/ppt-master/SOURCE.md`，**别照着做**。
     inputSchema:
@@ -1882,9 +1297,7 @@ tools:
       file using the vendored SVG-to-DrawingML converter. Each SVG element becomes
       a native PowerPoint shape (editable text, movable objects, real fills/gradients).
       The session is finalized and exported in one step.
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-      ★ **生成完还能继续改**：背景 / 裁剪 / 音频 / 母版样式 / 隐藏母版图形交给**幻灯片美化**那五件（`set_ppt_background` · `set_ppt_background_graphics` · `crop_ppt_picture` · `add_ppt_audio` · `set_ppt_master_text_style`）—— 那些是 SVG 表达不了的东西。
+      ★ **生成完还能继续改**：背景 / 裁剪 / 音频 / 母版样式 / 隐藏母版图形交给**幻灯片美化**那几件（`set_ppt_background`（含 `kind=graphics` 的母版图形开关）· `crop_ppt_picture` · `add_ppt_audio` · `set_ppt_master_text_style`）—— 那些是 SVG 表达不了的东西。
       【中文】把本会话累积的幻灯片**合成为 .pptx 文件**（「生成 PPT 文件」「导出演示文稿」走这里）。
       ★ 本仓库的 **PPT 制作指南**（来自上游 PPT Master，MIT）在 `references/ppt-master/`：主流程 `SKILL.md` · 视觉风格 `references/visual-styles/` · 改造已有 pptx 的四种做法在 `workflows/`。
     inputSchema:
@@ -1909,8 +1322,6 @@ tools:
       into the LLM context at the start of each generation segment to maintain
       visual consistency across slides. Each JSON field is optional — only
       provided fields are changed (partial update).
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
       【中文】设定本次演示文稿的**整体视觉风格**（配色/字体/版式基调），在写第一页之前调一次，之后每一页都按它来。
       ★ 本仓库的 **PPT 制作指南**（来自上游 PPT Master，MIT）在 `references/ppt-master/`：主流程 `SKILL.md` · 视觉风格 `references/visual-styles/` · 改造已有 pptx 的四种做法在 `workflows/`。
     inputSchema:
@@ -1965,58 +1376,6 @@ tools:
           description: "From create_document(doc_type='ppt_svg')"
       required: ["session_id"]
 
-  - name: extract_archive
-    permission: write
-    destructive: false
-    description: >
-      [WRITE] 解压工作区中的压缩包（.zip / .7z / .rar）到工作区。
-      解压后的文件统一放在 workspace/<压缩包名>/ 文件夹下，保持内部目录结构。
-      仅允许解压工作区目录内的压缩包。如果压缩包在跨区位置，请先用 copy_to_workspace 复制到工作区。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: "压缩包路径。必须位于工作区目录下。"
-      required: ["file_path"]
-
-  # ==================================================================
-  # 2026-09-29 新增：Excel 收尾三件 + Word 表格行列增删四件
-  # （用户点名的办公工具批；描述一律**中文** —— 见 file_parser 里那段同款说明）
-  # ==================================================================
-
-  - name: freeze_excel_panes
-    permission: write
-    destructive: false
-    description: >
-      冻结 Excel 的窗格（滚动时表头/首列不动）。
-      rows=1, cols=0（默认）就是"冻结首行"。两个都给则同时冻结左上角区域。
-      rows=0, cols=0 表示**取消**冻结。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: "Excel 文件路径（相对路径在 workspace/ 下解析；不存在会自动新建）"
-        sheet_name:
-          type: string
-          description: "工作表名称"
-        rows:
-          type: integer
-          default: 1
-          description: "冻结前几行"
-        cols:
-          type: integer
-          default: 0
-          description: "冻结前几列"
-      required: ["file_path", "sheet_name"]
-
   - name: set_excel_conditional_format
     permission: write
     destructive: false
@@ -2027,8 +1386,6 @@ tools:
       cellIs 的 operator 取 greaterThan/lessThan/greaterThanOrEqual/
       lessThanOrEqual/equal/notEqual/between/notBetween，formula 给 1~2 个比较值；
       formula 的 formula[0] 形如 "$A1>100"；colorScale 不需要 formula。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2071,8 +1428,6 @@ tools:
     description: >
       给 Excel 单元格区域加数据验证（下拉列表 / 整数 / 小数 / 日期 / 文本长度）。
       list 类型时 formula1 是逗号分隔的选项（如 "合格,不合格"）或区域（如 "=$E$1:$E$5"）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2201,32 +1556,6 @@ tools:
           description: "是否区分大小写（只对英文有意义）"
       required: ["file_path", "value"]
 
-  - name: get_excel_comments
-    permission: read
-    destructive: false
-    output_kind: structured
-    description: >
-      读 Excel 的**单元格批注**（工作表 + 地址 + 作者 + 正文）。
-      批注经常是**脚注**：写着「这行不含某某费用」「同比增加的原因」这类话 ——
-      **不读它就可能把数据总结错**，所以总结表格前值得先看一眼。
-      要读的批注在哪些表：sheet_name 给 "*" 读全簿。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: ".xlsx 文件路径"
-        sheet_name:
-          type: string
-          description: "工作表名；\"*\" = 全部工作表（默认）；省略 = 第一张"
-      required: ["file_path"]
-
-  # ==================================================================
-  # Excel 写侧九件
-  # 写侧一律 permission: write；两件如实声明 destructive: true（见各自说明）
-  # ==================================================================
-
   - name: sort_excel_range
     permission: write
     destructive: false
@@ -2235,8 +1564,6 @@ tools:
       [{"column": "C", "order": "desc"}, {"column": "A", "order": "asc"}]；
       也可以只给 key_column + descending。has_header=true 时首行不参与排序。
       只动这块区域里的行，区域外一个字节不动。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2265,8 +1592,6 @@ tools:
       （原表一个字节不动）；mode="auto_filter" 在区域上挂**原生自动筛选器**（下拉箭头，
       不删任何行）。criteria 形如 [{"column":"C","op":"gt","value":60}]，多个条件是"全部满足"。
       op 取 eq/ne/gt/ge/lt/le/contains/not_contains。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2296,8 +1621,6 @@ tools:
       按 key_columns 去重（保留第一次出现的那行），把结果写回原区域。
       key_columns 省略就是整行比较。⚠️ 这是**不可逆**操作 —— 丢掉的列回不来，
       所以调用前会请用户确认一次。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2312,41 +1635,6 @@ tools:
         has_header: {type: boolean, default: true}
       required: ["file_path", "sheet_name", "cell_range"]
 
-  - name: protect_excel_sheet
-    permission: write
-    destructive: false
-    description: >
-      给工作表加/解保护（防误改，不是加密）。protect=false 加同一密码即解除。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path: {type: string}
-        sheet_name: {type: string}
-        protect: {type: boolean, default: true, description: "true 加保护 / false 解除"}
-        password: {type: string, description: "可选密码"}
-      required: ["file_path", "sheet_name"]
-
-  - name: set_excel_hyperlink
-    permission: write
-    destructive: false
-    description: >
-      给某个单元格挂外部链接（网址 / 文件 / 邮件）。display 省略时显示链接本身。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path: {type: string}
-        sheet_name: {type: string}
-        cell: {type: string, description: "单元格，如 B2"}
-        target: {type: string, description: "链接目标"}
-        display: {type: string, description: "显示文字（可选）"}
-      required: ["file_path", "sheet_name", "cell", "target"]
-
   - name: export_excel_to_csv
     permission: write
     destructive: false
@@ -2354,8 +1642,6 @@ tools:
       把一张工作表**流式**导出成 CSV，默认 utf-8-sig（带 BOM）——
       不带 BOM 的话 Excel 打开中文会乱码，而"导出给 Excel 用"正是这个工具最常见的用途。
       只导点名的那张表（省略 = 第一张）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2374,8 +1660,6 @@ tools:
       把多个工作簿合并成一个。mode="sheets" 每个来源原样搬成一张表（重名自动加后缀）；
       mode="append_rows" 把各簿的第一张表叠行（表头只留第一份）。
       ★ 输出文件**已存在**时必须先读过它（`read_excel_data`）—— 产出是**一个全新工作簿**，盖掉一份你没读过的表会被拒。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2399,8 +1683,6 @@ tools:
       ⚠️ 这是**不可逆**操作：LibreOffice 往返**可能丢掉图表 / 条件格式 / 数据验证 /
       透视表**（它按自己的理解重新序列化整个文件）⇒ 调用前会请用户确认。
       需要机器上装了 LibreOffice；没装会明确告诉你并给替代路线。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2419,8 +1701,6 @@ tools:
       cell_range 里的每一行是一条线，线名取自 label_column 那一列。
       画"1-9月走势"用第 (2) 种：一次调用把每张月表的同一块区域连起来。
       出图后用 deliver_file 发给用户。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2442,116 +1722,6 @@ tools:
         output_name: {type: string, description: "输出 png 名（默认 <源名>_图.png）"}
       required: ["file_path", "cell_range"]
 
-  - name: add_table_rows
-    permission: write
-    destructive: false
-    description: >
-      给 Word 表格**追加**若干行（加在最后）。新行是空的，
-      要用 format_table_cell_text 填内容。行列坐标都是 0 基。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: "Word 文档路径（.docx）"
-        table_index:
-          type: integer
-          description: "第几个表格（0 基）"
-        count:
-          type: integer
-          default: 1
-          description: "加几行（1-100）"
-      required: ["file_path", "table_index"]
-
-  - name: add_table_columns
-    permission: write
-    destructive: false
-    description: >
-      给 Word 表格**追加**若干列（加在最后）。
-      ⚠️ 表里有**横向合并**的单元格时会拒 —— 那会让表格结构对不上（Word 会报损坏）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: "Word 文档路径（.docx）"
-        table_index:
-          type: integer
-          description: "第几个表格（0 基）"
-        count:
-          type: integer
-          default: 1
-          description: "加几列（1-50）"
-      required: ["file_path", "table_index"]
-
-  - name: delete_table_rows
-    permission: write
-    destructive: false
-    description: >
-      删除 Word 表格的若干行（0 基）。
-      ⚠️ 被删的行若属于**纵跨多行**的合并区会拒（那会连带删掉别行的格子）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: "Word 文档路径（.docx）"
-        table_index:
-          type: integer
-          description: "第几个表格（0 基）"
-        row_index:
-          type: integer
-          description: "从哪一行开始删（0 基）"
-        count:
-          type: integer
-          default: 1
-          description: "删几行"
-      required: ["file_path", "table_index", "row_index"]
-
-  - name: delete_table_columns
-    permission: write
-    destructive: false
-    description: >
-      删除 Word 表格的若干列（**0 基网格列**，与 parse_docx 打出的 cN 同一套编号）。
-      ⚠️ 表里有**横向合并**时会拒（结构会对不上）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；表里已有
-      合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: "Word 文档路径（.docx）"
-        table_index:
-          type: integer
-          description: "第几个表格（0 基）"
-        col_index:
-          type: integer
-          description: "从哪一列开始删（0 基网格列）"
-        count:
-          type: integer
-          default: 1
-          description: "删几列"
-      required: ["file_path", "table_index", "col_index"]
-
-  # ================================================================
-  # "库本来就有、我们没接" 的那一批
-  # 下面这 11 件的共同点是 `openpyxl` / `python-docx` / `python-pptx`
-  #   本来就有 API，而这张 manifest 里一条都没有，和 `create_excel_chart`
-  #   那 5 种图表是同一件事：不是做不到，是没接。
-  # 它们全部 `on_demand`（office_parser 整族都是），所以加这些 schema
-  #   不花每请求的钱（只有模型 `search_tools` 拉到的那一轮才进 `tools=`）。
-
   - name: set_excel_print_setup
     permission: write
     destructive: false
@@ -2561,8 +1731,6 @@ tools:
       ★ 页码用 OOXML 的原生域写：`第 &[Page] 页，共 &[Pages] 页`
       （`&D` = 日期，`&F` = 文件名）—— 由**打开它的软件**渲染，我们不算页数。
       ★ 「每页都打印表标题和列名称」= print_title_rows="1:1" + print_title_cols。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；
-      表里已有 合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2606,8 +1774,6 @@ tools:
       rows=[{"start":2,"end":10,"level":1}]（单行写 {"row":5,"level":1}），cols 同形。
       ★ level=0 是**取消这一行的分组**（不是"第 0 级"）。
       ⚠️ 它**只标级别**，**不替你把明细行变成汇总行** —— 算出汇总值是引擎的事。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍；
-      表里已有 合计/累计/年计划 就照用它的原值，别自己加算一堆。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2650,7 +1816,6 @@ tools:
       在 Word/WPS 里纸还是竖的（用户看到"设了没反应"的常见原因）。
       ★ 非标尺寸直接给 page_width_cm / page_height_cm（如宣传册 14.8 × 21）。
       ⚠️ 边距**不给 = 不动它**；**给了负数会报错**（不是当成"没给"）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2679,7 +1844,6 @@ tools:
       在文档**末尾**加一节。start_type = new_page / continuous / even_page / odd_page。
       ★ 新节**继承上一节的页面设置**；要设成横向就同时给 orientation=landscape。
       ⚠️ 它是"**加一节**"，不是"把文档切成若干节" —— 现有分节符本工具不碰。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2701,7 +1865,6 @@ tools:
       ★ footer_page_number=true + page_number_format="第 &P 页" 就是"页脚正中插页码"。
       ⚠️ different_odd_even 是**文档级**开关（对整篇生效）；开了之后 header 写进的是
       **奇数页**那一支。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2724,35 +1887,14 @@ tools:
           description: "先清空该节的页眉/页脚再写"
       required: ["file_path"]
 
-  - name: set_document_properties
-    permission: write
-    destructive: false
-    description: >
-      **文档属性**：标题 / 作者 / 主题 / 关键词 / 类别 / 备注。
-      ⚠️ 「单位 / 公司」**不在标准属性里**（那是 app.xml），本工具写不了。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path: {type: string}
-        title: {type: string}
-        author: {type: string}
-        subject: {type: string}
-        keywords: {type: string}
-        category: {type: string}
-        comments: {type: string}
-      required: ["file_path"]
-
   - name: set_ppt_background
     permission: write
     destructive: false
     description: >
-      ★ 这是**幻灯片美化**工具：**它不生成幻灯片**，只改**已经存在**的 .pptx—— **刚用 `create_svg_slide`→`svgs_to_pptx` 生成的那份**、**或用户自己给的那份**都行。要「做一份新的 PPT」请先走那两个。
-      给若干页设**背景**。kind = solid（纯色）/ gradient（渐变）/ texture（图片填充）。
+      给若干页设**背景**（solid / gradient / texture），或切换这几页的
+      **母版背景图形**（kind=graphics：隐藏母版上的 LOGO，让标题页不显示它）。
       ★ slides="all" 或页号（**1 起**）或页号列表。
       ⚠️ 设的是**这一页自己的背景**，不是母版 —— "应用至全部页面"用 slides="all"。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2761,42 +1903,23 @@ tools:
         slides:
           type: string
           description: "all / 单个页号 / 逗号隔开的页号，如 '1' 或 '1,3,5'（**1 起**）"
-        kind: {type: string, enum: ["solid", "gradient", "texture"]}
+        kind: {type: string, enum: ["solid", "gradient", "texture", "graphics"]}
         color_hex: {type: string, description: "6 位十六进制，如 1F4E79"}
         color_hex2: {type: string, description: "渐变的第二个色"}
         texture_path: {type: string, description: "kind=texture 时的图片路径"}
         angle: {type: integer, description: "渐变角度 0~359"}
+        show_master_graphics:
+          type: boolean
+          description: "kind=graphics：true 显示 / false 隐藏母版背景图形（默认 false = 隐藏）"
       required: ["file_path", "kind"]
-
-  - name: set_ppt_background_graphics
-    permission: write
-    destructive: false
-    description: >
-      ★ 这是**幻灯片美化**工具：**它不生成幻灯片**，只改**已经存在**的 .pptx—— **刚用 `create_svg_slide`→`svgs_to_pptx` 生成的那份**、**或用户自己给的那份**都行。要「做一份新的 PPT」请先走那两个。
-      显示 / 隐藏某几页的**背景图形**（母版上那些形状，比如右上角的 LOGO）。
-      ★ "只标题页不显示 LOGO"就是 slides=1, show=false（因为 LOGO 插在母版上，
-      只能在**这一层**关）。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍。核不下来先说出来，别交。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path: {type: string}
-        slides:
-          type: string
-          description: "all / 单个页号 / 逗号隔开的页号，如 '1' 或 '1,3,5'（**1 起**）"
-        show: {type: boolean, default: false}
-      required: ["file_path"]
 
   - name: crop_ppt_picture
     permission: write
     destructive: false
     description: >
-      ★ 这是**幻灯片美化**工具：**它不生成幻灯片**，只改**已经存在**的 .pptx—— **刚用 `create_svg_slide`→`svgs_to_pptx` 生成的那份**、**或用户自己给的那份**都行。要「做一份新的 PPT」请先走那两个。
       裁剪某张幻灯片上的第 N 张图片。四个方向是 **0~1 的比例**（0.1 = 裁掉 10%）。
       ★ to_shape="circle" = 裁成**内切圆**（四边各裁约 14.64%）。
       ⚠️ 只做**裁剪比例**；"圆形边框 / 柔化边缘 / 倒影"那类**效果**本工具不做。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2815,11 +1938,9 @@ tools:
     permission: write
     destructive: false
     description: >
-      ★ 这是**幻灯片美化**工具：**它不生成幻灯片**，只改**已经存在**的 .pptx—— **刚用 `create_svg_slide`→`svgs_to_pptx` 生成的那份**、**或用户自己给的那份**都行。要「做一份新的 PPT」请先走那两个。
       往某张幻灯片插一个**音频**（背景音乐）。★ 文件是**嵌进**包里的，
       所以共享出去仍然能播（链接一换机器就断）。
       ⚠️ autoplay 只写播放时机；"跨页播放"那类开关在 timing 里，本工具不做。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2836,12 +1957,10 @@ tools:
     permission: write
     destructive: false
     description: >
-      ★ 这是**幻灯片美化**工具：**它不生成幻灯片**，只改**已经存在**的 .pptx—— **刚用 `create_svg_slide`→`svgs_to_pptx` 生成的那份**、**或用户自己给的那份**都行。要「做一份新的 PPT」请先走那两个。
       改**母版**上的文字样式（对所有用这套版式的页生效）。
       kind="title" 改标题样式；kind="body" + level=1..9 改正文第 N 级。
       ★ 中文字体会**同时**写 latin 与 ea 两个字型 —— 只写 latin 的话中文会退回默认字体。
       ⚠️ 改母版影响**所有**页；只改某一页的文本框用别的工具。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2881,7 +2000,6 @@ tools:
       ★ 用途：**把用户给的 PPT 重排**时让它长得像原来那份 ——
       拿这些值去填 `set_slide_design` 的 spec_lock。
       ⚠️ 主题色是**调色板**，`observed` 才是这份稿子**实际长的样子** —— 重排时优先照后者。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2911,7 +2029,6 @@ tools:
       ⚠️ 它与 `parse_pptx` **分工不同**：那件喂检索（切块进向量/BM25），
       这件保结构（页码、备注、图、链接）—— 要看的是内容结构就用它。
       ⚠️ 有字符上限（默认 12000），**超了回执里会说还有几页没列**。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2957,7 +2074,6 @@ tools:
       ★ 「图标题里的手动编号换成题注」这类要求就是它（先删掉手写的编号，再加一次）。
       ⚠️ 写进去的是**域**不是死文本：Word/WPS 打开时会重算（会提示一下），
       而没有排版引擎的地方看到的是**近似值**。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -2990,7 +2106,6 @@ tools:
       ⚠️ 书签必须**真的存在**（指向空气的引用在 Word 里是「错误！未找到引用源」）
       —— 所以先 `add_word_caption` 拿名字。
       ⚠️ 与题注同一套边界：写进去是域，重算靠引擎，没引擎的地方看到的是近似值。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -3030,7 +2145,6 @@ tools:
       ⚠️ **它会改文档里已有的文字**，判据是启发式的 ⇒ 拿不准先 `dry_run=true`
       看一眼（回执列出「要改的」与「跳过并给了理由的」两张表，
       `skipped` 里那些**不会**被静默丢掉）。点名的用 `paragraph_indices`。
-      ★ 产出里若含算出来的数：交回前**逐条回到来源**核一遍。核不下来先说出来，别交。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
@@ -3058,3 +2172,146 @@ tools:
           default: false
           description: "true = 只看不改（先看一眼到底会动哪几段）"
       required: ["file_path"]
+
+  - name: insert_excel_cells
+    permission: write
+    destructive: false
+    description: >
+      在 Excel 工作表插入行或列：`axis=row` 在 `index` 行之前插，`axis=column`
+      在 `index` 列之前插；`index` 是 0 基，`count` 默认 1。
+    inputSchema:
+      $schema: "https://json-schema.org/draft/2020-12/schema"
+      type: object
+      properties:
+        file_path:
+          type: string
+        sheet_name:
+          type: string
+        axis:
+          type: string
+          enum: ["row", "column"]
+          default: "row"
+        index:
+          type: integer
+          description: "从哪一行/列开始插（0 基）"
+        count:
+          type: integer
+          default: 1
+      required: ["file_path", "sheet_name", "index"]
+
+  - name: delete_excel_cells
+    permission: write
+    destructive: true
+    description: >
+      删除 Excel 工作表的行或列（`axis=row/column`，`index` 0 基，`count` 默认 1）。
+    inputSchema:
+      $schema: "https://json-schema.org/draft/2020-12/schema"
+      type: object
+      properties:
+        file_path:
+          type: string
+        sheet_name:
+          type: string
+        axis:
+          type: string
+          enum: ["row", "column"]
+          default: "row"
+        index:
+          type: integer
+          description: "从哪一行/列开始删（0 基）"
+        count:
+          type: integer
+          default: 1
+      required: ["file_path", "sheet_name", "index"]
+
+  - name: manage_worksheet
+    permission: write
+    destructive: false
+    description: >
+      工作表管理：`op=copy`（sheet_name 复制成 new_name）、`op=rename`
+      （sheet_name 改成 new_name）。删除工作表用 `delete_worksheet`。
+    inputSchema:
+      $schema: "https://json-schema.org/draft/2020-12/schema"
+      type: object
+      properties:
+        file_path:
+          type: string
+        op:
+          type: string
+          enum: ["copy", "rename"]
+        sheet_name:
+          type: string
+          description: "被操作的工作表名"
+        new_name:
+          type: string
+          description: "copy/rename 时的目标名"
+      required: ["file_path", "op", "sheet_name"]
+
+  - name: add_table_cells
+    permission: write
+    destructive: false
+    description: >
+      给 Word 表格加行或列（`axis=row/column`，加在最后）：给表格加一行 / 加几行、
+      加一列 / 加几列。新行/列是空的，要用 format_table_cell_text 填内容；
+      列操作在有横向合并时会拒。
+    inputSchema:
+      $schema: "https://json-schema.org/draft/2020-12/schema"
+      type: object
+      properties:
+        file_path:
+          type: string
+          description: "Word 文档路径（.docx）"
+        table_index:
+          type: integer
+          description: "第几个表格（0 基）"
+        axis:
+          type: string
+          enum: ["row", "column"]
+          default: "row"
+        count:
+          type: integer
+          default: 1
+      required: ["file_path", "table_index"]
+
+  - name: delete_table_cells
+    permission: write
+    destructive: true
+    description: >
+      删除 Word 表格的行或列（`axis=row/column`，`index` 0 基，`count` 默认 1）：
+      删掉表格里的某几行、删除表格的某一列 / 几列。
+      合并区相关的删除会拒（会连带删掉别行的格子 / 结构对不上）。
+    inputSchema:
+      $schema: "https://json-schema.org/draft/2020-12/schema"
+      type: object
+      properties:
+        file_path:
+          type: string
+        table_index:
+          type: integer
+        axis:
+          type: string
+          enum: ["row", "column"]
+          default: "row"
+        index:
+          type: integer
+          description: "从哪一行/列开始删（0 基）"
+        count:
+          type: integer
+          default: 1
+      required: ["file_path", "table_index", "index"]
+
+  - name: delete_worksheet
+    permission: write
+    destructive: true
+    description: >
+      删除 Excel 工作表（不能删唯一一张；删除不可逆，会先问一次）。
+    inputSchema:
+      $schema: "https://json-schema.org/draft/2020-12/schema"
+      type: object
+      properties:
+        file_path:
+          type: string
+        sheet_name:
+          type: string
+      required: ["file_path", "sheet_name"]
+

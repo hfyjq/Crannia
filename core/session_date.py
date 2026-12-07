@@ -35,8 +35,9 @@ from __future__ import annotations
 import datetime
 from typing import Dict, Optional
 
-#: 中文星期 —— 索引即 `datetime.weekday()`（周一 = 0）。从表里推，不写 if 链。
-_WEEKDAYS_CN = ("一", "二", "三", "四", "五", "六", "日")
+#: 英文星期 —— 索引即 `datetime.weekday()`（周一 = 0）。从表里推，不写 if 链。
+_WEEKDAYS_EN = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
+                "Saturday", "Sunday")
 
 #: 每个会话最后一次发出去的日期（`YYYY-MM-DD`）。
 #:
@@ -57,17 +58,17 @@ def local_iso_date(now: Optional[datetime.datetime] = None) -> str:
 
 
 def _fmt(d: datetime.datetime) -> str:
-    """`YYYY-MM-DD（星期X）` —— 含星期。
+    """`YYYY-MM-DD (Weekday)` —— 含星期。
 
     比常见做法多一格：只有 `YYYY-MM-DD` 的话，相对日期
     （「周三那个评审会」）对不上。记忆那条规矩正是"相对日期转绝对"。
     """
-    return "%s（星期%s）" % (d.strftime("%Y-%m-%d"), _WEEKDAYS_CN[d.weekday()])
+    return "%s (%s)" % (d.strftime("%Y-%m-%d"), _WEEKDAYS_EN[d.weekday()])
 
 
 def date_line(now: Optional[datetime.datetime] = None) -> str:
     """system prompt 里那一行 —— 每次组装提示词都重算（见模块 docstring）。"""
-    return "今天是 %s。" % _fmt(now or datetime.datetime.now())
+    return "Today is %s." % _fmt(now or datetime.datetime.now())
 
 
 def date_change_note(session_id: str,
@@ -89,8 +90,8 @@ def date_change_note(session_id: str,
         return ""
     # 措辞（不要主动向用户提起，他已经知道了）—— 它是框架的话，
     # 形态与本仓库既有的 `NEUTRALIZED_PENDING_NOTE` 同族（`[框架]` 打头）。
-    return ("[框架] 日期已翻到新的一天 —— 今天是 %s。"
-            "不要主动向用户提起这条，他已经知道了。" % _fmt(d))
+    return ("[framework] The date has rolled over to a new day — today is %s. "
+            "Do not mention this to the user; they already know." % _fmt(d))
 
 
 def forget(session_id: str) -> None:

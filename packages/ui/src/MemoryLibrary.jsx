@@ -199,7 +199,7 @@ export function MemoryLibrary({ client, notify, onBack, settings, onReload }) {
   return (
     <div className="mem-page">
       <div className="mem-head">
-        <button className="mem-back" onClick={onBack}>{t("← 返回设置")}</button>
+        <button className="mem-back" onClick={onBack}>{t("返回设置")}</button>
         <h2>{t("记忆库")}{data ? (
           //: 筛选中同时给两个数：筛出来的和总数 —— 只给一个会把
           //:  "库里只剩这么多" 说成事实。

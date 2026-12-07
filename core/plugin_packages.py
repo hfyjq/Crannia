@@ -56,6 +56,7 @@ def package_roots() -> list[Path]:
     home = Path.home()
     return [
         Path("plugins"),
+        Path("data") / "plugins",
         Path(".agents") / "plugins",
         home / ".agents" / "plugins",
         home / ".claude" / "plugins" / "cache",
@@ -142,6 +143,12 @@ def discover_packages(roots: Iterable[Path] | None = None) -> list[PluginPackage
         found: list[PluginPackage] = []
         _walk(base, depth, found)
         _from_ws = not base.is_absolute()
+        # 装到数据目录里的包是用户自己装的，不是跟着别人的仓库进来的。
+        try:
+            if base.resolve() == (Path("data") / "plugins").resolve():
+                _from_ws = False
+        except OSError:
+            pass
         if _from_ws:
             found = [PluginPackage(p.name, p.root, True) for p in found]
         for pkg in found:

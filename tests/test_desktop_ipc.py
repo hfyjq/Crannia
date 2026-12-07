@@ -21,7 +21,7 @@
 
 ① 行为层（`_NODE_HARNESS`）：`apps/desktop/ipc-guard.cjs` 不 import electron
    （吃鸭子类型的 `event` / `win`），拿假对象在真 node 里跑一遍，看它答什么。
-② 结构层：那四道闸跑不了（要 Electron），源级读者钉住
+② 结构层：那三道闸跑不了（要 Electron），源级读者钉住
    「每道闸都问了」+「问在副作用之前」+「三要素只有一份（不是每道闸各抄一遍）」。
 
 ## 它怎么证明自己不是恒真
@@ -280,7 +280,6 @@ _SIDE_EFFECT = {
     "splash:quit": "app.quit()",
     "splash:retry": "app.relaunch()",
     "splash:boot": "console.log(",
-    "splash:quotes": "readQuotes()",
 }
 
 _IPCCALL_RE = re.compile(r"ipcMain\.(on|handle)\(")
@@ -310,7 +309,7 @@ def _structure_checks(raw: str):
     chunks = _handler_chunks(raw)
     guards = [c for c in chunks if c[1] in _SIDE_EFFECT]
 
-    out.append(("四道闸都还在（quit / retry / boot / quotes）",
+    out.append(("三道闸都还在（quit / retry / boot）",
                 sorted(c[1] for c in guards) == sorted(_SIDE_EFFECT),
                 repr(sorted(c[1] for c in guards))))
 
@@ -366,10 +365,10 @@ def test_the_structure_guard_can_go_red():
          good.replace('if (rejectForeign(event, splash, ["shell"], "splash:quit")) return;',
                       'app.quit();', 1),
          "`splash:quit`：问了属主，且**问在副作用之前**"),
-        ("`splash:quotes` 干脆不问",
-         good.replace('if (rejectForeign(event, splash, ["shell"], "splash:quotes")) '
-                      'return [];', '', 1),
-         "`splash:quotes`：问了属主，且**问在副作用之前**"),
+        ("`splash:boot` 干脆不问",
+         good.replace('if (rejectForeign(event, splash, ["shell"], "splash:boot")) return;',
+                      '', 1),
+         "`splash:boot`：问了属主，且**问在副作用之前**"),
         ("`main.cjs` 里把三要素又抄了一遍",
          good.replace("function senderRejection(event, win, hosts) {",
                       "function senderRejection(event, win, hosts) {\n"

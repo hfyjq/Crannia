@@ -1,4 +1,4 @@
-"""`run_program`：写一段 Python，在里面用 `tool()` 调只读工具与 MCP 工具。
+"""`run_program`：写一段 Python，在里面用 `tool()` 调只读工具。
 
 ## 形状
 
@@ -18,7 +18,7 @@
 
 ## 允许调什么
 
-只读（权限档 `read` 且非破坏性）与 MCP 工具；写入/审批类一律拒绝并给路线。
+只读（权限档 `read` 且非破坏性）；写入/审批类一律拒绝并给路线。
 理由：脚本里没有“回答变成下一轮”，审批在脚本内无处安放（同子 agent 那条判据）。
 
 ## 边界
@@ -248,7 +248,7 @@ def run_program(code: str = "", timeout_ms: int = 0) -> str:
                 elif not _tool_allowed(name):
                     reply = {"ok": False,
                              "error": ("工具 `%s` 不能在脚本里调 —— 脚本里只允许"
-                                       "只读与 MCP 工具；写入请直接调用那个工具。"
+                                       "只读工具；写入请直接调用那个工具。"
                                        % name)}
                 else:
                     try:
@@ -298,7 +298,7 @@ SCHEMA = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "name": TOOL_NAME,
     "description": (
-        "写一段 Python 在子进程里执行，用 `tool(名字, **参数)` 调**只读工具与 MCP 工具**，"
+        "写一段 Python 在子进程里执行，用 `tool(名字, **参数)` 调**只读工具**，"
         "对结果做循环/过滤/拼装。只回程序打印的内容和 `result` 变量的值。"
         "写入类工具不能在脚本里调（脚本里开不了审批）——要写就直接调那个工具。"
         "`tools('关键词')` 列出此刻可调的工具名。"

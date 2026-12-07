@@ -27,9 +27,9 @@ from core.i18n import t as tr
 #: 而旁边每个读文件都带文件名。它放在 `filename` 之后：产出类工具里
 #: 产物名比来源名更该露出来。
 _ARG_KEYS: tuple[str, ...] = (
-    "file_path", "path", "filename", "output_name", "file", "file_hint",
+    "file_path", "path", "uri", "filename", "output_name", "file", "file_hint",
     "doc_path", "source", "target", "workbook",
-    "query", "keyword", "pattern", "title", "name", "email_id",
+    "query", "keyword", "pattern", "title", "name", "server", "email_id",
 )
 
 #: 这些键的值是长文本（整篇文档内容），不适合拿来当标识。
@@ -97,7 +97,6 @@ def sub_hint(name: str, args: dict | None, *, max_len: int = 300) -> str:
 _VERBS: dict[str, str] = {
     # 查找
     "list_workspace_files":      "正在查看工作区",
-    "list_available_documents":  "正在查看可用文档",
     "list_folders":              "正在查看目录",
     # `search_tools` 若落进 `_PREFIX_VERBS` 的 `("search_", "正在查找 {arg}")`，
     # 就会与 `search_chunks` 渲染成逐字相同的一行 —— 从界面上分不清模型是在
@@ -160,6 +159,10 @@ _VERBS: dict[str, str] = {
     "glob":                      "正在按模式查找文件 {arg}",
     "grep":                      "正在搜索文件内容 {arg}",
     "code_intel":                "正在查代码符号 {arg}",
+    # 本地 git 两件：读 / 写分开写 —— 同一条链路上先看状态再提交，
+    # 界面上要能看出是在看还是在改。
+    "git_read":                  "正在查看 git 状态 / 改动 / 历史 {arg}",
+    "git_write":                 "正在操作 git（暂存 / 提交 / 分支 / 合并）",
     "run_program":               "正在运行工具编排脚本",
     # 造 skill。刻意带 `{arg}` —— 它取的是 `name`
     # （一个短标识），而"它在造哪个 skill"正是用户最想看到的那一格。
@@ -199,9 +202,6 @@ _VERBS: dict[str, str] = {
     "parse_xlsx":                "正在解析 Excel 表格 {arg}",
     "parse_pptx":                "正在解析 PPT 幻灯片 {arg}",
     "get_document_text":         "正在读取 {arg}",
-    "get_document_outline":      "正在梳理 {arg} 的结构",
-    "get_document_info":         "正在查看 {arg} 的信息",
-    "get_workbook_metadata":     "正在查看 {arg} 的结构",
     # 措辞里带上「表格/单元格/跨表/工作表」—— 它同时是中文检索面
     #   （`search_tools` 按它 +2/词）。模型说「读一下这个表格 /
     #   9 张表对比」时要搜得到。
@@ -235,7 +235,6 @@ _VERBS: dict[str, str] = {
     "get_design_context":        "正在准备设计素材",
 
     # 表格 / Excel
-    "create_excel_table":        "正在创建表格",
     "create_excel_chart":        "正在生成图表",
     # 这一批 11 件一个前缀兜底都落不到
     #   （`set_excel_` / `set_word_` / `set_ppt_` / `add_word_` / `crop_ppt_` /
@@ -249,7 +248,6 @@ _VERBS: dict[str, str] = {
     "set_word_page_setup":       "正在设置页面",
     "add_word_section":          "正在插入分节符",
     "set_word_header_footer":    "正在设置页眉页脚",
-    "set_document_properties":   "正在设置文档属性",
     # 题注 + 交叉引用（手写 SEQ/REF 域）—— 见 `word_tools.py` 那段 docstring
     "add_word_caption":          "正在插入题注 {arg}",
     "add_word_cross_reference":  "正在插入交叉引用 {arg}",
@@ -258,7 +256,6 @@ _VERBS: dict[str, str] = {
     #   「题注 / 编号 / 替换 / 图目录」这几个中文词（`search_tools` 的中文面）。
     "replace_manual_captions":   "正在把图表的编号替换成题注",
     "set_ppt_background":        "正在设置幻灯片背景 {arg}",
-    "set_ppt_background_graphics": "正在设置幻灯片背景图形",
     "crop_ppt_picture":          "正在裁剪幻灯片图片 {arg}",
     "add_ppt_audio":             "正在插入音频 {arg}",
     "set_ppt_master_text_style": "正在设置母版文字样式",
@@ -277,7 +274,6 @@ _VERBS: dict[str, str] = {
     "summarize_document":        "正在总结 {arg}",
     "summarize_emails":          "正在总结邮件",
     "merge_documents":           "正在合并文档",
-    "merge_pdfs":                "正在合并 PDF",
     "copy_document":             "正在复制文档",
     "copy_to_workspace":         "正在复制文件到工作区",
     "delete_files":              "正在删除文件",
@@ -288,19 +284,15 @@ _VERBS: dict[str, str] = {
     # 联网
     "web_search":                "正在联网搜索 {arg}",
     # GitHub（原生集成）
-    # 每个工具一行：读与写要分得开（"正在看 issue"与"正在建 issue"
-    # 是两件事，合成一行就看不出它在动你的仓库）。
-    "github_whoami":             "正在确认 GitHub 身份",
-    "github_get_file":           "正在读 GitHub 上的文件 {arg}",
-    "github_search_code":        "正在 GitHub 上搜索代码 {arg}",
-    "github_list_issues":        "正在列 GitHub issue {arg}",
-    "github_get_issue":          "正在看 GitHub issue {arg}",
-    "github_create_issue":       "正在新建 GitHub issue {arg}",
-    "github_list_pulls":         "正在列 GitHub 拉取请求 {arg}",
-    "github_get_pull":           "正在看 GitHub 拉取请求 {arg}",
-    "github_create_pull":        "正在新建 GitHub 拉取请求 {arg}",
-    "github_list_commits":       "正在看 GitHub 提交记录 {arg}",
+    # 读、写、合并各一个入口（按 kind 派到具体实现）—— 界面上
+    # "正在看 issue"与"正在建 issue"仍是两件事。
+    "github_read":               "正在读 GitHub（仓库 / issue / PR / CI / Release）",
+    "github_write":              "正在写 GitHub（issue / PR / 评论 / CI / Release）",
+    "github_pr_merge":           "正在合并 GitHub PR",
+    "github_comment_delete":     "正在删除 GitHub 评论 {arg}",
     "web_fetch":                 "正在读取网页 {arg}",
+    "mcp_resource":              "正在读取 MCP 资源 {arg}",
+    "final_output":              "正在提交结构化输出",
     "web_request":               "正在发送请求 {arg}",
     "skill_config_write":        "正在写入技能配置 {arg}",
     # SSH / 网络诊断
@@ -309,8 +301,7 @@ _VERBS: dict[str, str] = {
     "ssh_download":              "正在从远端下载文件 {arg}",
     "ssh_probe":                 "正在探测 SSH 主机 {arg}",
     "ssh_forward":               "正在建立 SSH 隧道 {arg}",
-    "net_ifaces":                "正在查看本机网卡",
-    "net_routes":                "正在查看本机路由表",
+    "net_local":                 "正在查看本机网络配置（网卡 / 路由）",
     "net_dns":                   "正在查询 DNS 记录 {arg}",
     "net_ports":                 "正在探测主机端口 {arg}",
     "net_http_probe":            "正在探测网站 {arg}",
@@ -332,35 +323,27 @@ _VERBS: dict[str, str] = {
     # 措辞就照各自注册表描述里本来就有的中文取词，不另造同义词。
     "pdf_info":                  "正在读取 PDF 信息 {arg}",
     "read_pdf_pages":            "正在按页读 PDF {arg}",
-    "split_pdf":                 "正在拆分 PDF {arg}",
     # PDF 页面操作族 + 图片族
-    # 这 11 件一个前缀兜底都落不到（`pdf_` 不在 `_PREFIX_VERBS` 里，
-    # `compress_`/`resize_`/`rotate_` 也没有），不给精确条目就会掉到第四级
+    # 这几件一个前缀兜底都落不到（`pdf_` 不在 `_PREFIX_VERBS` 里，
+    # `watermark_`/`encrypt_` 也没有），不给精确条目就会掉到第四级
     # 把注册表里的英文摘要当活动描述（同一形状见上一段）。
-    # 措辞同时服务显示与检索：中文查询里的"图片/PDF/水印/压缩"都要能命中。
-    "images_to_pdf":             "正在把图片合成 PDF",
+    # 措辞同时服务显示与检索：中文查询里的"图片/PDF/水印/加密"都要能命中。
+    # `pdf_edit` / `image_edit` 按 op 分句 —— 见 `_EDIT_OPS_VERBS`。
     "pdf_to_images":             "正在把 PDF 转成图片",
-    "rotate_pdf_pages":          "正在旋转 PDF 页面 {arg}",
-    "reorder_pdf_pages":         "正在重排 PDF 页面 {arg}",
     "pdf_watermark":             "正在给 PDF 加水印 {arg}",
-    "compress_pdf":              "正在压缩 PDF {arg}",
     "encrypt_pdf":               "正在给 PDF 加密 {arg}",
-    "compress_image":            "正在压缩图片 {arg}",
-    "resize_image":              "正在缩放图片 {arg}",
-    "convert_image_format":      "正在转换图片格式 {arg}",
-    "rotate_image":              "正在旋转图片 {arg}",
     "convert_from_pdf":          "正在把 PDF 转成 Office 文档 {arg}",
     "convert_to_pdf":            "正在把文档转成 PDF {arg}",
     "write_excel_data":          "正在写入 Excel 数据 {arg}",
-    "insert_excel_rows":         "正在插入行",
-    "insert_excel_columns":      "正在插入列",
-    "unmerge_excel_cells":       "正在取消合并单元格",
-    "rename_worksheet":          "正在重命名工作表 {arg}",
+    "insert_excel_cells":        "正在插入行或列",
+    "delete_excel_cells":        "正在删除行或列",
+    "manage_worksheet":          "正在管理工作表 {arg}",
     "apply_formula":             "正在应用 Excel 公式",
-    "validate_formula_syntax":   "正在校验公式语法",
-    "auto_fit_table":            "正在自适应表格列宽",
+    "set_table_width":           "正在调整表格宽度",
     "highlight_table_header":    "正在高亮表头",
     "apply_table_alternating_rows": "正在设置表格斑马纹",
+    "add_table_cells":           "正在给表格加行或列",
+    "delete_table_cells":        "正在删除表格的行或列",
     # 这一行同时收图目录 / 表目录（`TOC \c` 域）——
     #   中文词面写全，否则「插入图目录」这句话在 `search_tools` 里落不到它头上。
     "apply_table_of_contents":   "正在插入目录 / 图目录 / 表目录",
@@ -368,25 +351,22 @@ _VERBS: dict[str, str] = {
     "record_note":               "正在记录日程 {arg}",
     "mark_done":                 "正在标记日程完成",
     "mock_image":                "正在生成占位图片",
-    # Excel 读侧查询三件
-    # 措辞同时是检索面（`search_tools` 按它 +2/词）。三件都一个前缀都落不到
-    #   （`profile_`/`find_`/`get_excel_` 不在 `_PREFIX_VERBS`），而且彼此同族不同事
+    # Excel 读侧查询两件
+    # 措辞同时是检索面（`search_tools` 按它 +2/词）。两件都一个前缀都落不到
+    #   （`profile_`/`find_` 不在 `_PREFIX_VERBS`），而且彼此同族不同事
     #必须精确条目，否则界面分不出在做什么、模型也搜不准。
     # 词面照用户会怎么问写，不是照工具名翻译：
-    #   模型/用户说的是「这张表什么规律 / 哪列是什么分布」「这个值在哪」「表里有没有备注」。
+    #   模型/用户说的是「这张表什么规律 / 哪列是什么分布」「这个值在哪」。
     "profile_excel_data":   "正在分析 {arg} 的表格（每列分布 / 统计 / 多少行 / 唯一值）",
     "find_excel_value":     "正在表格里查找 {arg}（按值定位第几行）",
-    "get_excel_comments":   "正在读 Excel 的批注备注（{arg}）",
 
-    # Excel 写侧九件
+    # Excel 写侧七件
     # 同一条判据：这些措辞同时是中文检索面。前三行按"用户会怎么问"写 ——
     # 用户说的是「排一下序」「把不及格的挑出来」「按编号去重」「导成 csv」
     # 「画个价格走势图」，而不是工具名。
     "sort_excel_range":             "正在给表格排序（{arg}）",
     "filter_excel_data":            "正在筛选表格数据（挑出符合条件的行 / 挂筛选器）",
     "remove_excel_duplicates":      "正在按列删除表格里的重复行",
-    "protect_excel_sheet":          "正在给工作表加保护（锁定 / 加密）",
-    "set_excel_hyperlink":          "正在给单元格加超链接",
     "export_excel_to_csv":          "正在把表格导出成 CSV 文件",
     "merge_excel_workbooks":        "正在合并多个 Excel 工作簿",
     "recalculate_excel_formulas":   "正在重算 Excel 公式（LibreOffice）",
@@ -397,6 +377,10 @@ _VERBS: dict[str, str] = {
     #   而这些词在英文描述里一个都没有，漏了这行，工具就在、但按真实话术搜不到。
     "generate_image":               "正在生成图片（AI 画图 / 文生图）",
 
+    #: HTML 预览截图。措辞同时是检索面：用户/模型说的是「看看这个页面什么样」
+    #:   「截图核对 CSS」「渲染一下」—— 工具名 `render_html` 一个中文词都落不进去。
+    "render_html":                  "正在渲染页面截图（HTML / CSS 预览）",
+
     # 结构化绘图。三个工具都没有能落进 `_PREFIX_VERBS` 的前缀
     # （`create_flowchart` 会落到 `("create_", "正在创建 {arg}")`，但流程图与
     #   思维导图同族不同事，界面上分不出在画哪一种）。
@@ -404,11 +388,10 @@ _VERBS: dict[str, str] = {
     "create_mindmap":               "正在画思维导图（脑图 / 目录树 / 组织架构）",
     "render_diagram":               "正在把图转成 PNG 图片",
 
-    # Excel 收尾三件 + Word 表格行列四件
-    # 同样一个前缀都落不到（`freeze_`/`delete_table_` 不在 `_PREFIX_VERBS`；
-    # `add_table_` 会落到 `("add_", "正在编辑 {arg}")`，而四件里两件都是
+    # Excel 收尾两件 + Word 表格行列
+    # 同样一个前缀都落不到（`delete_table_` 不在 `_PREFIX_VERBS`；
+    # `add_table_` 会落到 `("add_", "正在编辑 {arg}")`，而两件都是
     # 表格行列、同族不同事，还是要精确条目，否则界面上分不出在做什么）。
-    "freeze_excel_panes":            "正在冻结窗格",
     # 这一行的措辞同时是检索面（`search_tools` 的 `cn_l` 命中给 +2）：
     # 只写「正在设置条件格式」时，「分数大于60的标红」搜不到它
     # —— 用户真会打的词是「大于 / 标红」，而那两个词在英文描述与这行里都没有。
@@ -416,10 +399,6 @@ _VERBS: dict[str, str] = {
     # 所以补的是用户真会打的词，不是同义词表的发明。
     "set_excel_conditional_format":  "正在设置条件格式（大于/小于某个数就标红标绿）",
     "add_excel_data_validation":     "正在添加数据验证",
-    "add_table_rows":                "正在给表格加行",
-    "add_table_columns":             "正在给表格加列",
-    "delete_table_rows":             "正在删除表格行",
-    "delete_table_columns":          "正在删除表格列",
 }
 
 # ------------------------------------------------------------------
@@ -489,50 +468,30 @@ _SEARCH_HINTS: dict[str, str] = {
         "条件格式：数字大于 / 小于多少就标红标绿、数据条、色阶、突出显示重复值",
     "add_excel_data_validation":
         "给单元格加下拉列表 / 下拉选项、限制只能填某几个值、限制数字范围",
-    "freeze_excel_panes":
-        "冻结窗格、冻结表头，往下滚动时表头不动",
     "recalculate_excel_formulas":
         "重算表格里的公式、把公式算出的值求出来（VLOOKUP / SUM 这类）",
     "apply_formula":
         "往单元格里写公式（VLOOKUP / IF / SUMIF 这类）",
-    "validate_formula_syntax":
-        "检查公式写得对不对、语法有没有错",
     "merge_excel_cells":
-        "把几个单元格合并成一个、合并居中",
-    "unmerge_excel_cells":
-        "取消合并单元格、拆开合并区",
+        "把几个单元格合并成一个、合并居中、取消合并 / 拆开合并区",
     "merge_excel_workbooks":
         "多个 Excel 表格合并成一个 / 多张 sheet 并起来",
-    "protect_excel_sheet":
-        "给工作表加保护、锁定不让改、加密码",
-    "set_excel_hyperlink":
-        "给单元格加超链接、链到别的表或网址",
     "set_excel_outline":
         "设置分级显示、把若干行折叠成一组、展开收起",
     "set_excel_print_setup":
         "设置打印区域、页边距、纸张方向、打印标题行",
     "export_excel_to_csv":
         "导出成 CSV / 逗号分隔的文本",
-    "insert_excel_rows":
-        "在表格里插入一行 / 几行",
-    "insert_excel_columns":
-        "在表格里插入一列 / 几列",
-    "delete_excel_rows":
-        "删掉表格里的某几行",
-    "delete_excel_columns":
-        "删掉表格里的某一列 / 几列",
-    "delete_excel_range":
-        "删掉一块单元格区域并让后面的格子补上来",
+    "insert_excel_cells":
+        "在表格里插入一行 / 几行、加一行、插入一列 / 几列",
+    "delete_excel_cells":
+        "删掉表格里的某几行、删除某一列 / 几列",
     "copy_excel_range":
         "复制一块单元格区域（连格式一起）",
-    "copy_worksheet":
-        "复制工作表、复制一个 sheet",
+    "manage_worksheet":
+        "复制工作表、复制一个 sheet、给工作表 / sheet 改名",
     "delete_worksheet":
         "删掉一张工作表 / sheet",
-    "rename_worksheet":
-        "给工作表 / sheet 改名",
-    "create_excel_table":
-        "把一片区域变成 Excel 表格、套用表格样式（带筛选箭头的那种）",
     "write_excel_data":
         "往 Excel 单元格 / 区域里填数据、写数字和文字",
     "read_excel_data":
@@ -541,15 +500,13 @@ _SEARCH_HINTS: dict[str, str] = {
         "看看这张表有几行几列、每一列都是什么、最大最小、有多少种取值",
     "find_excel_value":
         "在表格里找某个值在第几行第几列、定位到它",
-    "get_excel_comments":
-        "读 Excel 单元格上的批注 / 备注",
     # Word / PPT：同一族的写法（表格行列、页眉页脚、页码）
-    "add_table_rows":      "给 Word 表格加一行 / 几行",
-    "add_table_columns":   "给 Word 表格加一列 / 几列",
-    "delete_table_rows":   "删掉 Word 表格里的某几行",
-    "delete_table_columns": "删掉 Word 表格里的某一列 / 几列",
+    "add_table_cells":     "给 Word 表格加一行 / 几行、加一列 / 几列",
+    "delete_table_cells":  "删掉 Word 表格里的某几行、某一列 / 几列",
     "highlight_table_header": "把表格的表头高亮 / 加底色",
-    "auto_fit_table":      "让表格列宽自适应、把列宽调合适",
+    "set_table_width":     "让表格列宽自适应、把列宽调合适、表格宽度",
+    "extract_document_structure":
+        "看看这个文档的大纲结构、标题层级、PPT 每页标题",
     # PDF / 文件那一族
     #
     # 这一族若一条 hint 都没有，而它们全是"名字里带 `pdf` / `file`"的
@@ -578,27 +535,52 @@ _SEARCH_HINTS: dict[str, str] = {
     "ssh_download": "从服务器下载文件、把远端那个文件取回来",
     "ssh_probe": "这台机器 ssh 能连吗、22 端口通不通、探一下 ssh 服务",
     "ssh_forward": "端口转发、隧道、把远端端口映射到本地、socat 那种转发",
+    "net_local": "本机 IP 是多少、看网卡、mac 地址、路由表、网关是多少、跨网段不通",
     "net_dns": "查一下这个域名的 IP、dns 解析、看看 mx 记录",
     "net_ports": "这个端口开着吗、扫一下端口、服务通不通、ping 不到",
     "net_http_probe": "这个网站能访问吗、看看状态码和证书、网页打不开",
-    "net_ifaces": "本机 IP 是多少、看网卡、mac 地址",
-    "net_routes": "路由表、网关是多少、跨网段不通",
+    "github_read":
+        "看仓库里的文件、代码搜索、搜提交、看 issue 和评论、看 PR 和改动文件、"
+        "看 PR 的 diff / 改了哪些行、看检查项 / CI 过没过 / 能不能合、"
+        "看行内 review 评论 / 某一行被提了什么、列提交、"
+        "看 CI / Actions / 流水线 / 运行日志、看运行产物 / artifact、"
+        "看 Actions 缓存、看 Release、搜索仓库和 issue",
+    "github_write":
+        "建 issue、开 issue、提 PR、创建 pull request、发评论、改评论、关闭 issue、"
+        "改 PR 的标题 / 正文 / 关闭 PR、把 base 合进 head / update branch、"
+        "审 PR、重跑 CI、取消运行 / 取消 CI、手动触发 workflow、"
+        "启用 workflow / 禁用 workflow、删缓存、建标签 / 改标签 / 删标签、"
+        "发 Release、给 Release 传附件 / 上传资产",
+    "github_comment_delete":
+        "删掉这条 GitHub 评论、删除 issue 或 PR 下的评论",
+    "github_pr_merge":
+        "合并 PR、merge pull request、把 PR 合进去、squash 合并",
     "read_pdf_pages": "按页读 pdf、读 pdf 的某几页、只看第 16 页、"
                       "读第 10 到 20 页的原文、读报告里某一页的表格",
-    "split_pdf":  "把这个 pdf 拆开、按页拆分、每几页切成一个文件",
-    "merge_pdfs": "把几个 pdf 合成一个、合并 pdf、把 pdf 拼起来",
+    "pdf_edit": "把这个 pdf 拆开、按页拆分、每几页切成一个文件、"
+                "把几个 pdf 合成一个、合并 pdf、把 pdf 拼起来、"
+                "调整 pdf 的页面顺序、重排页序、旋转 pdf 的页面、扫描件转正、"
+                "压缩 pdf、把 pdf 压小一点、减小 pdf 的体积、"
+                "把几张图片做成一个 pdf、图片合成一份 pdf",
     "pdf_to_images": "把 pdf 的每一页导成图片文件、pdf 拆成一张张图",
-    "images_to_pdf": "把几张图片做成一个 pdf、图片合成 pdf",
     "convert_to_pdf": "把 word / excel / ppt 转成 pdf",
     "convert_from_pdf": "把 pdf 转成 word 或 excel",
-    "compress_pdf": "把 pdf 压小一点、减小 pdf 的体积",
     "encrypt_pdf": "给 pdf 加密码、把 pdf 加密",
     "parse_csv":  "解析 csv 表格、读一下这个 csv 里有什么",
     "extract_archive": "解压这个压缩包、把 zip / rar / 7z 解开",
     "copy_to_workspace": "把文件复制到工作区、从桌面或下载目录拿文件进来",
     "export_document": "把文档保存成文件、导出成 docx 或 pdf",
     "add_slide":  "加一页幻灯片、新增一页 ppt",
+    "set_ppt_background":
+        "换幻灯片的背景、纯色背景、渐变背景、图片背景、"
+        "隐藏母版上的 logo、标题页不显示背景图形、母版背景图形",
     "read_file":  "读一下这个文件的内容、把文件打开看看",
+    "git_read":   "看看 git 状态、改了哪些文件、看一下 diff、看提交历史、"
+                  "这行代码是谁改的（blame）、仓库现在什么状态",
+    "git_write":  "把改动提交了、git add、git commit、建个分支、切分支、合并分支",
+    "mcp_resource": "看看这个 MCP 服务器提供哪些资源、列 resources、"
+                    "读一下某个资源、打开这个资源",
+    "final_output": "提交结构化结果、按 schema 交付、final output",
     # 邮件那一族 —— 同 `pdf` 那族：这张表里原本没有它们的 hint
     "search_emails": "看看最近的邮件、搜索邮件、按发件人 / 关键词 / 日期找邮件",
     "list_folders": "看看邮箱里有哪些文件夹、收件箱 / 发件箱目录",
@@ -607,10 +589,9 @@ _SEARCH_HINTS: dict[str, str] = {
     "send_email": "发一封邮件、给某人写封信",
     # ── 图片那一族（同上）—— `pdf_to_images` 的 hint 写"转成图片"会抢
     #    「把图片转成 jpg」这类查询，所以那一族两个方向都要写清各自的动词 ──
-    "convert_image_format": "把图片转成 jpg / png、改图片的格式",
-    "compress_image": "把图片压小一点、减小图片体积",
-    "resize_image": "改图片的尺寸、把图缩放成多大",
-    "rotate_image": "把图片旋转、转正过来",
+    "image_edit": "把图片转成 jpg / png、改图片的格式、压缩图片、"
+                  "把图片压小一点、减小图片体积、改图片的尺寸、把图缩放成多大、"
+                  "图片太大缩小一点、把图片旋转、转正过来",
     # 工作流
     "run_workflow": "把大任务拆成几步并行做、分头查多个文件 / 多个角度、"
                     "交叉核对、汇总多份结论",
@@ -624,6 +605,29 @@ _SEARCH_HINTS: dict[str, str] = {
                         "业务流程示意图",
     "create_mindmap": "画个思维导图、做个脑图、知识结构图、目录树、组织架构图",
     "render_diagram": "把 svg 图转成 png 图片、把图导出成图片",
+}
+
+
+#: `pdf_edit` / `image_edit` 的 op 分支 —— 同一个工具做多件事，
+#: 只报"正在编辑 PDF"会让步骤流分不出合并与拆分（同 `computer` 那条判据：
+#: 四个动作都渲染成同一句，用户分不出它是在看还是在点）。
+#: `{arg}` 的有无与原来那件工具逐条一致。
+_EDIT_OPS_VERBS: dict[str, dict[str, str]] = {
+    "pdf_edit": {
+        "merge":         "正在合并 PDF",
+        "split":         "正在拆分 PDF {arg}",
+        "extract":       "正在提取 PDF 页面 {arg}",
+        "reorder":       "正在重排 PDF 页面 {arg}",
+        "rotate":        "正在旋转 PDF 页面 {arg}",
+        "compress":      "正在压缩 PDF {arg}",
+        "images_to_pdf": "正在把图片合成 PDF",
+    },
+    "image_edit": {
+        "compress": "正在压缩图片 {arg}",
+        "resize":   "正在缩放图片 {arg}",
+        "convert":  "正在转换图片格式 {arg}",
+        "rotate":   "正在旋转图片 {arg}",
+    },
 }
 
 
@@ -710,6 +714,16 @@ def describe_tool(name: str, args: dict | None = None) -> str:
             "wait": tr("等待加载"),
         }
         return (tr("正在操作浏览器（%s）") % verbs[act]) if act in verbs else tr("正在操作浏览器")
+
+    # PDF / 图片编辑 —— 按 `op` 分句（见 `_EDIT_OPS_VERBS`）。
+    if name in _EDIT_OPS_VERBS:
+        op = str((args or {}).get("op") or "").strip().lower()
+        tpl = _EDIT_OPS_VERBS[name].get(op)
+        if tpl is None:
+            return tr("正在编辑 PDF" if name == "pdf_edit" else "正在编辑图片")
+        tpl = tr(tpl)
+        hint = arg_hint(args)
+        return tpl.format(arg=hint) if hint else tpl.replace(" {arg}", "")
 
     template = _VERBS.get(name)
     if template is None:

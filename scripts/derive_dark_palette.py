@@ -47,12 +47,23 @@ END = "/* @generated dark-palette:end */"
 #: 2026-11-02：从"带绿调的深色"改成中性深色（底/框/栏都不带色相），
 #:   绿色只留在强调色（品牌三色）上 —— 见 `_convert` 里的 `neutral` 那一支。
 DARK_AXES = {
-    "--th-side-bg": "#17181a",
+    "--th-side-bg": "#1f1f1f",
     "--th-side-fg": "#cfd2d4",
-    "--th-app-bg": "#0f1011",
+    "--th-app-bg": "#191919",
     "--th-box-bg": "#191a1c",
     "--th-box-fg": "#e6e7e8",
     "--th-select": "#2e3238",
+}
+
+#: 深色下固定覆盖的令牌 —— 不是主题轴（浅色下它们仍是别的令牌 / 推导值）。
+#: 写在这里而不是手改生成块：下一跑会被脚本原样保留。
+DARK_OVERRIDES = {
+    #: 对话输入框：深色下比大背景亮一档，浮起来（用户 2026-12-07 指定）。
+    #: 浅色下 `--c-composer-bg` 跟着「框底色」轴走，只有深色固定成这个值。
+    "--c-composer-bg": "#303030",
+    #: 开关圆钮：浅色下跟「框底色」（白），深色下固定成亮灰 ——
+    #: 否则它与轨道的 #191a1c/#191919 同色，开关关着时整颗看不见。
+    "--c-switch-knob": "#e6e7e8",
 }
 
 _HEX = re.compile(r"^#([0-9a-fA-F]{6})$")
@@ -102,6 +113,11 @@ def _shift(name: str, fam: str, l: float, s: float) -> tuple:
         #:   推出来是浅茶色，"橙色"看不出来。
         if name == "--c-code-lang-fg":
             s2 = min(1.0, s * 1.1)
+        elif name == "--c-incident-fg":
+            #: 组件异常横幅那条黄字：深色下比 `--c-warn-fg`（0.56）暗一档
+            #: —— 浅色那份与 `--c-warn-fg` 同值，只有深色需要压低。
+            l2 = 0.50
+            s2 = min(1.0, s * 0.85)
         elif name in ("--green", "--green-dark", "--clay"):
             s2 = s * 0.75
         elif any(w in name for w in tinted):
@@ -112,8 +128,20 @@ def _shift(name: str, fam: str, l: float, s: float) -> tuple:
         else:
             s2 = 0.0
     elif fam == "bg":
-        l2 = 0.07 + (1.0 - l) * 0.20
-        s2 = s * 0.55 if any(w in name for w in tinted) else 0.0
+        if name == "--c-app-bg-06":
+            #: 开关「关」的轨道：中性化后是 #191919，与大背景同色 ——
+            #:   整个开关在深色下几乎看不见（用户 2026-12-08）。
+            #:   抬到 #3b3b3b 一档，圆钮再用亮色（`--c-switch-knob`）。
+            l2, s2 = 0.23, 0.0
+        elif name == "--c-accent-bg-06":
+            #: 开关「开」的轨道：这一枚只被 `.switch.on` 用。
+            #:   按 bg 家族中性化会变成 #2e2e2e，与关着的轨道只差一点灰；
+            #:   保留色相 / 提高饱和度，深色下才看得出"开着"。
+            l2 = 0.34
+            s2 = min(1.0, s * 1.6)
+        else:
+            l2 = 0.07 + (1.0 - l) * 0.20
+            s2 = s * 0.55 if any(w in name for w in tinted) else 0.0
     elif fam == "line":
         l2 = 0.19 + (1.0 - l) * 0.09
         s2 = s * 0.35 if any(w in name for w in tinted) else 0.0
@@ -188,9 +216,11 @@ def build(text: str) -> str:
              ':root[data-theme="dark"]{']
     for name, val in DARK_AXES.items():
         lines.append("  %s: %s;" % (name, val))
+    for name, val in DARK_OVERRIDES.items():
+        lines.append("  %s: %s;" % (name, val))
     seen = set()
     for name, val in pairs:
-        if name in DARK_AXES or name in seen:
+        if name in DARK_AXES or name in DARK_OVERRIDES or name in seen:
             continue
         seen.add(name)
         dark = _convert(name, val)

@@ -81,7 +81,7 @@ export function AutoRulesPanel({ client, notify, settings, onReload, onBack }) {
   return (
     <div className="mem-page auto-rules-page">
       <div className="mem-head">
-        <button className="mem-back" onClick={onBack}>{t("← 返回")}</button>
+        <button className="mem-back" onClick={onBack}>{t("返回")}</button>
         <h2>{t("自动审查配置")}</h2>
       </div>
 

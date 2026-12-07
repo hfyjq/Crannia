@@ -469,7 +469,9 @@ def test_a_raising_handler_still_reports_through_the_same_path():
     import bus.registry as R
 
     _setup(["list_workspace_files", "get_document_info"])
-    R.note_discovered(_SESS, ["get_document_info"])
+    # `get_document_info` 已不在常驻集 —— 这一轮用的不是
+    # `_SESS`，发现集要按真正跑的 session 记，否则执行闸会拒。
+    R.note_discovered("probe:conc:boom", ["get_document_info"])
 
     def _boom(**kw):
         raise RuntimeError("kaboom-并发")

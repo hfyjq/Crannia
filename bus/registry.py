@@ -119,6 +119,10 @@ _EXPLICIT_PERMS: dict[str, str] = {
     "glob":       "read",     # 只走目录树（连文件内容都不读）
     "grep":       "read",     # 只读内容，不改任何状态
     "code_intel": "read",     # 查符号：只读，零副作用
+    # 本地 git：读侧固定动词（status/diff/log/show/blame）只读；
+    #   写侧只收可逆动作（add/commit/分支/切换/合并）。
+    "git_read":  "read",
+    "git_write": "write",
     "run_program": "admin",   # 子进程里能跑任意 Python（不是沙箱）
     # 工具发现 / 执行 / 子 agent / 造包 / 清单
     "search_tools": "read",   # 检索工具目录，零副作用
@@ -160,6 +164,10 @@ _EXPLICIT_PERMS: dict[str, str] = {
     # MCP 内置（`mcp/servers/`）
     "web_search": "read",
     "web_fetch":  "read",
+    # 外部 MCP 的资源读取：只取内容，不调工具、不改状态。
+    "mcp_resource": "read",
+    # 结构化最终输出：写会话态（这一轮的结果），不许并发、不许只读子 agent 代交。
+    "final_output": "write",
     # 记忆三件 + 查历史
     "memory_read":    "read",   # 纯文件扫描（可进只读并发批）
     "memory_search":  "read",   # 同上
@@ -231,9 +239,17 @@ _EXPLICIT_DESTRUCTIVE: dict[str, bool] = {
     "glob":       False,
     "grep":       False,
     "code_intel": False,
+    # 本地 git：读侧不改任何东西；写侧只提供可逆动作（commit 能用 reset
+    #   退回、分支能删、合并能用 revert 反向；不回头的动作没有入口）。
+    "git_read":  False,
+    "git_write": False,
     "run_program": True,      # 子进程能跑任意 Python，按"改得回来吗"判 True
     # 工具发现 / 执行 / 子 agent / 造包 / 清单
     "search_tools": False,
+    # 读的是服务器已经公开的资源，不写、不删、不调用工具。
+    "mcp_resource": False,
+    # 只把这一轮的结果交给框架，不改外部状态。
+    "final_output": False,
     "run_command":  True,  # 全仓唯一能执行任意命令的东西（不是沙箱）
     # POST 一类请求能改动远端状态，但改的不是本机、也没有"删掉回不来"的对象；
     #   按「改得回来吗」判 False。纯只读 GET 还能被分类器自动放行（见
@@ -394,6 +410,12 @@ _EXPLICIT_REVIEW_INPUT: dict[str, str] = {
     "task":          "",
     "write_file":    "",
     "edit_file":     "",
+    # 只读资源：输入是一个 uri，没有与分类相关的动作内容。
+    "mcp_resource":  "",
+    # 交的是这一轮的结果，没有对外动作。
+    "final_output":  "",
+    # 本地 git 的写侧：分类器要看的是"提交什么、往哪个分支、合并谁"。
+    "git_write":     "要暂存/提交的路径、提交信息、分支名、要合并的分支或提交",
     # ICE：`none` —— 它有自己的审批发射点
     #   （handler 发 `pending_ice_reveal`），而那正是"这次该不该把真值给它"的判定
     # 所以交回分类器会变成两个判据（同 `request_cross_zone_search` 那条）。
@@ -936,7 +958,6 @@ _CORE_TOOLS: set[str] = {
     "add_block",              # 40
     "list_workspace_files",   # 18
     "create_document",        # 17  ← 也是最贵的一个（703 tokens）
-    "get_document_info",      # 13
     "search_chunks",          # 11
     "summarize_document",     # 8
     "deliver_file",           # 6   ← 交付出口，任务多以它收尾
@@ -1162,16 +1183,14 @@ def _gated_tools() -> set[str]:
     与"被屏蔽的插件"同一个位置生效（`:func:`get_active_tool_names` 那一行），
     所以呈现与执行自动同时生效，不用第二处判定。
 
-    今天只有 `code_intel`：它的 schema 是纯税，而没配语言服务器的机器用不到它。
-    "配没配"是每进程算一次的（见 `core.code_intel.config_present`）——
-    新增/删除 `lsp.json` 之后要重启框架。
-    读不到 / 报错，不发（方向同 `blocked` 其余两源：拿不准就不给）。
+    `code_intel` 曾经在这里：没配语言服务器就整件不发。现在它有无服务器的
+    语法兜底（只做 `symbols` / `workspace_symbols`），所以不再藏；schema 仍
+    只在被 `search_tools` 发现时才进请求。
+
+    这张表留着：以后再有"注册了但当前用不到"的工具，加在这里，不要另起
+    一个 `if`。
     """
-    try:
-        from core import code_intel
-        return set() if code_intel.config_present() else {code_intel.TOOL_NAME}
-    except Exception:                                  # noqa: BLE001
-        return set()
+    return set()
 
 
 def get_active_tool_names(session_id: str = "") -> set[str]:
@@ -2041,6 +2060,34 @@ def register_file_tools() -> None:
     register_tool("grep", grep, GREP_SCHEMA)
 
 
+def register_git_tools() -> None:
+    """注册本地 git 的读 / 写两件。由 `init_bus` 调用。
+
+    与文件原语同族：argv 由代码拼、不经 shell；读侧 `read` 档，
+    可以进并发批次与只读子 agent。
+    """
+    from core.git_tools import (
+        GIT_READ_SCHEMA, GIT_WRITE_SCHEMA, git_read, git_write,
+    )
+
+    register_tool("git_read", git_read, GIT_READ_SCHEMA)
+    register_tool("git_write", git_write, GIT_WRITE_SCHEMA)
+
+
+def register_mcp_resource_tool() -> None:
+    """注册 `mcp_resource`（外部 MCP 资源读取）。由 `init_bus` 调用。"""
+    from core.mcp_resources import SCHEMA, TOOL_NAME, mcp_resource
+
+    register_tool(TOOL_NAME, mcp_resource, SCHEMA)
+
+
+def register_final_output_tool() -> None:
+    """注册 `final_output`（会话级结构化输出）。由 `init_bus` 调用。"""
+    from core.final_output import SCHEMA, TOOL_NAME, final_output
+
+    register_tool(TOOL_NAME, final_output, SCHEMA)
+
+
 def register_program_tool() -> None:
     """注册 `run_program`（子进程 + 桥的工具编排）。由 `init_bus` 调用。"""
     from core.tool_program import SCHEMA, TOOL_NAME, run_program
@@ -2063,9 +2110,9 @@ def register_code_intel_tool() -> None:
     register_tool(code_intel.TOOL_NAME, code_intel.code_intel,
                   code_intel.SCHEMA)
     if code_intel.config_present():
-        print("[bus] code intelligence registered (code_intel)")
+        print("[bus] code intelligence registered (code_intel, language server)")
     else:
-        print("[bus] code_intel registered but not sent to the model (no language server configured)")
+        print("[bus] code_intel registered (syntax fallback: symbols / workspace_symbols)")
 
 
 def register_skill_factory_tool() -> None:

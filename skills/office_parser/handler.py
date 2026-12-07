@@ -64,33 +64,23 @@ def init(security: SecurityGuard) -> None:
 # Excel manipulation tools (from excel_tools.py)
 
 from .excel_tools import (  # noqa: E402, F401 — re-export for bus discovery
-    get_workbook_metadata,
     read_excel_data,
     write_excel_data,
     apply_formula,
-    validate_formula_syntax,
     format_excel_range,
     create_excel_chart,
     create_excel_pivot,
-    create_excel_table,
-    copy_worksheet,
-    delete_worksheet,
-    rename_worksheet,
     merge_excel_cells,
-    unmerge_excel_cells,
-    get_merged_cells,
+    insert_excel_cells,
+    delete_excel_cells,
+    manage_worksheet,
+    delete_worksheet,
     copy_excel_range,
-    delete_excel_range,
-    insert_excel_rows,
-    insert_excel_columns,
-    delete_excel_rows,
-    delete_excel_columns,
     # 新工具必须加进这张显式名单 —— 它是 bus discovery 的
     # 入口（`getattr(handler_module, name)`），漏了的话工具在 manifest 里声明着、
     # 而 `get_tool_handler` 找不到，模型搜得到、一调就 `AttributeError`。
     # `test_skill_doctor` 按 manifest 反查 handler（不是读代码），会报
     # `handler_tool_not_found`。
-    freeze_excel_panes,
     set_excel_conditional_format,
     add_excel_data_validation,
     # 打印设置 + 分级显示 —— 显式名单 = bus discovery 的入口
@@ -98,24 +88,21 @@ from .excel_tools import (  # noqa: E402, F401 — re-export for bus discovery
     set_excel_outline,
 )
 
-# Excel 读侧查询三件（from excel_query.py）
+# Excel 读侧查询两件（from excel_query.py）
 # 面向真实经营表设计；用法与边界见 `excel_query.py` 的模块 docstring
 
 from .excel_query import (  # noqa: E402, F401 — re-export for bus discovery
     profile_excel_data,      # 每列画像（流式 / 唯一值封顶 / 预算）
     find_excel_value,        # 按值定位
-    get_excel_comments,      # Excel 批注（Word 的批注工具管不到）
 )
 
-# Excel 写侧九件（from excel_transform.py）
+# Excel 写侧七件（from excel_transform.py）
 # 含出图工具 `plot_excel_data`（支持跨表）
 
 from .excel_transform import (  # noqa: E402, F401 — re-export for bus discovery
     sort_excel_range,
     filter_excel_data,
     remove_excel_duplicates,        # destructive: true（丢的行回不来）
-    protect_excel_sheet,
-    set_excel_hyperlink,
     export_excel_to_csv,
     merge_excel_workbooks,
     recalculate_excel_formulas,     # destructive: true（LibreOffice 往返可能丢图表）
@@ -125,10 +112,7 @@ from .excel_transform import (  # noqa: E402, F401 — re-export for bus discove
 # Word manipulation tools (from word_tools.py)
 
 from .word_tools import (  # noqa: E402, F401 — re-export for bus discovery
-    get_document_info,
     get_document_text,
-    get_document_outline,
-    list_available_documents,
     copy_document,
     merge_documents,
     add_word_heading,
@@ -138,30 +122,22 @@ from .word_tools import (  # noqa: E402, F401 — re-export for bus discovery
     search_and_replace_text,
     insert_content_near_text,
     format_paragraph_text,
-    create_custom_style,
     format_word_table,
     set_table_cell_shading,
     apply_table_alternating_rows,
     highlight_table_header,
     merge_table_cells,
-    merge_table_cells_horizontal,
-    merge_table_cells_vertical,
+    add_table_cells,
+    delete_table_cells,
     set_table_cell_alignment,
-    set_table_alignment_all,
-    set_table_column_width,
     set_table_width,
-    auto_fit_table,
     format_table_cell_text,
     set_table_cell_padding,
-    get_all_comments,
-    get_comments_by_author,
-    get_comments_for_paragraph,
     add_footnote,
-    # 页面设置 / 分节 / 页眉页脚 / 文档属性
+    # 页面设置 / 分节 / 页眉页脚
     set_word_page_setup,
     add_word_section,
     set_word_header_footer,
-    set_document_properties,
     # 题注 + 交叉引用 —— 手写 SEQ/REF 域
     #   （`python-docx` 没有 field API；形状与"引擎认不认"的验法见 `word_tools.py`）
     add_word_caption,
@@ -171,10 +147,6 @@ from .word_tools import (  # noqa: E402, F401 — re-export for bus discovery
     #   ② 「图目录 / 表目录」（`TOC \c` 域，`apply_table_of_contents` 会写它）
     replace_manual_captions,
     # 表格行列增删四件（同上：显式名单 = bus discovery 的入口）
-    add_table_rows,
-    add_table_columns,
-    delete_table_rows,
-    delete_table_columns,
 )
 
 
@@ -187,7 +159,6 @@ from .ppt_tools import (  # noqa: E402, F401 — re-export for bus discovery
     extract_pptx_identity,
     pptx_to_outline,
     set_ppt_background,
-    set_ppt_background_graphics,
     crop_ppt_picture,
     add_ppt_audio,
     set_ppt_master_text_style,
@@ -612,154 +583,6 @@ def _extract_pptx_structure(path: Path) -> dict:
         "structure": slides_outline,
         "item_count": len(slides_outline),
     }
-
-
-# Archive extraction
-
-def extract_archive(file_path: str) -> dict:
-    """
-    Extract a compressed archive (.zip, .7z, .rar) into the workspace.
-
-    The archive is extracted to `workspace/<archive_name>/` so the
-    contents stay organised and don't scatter into the workspace root.
-
-    Only archives inside the workspace can be extracted (security
-    constraint — cross-zone archives must be copied to workspace first
-    via `copy_to_workspace`).
-
-    Args:
-        file_path: Path to the archive file.  Must be under workspace/.
-
-    Returns:
-        dict with `success`, `extracted_to`, `file_count`,
-        `files` (top 50 names), and any `errors`.
-    """
-    import shutil
-    import zipfile
-
-    _require_security()
-    resolved_path = _resolve_path(file_path)
-
-    # Security: validate the archive is under a workspace
-    try:
-        resolved = _security.validate_path(str(resolved_path), "read")
-    except WriteNeedsApproval:
-        # 这一处今天是 `read`，抛不出它（审批只长在写路径上）——
-        # 加这一支是防御性的：哪天有人把 op 改成 `write`，
-        # `except Exception` 会把审批吞成一行错误文本，
-        # 症状是"跨区写永远弹不出弹窗、只看到一串『安全限制:』"。
-        raise
-    except Exception as e:
-        return {"success": False, "error": f"安全限制: {e}"}
-
-    src = Path(str(resolved))
-    if not src.exists():
-        return {"success": False, "error": f"文件不存在: {file_path}"}
-
-    ext = src.suffix.lower()
-    if ext not in (".zip", ".7z", ".rar"):
-        return {"success": False,
-                "error": f"不支持的压缩格式: {ext}，仅支持 .zip / .7z / .rar"}
-
-    # Determine output: workspace/<archive_stem>/
-    stem = src.stem
-    out_dir = primary_output_dir() / stem
-    # If target already exists, append a suffix
-    if out_dir.exists():
-        import time as _time
-        ts = _time.strftime("%Y%m%d_%H%M%S")
-        out_dir = primary_output_dir() / f"{stem}_{ts}"
-
-    try:
-        out_dir.mkdir(parents=True, exist_ok=True)
-
-        if ext == ".zip":
-            _extract_zip(src, out_dir)
-        elif ext == ".7z":
-            _extract_7z(src, out_dir)
-        elif ext == ".rar":
-            _extract_rar(src, out_dir)
-
-        # Collect results
-        all_files = []
-        for root, dirs, files in os.walk(out_dir):
-            for f in files:
-                all_files.append(os.path.relpath(os.path.join(root, f), out_dir))
-        all_files.sort()
-
-        return {
-            "success": True,
-            "extracted_to": str(out_dir),
-            "file_count": len(all_files),
-            "files": all_files[:50],
-            "hint": (
-                f"已解压 {len(all_files)} 个文件到 {out_dir}。"
-                + (f"（仅显示前50个）" if len(all_files) > 50 else "")
-            ),
-        }
-
-    except Exception as e:
-        # Clean up partial extraction
-        if out_dir.exists():
-            try:
-                shutil.rmtree(out_dir)
-            except Exception:
-                pass
-        return {"success": False,
-                "error": f"解压失败: {type(e).__name__}: {e}"}
-
-
-def _extract_zip(src: Path, out_dir: Path) -> None:
-    """Extract a .zip archive with zip-slip protection."""
-    import zipfile
-    with zipfile.ZipFile(src, "r") as zf:
-        for member in zf.infolist():
-            # Zip-slip: prevent path traversal
-            target = (out_dir / member.filename).resolve()
-            if not str(target).startswith(str(out_dir.resolve())):
-                raise ValueError(f"不安全的压缩包路径: {member.filename}")
-        zf.extractall(out_dir)
-
-
-def _extract_7z(src: Path, out_dir: Path) -> None:
-    """Extract a .7z archive via py7zr (optional dependency)."""
-    try:
-        import py7zr
-    except ImportError:
-        raise ImportError(
-            "需要安装 py7zr 库来解压 .7z 文件。请运行: pip install py7zr"
-        )
-    with py7zr.SevenZipFile(src, mode="r") as szf:
-        szf.extractall(out_dir)
-
-
-def _extract_rar(src: Path, out_dir: Path) -> None:
-    """Extract a .rar archive via rarfile (optional dependency).
-
-    RAR 需要一个外部工具（`unrar` / `bsdtar` / `7z` 之一）—— Python 侧
-    没有纯实现，`rarfile` 只是去调其中一个。而这些工具我们一个都没打包
-    （随包运行时里 `tool_setup()` 直接 `RarCannotExec`；开发机也一样，
-    所以这不是"装出来才坏的"，是这条路从来就没通）。
-找不到工具时给一句能兑现的路线，别把 `Cannot find working tool`
-       原样丢给模型 —— 它看不出该干什么。
-    """
-    try:
-        import rarfile
-    except ImportError:
-        raise ImportError(
-            "需要安装 rarfile 库来解压 .rar 文件。请运行: pip install rarfile"
-        )
-    try:
-        rarfile.tool_setup()
-    except Exception:                                           # noqa: BLE001
-        raise RuntimeError(
-            "这台机器上没有能解 RAR 的外部工具（unrar / bsdtar / 7z 都没有）。"
-            "RAR 解压需要它们之一，Python 库自己做不到。两条路："
-            "(1) 用系统里的 WinRAR / 7-Zip 手动解开；"
-            "(2) 让对方换 .zip 或 .7z 提供文件 —— 那两种我们自带能力，不需要外部工具。"
-        ) from None
-    with rarfile.RarFile(src) as rf:
-        rf.extractall(out_dir)
 
 
 # ------------------------------------------------------------------

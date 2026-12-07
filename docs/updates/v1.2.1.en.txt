@@ -1,0 +1,21 @@
+Update notes - regular update (2026/12/07) v1.2.1
+
+Experience:
+1. Updated the card-type display on the endpoint configuration page, and added support for subscription plans.
+
+Fixes:
+1. Fixed a configuration display error.
+2. Fixed abnormal context-menu behavior in the task list.
+
+UI:
+1. Adjusted the startup style.
+2. Adjusted some copy.
+3. Adjusted the task-list UI logic.
+4. Adjusted parts of the visual design.
+
+Performance & features:
+1. Improved the auto-update flow.
+2. Improved several framework features and the default-configuration logic.
+3. Updated the framework's built-in toolset.
+4. Added task renaming.
+5. Added an in-app terminal.

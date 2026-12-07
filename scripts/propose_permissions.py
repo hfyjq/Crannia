@@ -66,9 +66,6 @@ C_LEVEL_DECISIONS: dict[str, tuple[str, str]] = {
                            "与 `create_document` 同一族（从 read 里剔出来的那条）"),
     "set_slide_design": ("write", "调 session.spec_lock.get/setdefault(...) —— 同上，改共享会话态"),
     "convert_to_pdf": ("write", "调 subprocess.run(...) 起 soffice + out_dir.mkdir(...) 落盘 —— 写文件"),
-    "validate_formula_syntax": ("write", "★ 它**其实真读**（load_workbook 打开校验公式，wb.close 不存盘），"
-                                         "但 R13：**本轮不提成 read** —— 任何「提成 read」都是一次真闸改动，"
-                                         "夹在迁移里就查不出是哪次改的。单独立项"),
 }
 
 _INDENT = "    "

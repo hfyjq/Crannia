@@ -38,7 +38,7 @@ export function NoticesPage({ onBack }) {
   return (
     <div className="mem-page">
       <div className="mem-head">
-        <button className="mem-back" onClick={onBack}>{t("← 返回")}</button>
+        <button className="mem-back" onClick={onBack}>{t("返回")}</button>
         <h2>{t("往期公告")}</h2>
       </div>
       <div className="notices-search">

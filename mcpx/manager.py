@@ -204,12 +204,127 @@ class MCPManager:
         except Exception as inner:                              # noqa: BLE001
             print(f"[quarantine] 解封失败（{type(inner).__name__}: {inner}）")
 
+    def _other_server(self, name: str):
+        return self._external_servers.get(str(name or "").strip())
+
+    def list_resources(self, server: str = "") -> dict:
+        """列资源。一台服务器不支持这个方法时静默跳过，不算错误。"""
+        from mcpx.client import list_server_resources
+
+        want = str(server or "").strip()
+        if want:
+            target = self._other_server(want)
+            if target is None:
+                return {"success": False,
+                        "error": "没有名为 %r 的外部 MCP 服务器。" % want}
+            names = [want]
+        else:
+            names = sorted(self._external_servers)
+
+        rows: list[dict] = []
+        errors: list[dict] = []
+        for name in names:
+            target = self._external_servers.get(name)
+            if target is None:
+                continue
+            got = list_server_resources(target)
+            if got.get("success"):
+                for row in got.get("resources", []):
+                    rows.append(dict(row, server=name))
+            elif not got.get("unsupported"):
+                errors.append({"server": name, "error": got.get("error", "")})
+        return {"success": True, "resources": rows, "errors": errors}
+
+    def read_resource(self, uri: str, server: str = "") -> dict:
+        """读一个资源。没点服务器时按已连接的服务器逐个试，取第一个成功。"""
+        from mcpx.client import read_server_resource
+
+        uri = str(uri or "").strip()
+        if not uri:
+            return {"success": False, "error": "read 要 uri（资源地址）。"}
+        want = str(server or "").strip()
+        names = [want] if want else sorted(self._external_servers)
+        errors: list[dict] = []
+        for name in names:
+            target = self._external_servers.get(name)
+            if target is None:
+                if want:
+                    return {"success": False,
+                            "error": "没有名为 %r 的外部 MCP 服务器。" % want}
+                continue
+            got = read_server_resource(target, uri)
+            if got.get("success"):
+                return {"success": True, "server": name, "uri": uri,
+                        "contents": got.get("contents", [])}
+            if not got.get("unsupported"):
+                errors.append({"server": name, "error": got.get("error", "")})
+        return {"success": False,
+                "error": "没有服务器返回这个资源：%s" % uri,
+                "errors": errors}
+
+    def list_prompts(self, server: str = "") -> dict:
+        """列提示词。一台服务器不支持这个方法时静默跳过，不算错误。"""
+        from mcpx.client import list_server_prompts
+
+        want = str(server or "").strip()
+        if want:
+            target = self._other_server(want)
+            if target is None:
+                return {"success": False,
+                        "error": "没有名为 %r 的外部 MCP 服务器。" % want}
+            names = [want]
+        else:
+            names = sorted(self._external_servers)
+
+        rows: list[dict] = []
+        errors: list[dict] = []
+        for name in names:
+            target = self._external_servers.get(name)
+            if target is None:
+                continue
+            got = list_server_prompts(target)
+            if got.get("success"):
+                for row in got.get("prompts", []):
+                    rows.append(dict(row, server=name))
+            elif not got.get("unsupported"):
+                errors.append({"server": name, "error": got.get("error", "")})
+        return {"success": True, "prompts": rows, "errors": errors}
+
+    def get_prompt(self, server: str, name: str,
+                   arguments: dict | None = None) -> dict:
+        """取一条提示词。没点服务器时逐个试，取第一个成功。"""
+        from mcpx.client import get_server_prompt
+
+        name = str(name or "").strip()
+        if not name:
+            return {"success": False, "error": "get 要 name（提示词名）。"}
+        want = str(server or "").strip()
+        names = [want] if want else sorted(self._external_servers)
+        errors: list[dict] = []
+        for item in names:
+            target = self._external_servers.get(item)
+            if target is None:
+                if want:
+                    return {"success": False,
+                            "error": "没有名为 %r 的外部 MCP 服务器。" % want}
+                continue
+            got = get_server_prompt(target, name, arguments)
+            if got.get("success"):
+                return {"success": True, "server": item, "name": name,
+                        "messages": got.get("messages", [])}
+            if not got.get("unsupported"):
+                errors.append({"server": item, "error": got.get("error", "")})
+        return {"success": False,
+                "error": "没有服务器提供提示词 %r。" % name,
+                "errors": errors}
+
     def get_status(self) -> dict:
         """MCP 子系统的状态。两半都必须据实：
 
         不要返回手抄的常数（例如把内置数量写死为 `1`）——
         名字要从 `mcpx.servers.BUILTIN_SERVERS` 来、外部的从 `_external_servers` 现数。
         """
+        from mcpx.notifications import recent
         from mcpx.servers import BUILTIN_SERVERS
         return {
             "builtin_servers": len(BUILTIN_SERVERS),
@@ -217,6 +332,7 @@ class MCPManager:
             "external_servers": len(self._external_servers),
             "external_names": sorted(self._external_servers),
             "tools_registered": self._tools_registered,
+            "notifications": recent(limit=20),
         }
 
 

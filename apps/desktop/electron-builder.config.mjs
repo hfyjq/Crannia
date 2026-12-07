@@ -75,6 +75,9 @@ const SHELL_FILES = [
   //:   所以机械读者：`tests/test_desktop_package.py::test_every_file_the_shell_opens_is_packaged`。
   "apps/desktop/main.cjs",
   "apps/desktop/preload.cjs",
+  //: 本机渲染端点（`main.cjs` 顶层 require）—— 离屏截图用，不带它打出来的
+  //:   exe 双击就弹 `Cannot find module`。
+  "apps/desktop/render-server.cjs",
   "apps/desktop/renderer-gone.cjs",
   "apps/desktop/ipc-guard.cjs",
   "apps/desktop/backend-lifecycle.cjs",
@@ -82,6 +85,9 @@ const SHELL_FILES = [
   //: 换装脚本的生成与安装目录判据。同一个坑的第五条：
   //:   加了文件不加白名单，打出来的 exe 双击就弹 `Cannot find module`。
   "apps/desktop/update-apply.cjs",
+  //: 版本化 payload 的指针（`resources/current.json`）。`main.cjs` 顶层 require 它，
+  //:   漏进白名单 = 装出来的 exe 双击弹 `Cannot find module`。
+  "apps/desktop/payload-pointer.cjs",
   "apps/desktop/splash.html",
   "apps/desktop/splash-preload.cjs",
   "apps/desktop/splash-data.js",
@@ -96,8 +102,14 @@ const SHELL_FILES = [
   "crannia.ico",
   //: Linux/macOS 的窗口与托盘图标（`main.cjs::APP_ICON` 按平台选）。
   "crannia.png",
-  //: 前端产物（`npm run build` 出的那个）。不在 git 里，打包前必须先 build。
-  "apps/desktop/dist/**/*",
+  //: 前端产物（`npm run build` 出的那个）不在 asar 里 —— 2026-11-29
+  //:   挪到 `extraResources` 的 `app/ui`。判据：`shell_sig` 是拿 asar 算的，
+  //:   而 UI 每版都变，只要它还在 asar 里，"只改界面"的版本就永远被判成
+  //:   "壳变了"、只能发全量安装包。挪出去之后：UI 随 `resources/app` 一起走
+  //:   代码包，`shell_sig` 只在壳的 `.cjs`/`preload` 真变时才变。
+  //:   壳读它的顺序见 `main.cjs::uiRoot()`（安装版 `resources/app/ui`，
+  //:   开发树退回 `apps/desktop/dist`）。
+  //:   它也不在 git 里：打包前必须先 `npm run build`。
   "package.json",
   //: 不许进 `node_modules` —— 前端已经被 `vite build` 打成一个文件了
   //:   （见上面 dist 那两行），运行时的 npm 依赖一个都不需要：
@@ -151,6 +163,11 @@ export default {
     //:    `python scripts/prepare_runtime.py`，否则这一条会静默什么都不加。
     { from: join(ROOT, "apps", "desktop", "runtime", "primary-runtime"),
       to: "primary-runtime" },
+    //: ③ 前端产物 -> `resources/app/ui`。放在 `app` 里面是承重的：
+    //:    代码包整棵换的是 `resources/app`，UI 在这里就自动跟着走 ——
+    //:    codepack 的格式、壳的 swap、更新器都不用动一格。
+    //:    壳端由 `main.cjs::uiRoot()` 找它（`crannia-app://app/*` 的静态根）。
+    { from: join(ROOT, "apps", "desktop", "dist"), to: "app/ui" },
   ],
 
   //: TUI 的入口（2026-11-21）：`bin\crannia.cmd` 是安装器要拷到

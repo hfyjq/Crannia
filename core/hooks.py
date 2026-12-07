@@ -87,7 +87,9 @@ __all__ = [
 
 EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure",
           "UserPromptSubmit", "UserPromptExpansion", "SessionStart", "Stop",
-          "StopFailure", "PermissionRequest")
+          "StopFailure", "PermissionRequest",
+          "BeforeReadFile", "AfterFileEdit",
+          "BeforeShellExecution", "AfterShellExecution")
 
 _SETTINGS = Path("data/settings.json")
 _GLOBAL = Path("data/hooks.json")
@@ -495,6 +497,17 @@ def _collect(event: str, tool_name: str, payload: dict, workspace: Path,
     return merged
 
 
+def _pre_extra(tool_name: str, tool_args: dict):
+    """按工具派生的更细事件：读文件 / 执行命令之前。"""
+    if tool_name == "read_file":
+        path = tool_args.get("file_path") or tool_args.get("path") or ""
+        return "BeforeReadFile", {"file_path": str(path or "")}
+    if tool_name == "run_command":
+        return "BeforeShellExecution", {
+            "command": str(tool_args.get("command") or "")}
+    return None
+
+
 def pre_tool(session_id: str, tool_name: str, tool_args: dict,
              call_id: str = "") -> dict:
     """返回 `{"blocked","ask","reason","args"}`。
@@ -511,6 +524,23 @@ def pre_tool(session_id: str, tool_name: str, tool_args: dict,
                "tool_name": tool_name, "tool_input": tool_args,
                "tool_use_id": call_id}
     out = _collect("PreToolUse", tool_name, payload, ws)
+
+    extra = _pre_extra(tool_name, tool_args)
+    if extra:
+        event, fields = extra
+        p = {**_base(event, session_id, ws), **fields,
+             "tool_name": tool_name, "tool_input": tool_args,
+             "tool_use_id": call_id}
+        more = _collect(event, tool_name, p, ws)
+        if more.get("blocked"):
+            out["blocked"] = True
+            out["reason"] = more.get("reason") or out.get("reason")
+        if more.get("ask"):
+            out["ask"] = True
+            out["reason"] = more.get("reason") or out.get("reason")
+        if more.get("args") is not None:
+            out["args"] = {**(out.get("args") or {}), **more["args"]}
+
     return {"blocked": bool(out["blocked"]), "ask": bool(out["ask"]),
             "reason": out["reason"], "args": out["args"]}
 
@@ -551,7 +581,25 @@ def post_tool(session_id: str, tool_name: str, tool_args: dict,
     payload = {**_base("PostToolUse", session_id, ws),
                "tool_name": tool_name, "tool_input": tool_args,
                "tool_use_id": call_id, "tool_response": result_text}
-    return _collect("PostToolUse", tool_name, payload, ws)
+    out = _collect("PostToolUse", tool_name, payload, ws)
+
+    extra = None
+    if tool_name in ("write_file", "edit_file"):
+        path = tool_args.get("file_path") or tool_args.get("path") or ""
+        extra = "AfterFileEdit", {"file_path": str(path or "")}
+    elif tool_name == "run_command":
+        extra = "AfterShellExecution", {
+            "command": str(tool_args.get("command") or "")}
+    if extra:
+        event, fields = extra
+        p = {**_base(event, session_id, ws), **fields,
+             "tool_name": tool_name, "tool_input": tool_args,
+             "tool_use_id": call_id, "tool_response": result_text}
+        more = _collect(event, tool_name, p, ws)
+        if more.get("context"):
+            out["context"] = (out.get("context", "") + "\n"
+                              + more["context"]).strip()
+    return out
 
 
 #: 已经跑过 SessionStart 的存储 id（进程级；`/clear` 会换新 id，自然再来一次）。

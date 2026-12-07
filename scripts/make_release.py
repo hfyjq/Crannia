@@ -64,8 +64,15 @@ APP_REQUIRED = ("main.py", "config.yaml", "web/server.py", "core/__init__.py")
 
 #: 壳在 asar 里。它存在且不是空壳就说明 `files` 那一半打进去了；
 #: 里面具体有什么由 `tests/test_desktop_package.py` 的白名单读者管。
+#:
+#: 2026-11-29 起前端不在 asar 里（挪到 `resources/app/ui`）——
+#: 所以这里只剩一个"不是空壳"的下限；"前端有没有进去"由下面 `UI_*` 那几条判。
+#:   旧下限 256 KiB 是按"前端在 asar 里"定的，前端搬走之后就永久误报。
 SHELL_ASAR = "app.asar"
-MIN_ASAR_BYTES = 256 * 1024
+MIN_ASAR_BYTES = 128 * 1024
+#: 前端产物：`resources/app/ui/index.html` + 打包后的 js。
+UI_INDEX = "ui/index.html"
+MIN_UI_JS_BYTES = 500 * 1024
 
 
 def _host_platform() -> str:
@@ -174,14 +181,29 @@ def check_artifact(unpacked: Path | None = None,
     asar = unpacked / "resources" / SHELL_ASAR
     if not asar.is_file():
         problems.append(("没有 %s" % SHELL_ASAR,
-                         "缺 resources/%s —— 壳（main.cjs / 前端产物）没打进包里，"
+                         "缺 resources/%s —— 壳（main.cjs）没打进包里，"
                          "双击只会弹报错" % SHELL_ASAR))
     else:
         size = asar.stat().st_size
         if size < MIN_ASAR_BYTES:
             problems.append(("%s 太小" % SHELL_ASAR,
-                             "%d 字节（< %d）—— 前端产物大概率没进去"
+                             "%d 字节（< %d）—— 壳没打进去（asar 是个空壳）"
                              % (size, MIN_ASAR_BYTES)))
+
+    #: 前端产物（2026-11-29 起在 `resources/app/ui`，随代码包走）。
+    ui_idx = app / UI_INDEX
+    if not ui_idx.is_file():
+        problems.append(("resources/app/%s 缺文件" % UI_INDEX,
+                         "前端产物没进包 —— `extraResources` 的 `app/ui` 那条断了，"
+                         "装完打开是一片白"))
+    else:
+        assets = app / "ui" / "assets"
+        js_total = sum(p.stat().st_size for p in assets.glob("*.js")) \
+            if assets.is_dir() else 0
+        if js_total < MIN_UI_JS_BYTES:
+            problems.append(("resources/app/ui 的 js 太小",
+                             "assets/*.js 合计 %d 字节（< %d）—— 前端没构建进去"
+                             % (js_total, MIN_UI_JS_BYTES)))
 
     #: 版本号对账读仓根的 `package.json`：它是打进 asar 的那一份的输入
     #:   （asar 里读不出来，也不该为了读它去解 asar）。

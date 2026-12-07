@@ -70,10 +70,7 @@ CREDS_PATH = Path("data/runtime/provider_credentials.json")
 #
 # 元组 = (卡片 id, 显示名, 对应的 provider 目录)
 #
-# 12 个名字：GPT · Claude · Deepseek · Qwen · GLM · Kimi · Gemini ·
-#   Grok · Minimax · 火山引擎 · 腾讯混元 · 其他。
-# 「其他」承接 5 个（平台/中转站，让用户自己去填）——
-#   它们没有自己的卡，一律走 OpenAI 兼容那一路。
+# 卡表：模型厂商、平台与本地端点各有一张；「其他」只承接用户自建的中转站。
 CARDS: tuple[tuple[str, str, str], ...] = (
     ("gpt",        "GPT",      "openai"),
     ("claude",     "Claude",   "anthropic"),
@@ -86,12 +83,22 @@ CARDS: tuple[tuple[str, str, str], ...] = (
     ("minimax",    "Minimax",  "minimax"),
     ("volcengine", "火山引擎",  "volcengine"),
     ("hunyuan",    "腾讯混元",  "hunyuan"),
+    ("mimo",       "MiMo",     "mimo"),
+    ("longcat",    "LongCat",  "longcat"),
+    ("stepfun",    "StepFun",  "stepfun"),
+    ("mistral",    "Mistral",  "mistral"),
+    ("azure",      "Azure",    "azure"),
+    ("openrouter", "OpenRouter", "openrouter"),
+    ("siliconflow", "SiliconFlow", "siliconflow"),
+    ("lmstudio",   "LM Studio", "lmstudio"),
+    ("together",   "Together", "together"),
+    ("deepinfra",  "DeepInfra", "deepinfra"),
     #: `ollama`（本地）。
     #:   它不是新机制：本地模型就是一个指向本机、且不要 key 的
     #:   OpenAI 兼容端点（`providers/ollama/manifest.yaml` 早就是
     #:   `openai_compat` + `http://localhost:11434/v1`）。
     #:   它等价于在普通页面里填了一个 localhost 地址 —— 没有单独的机制。
-    ("ollama",     "Ollama（本地）", "ollama"),
+    ("ollama",     "本地",     "ollama"),
     ("other",      "其他",      "openai"),
 )
 
@@ -99,16 +106,97 @@ CARD_IDS: tuple[str, ...] = tuple(c[0] for c in CARDS)
 CARD_LABEL: dict[str, str] = {c[0]: c[1] for c in CARDS}
 CARD_PROVIDER: dict[str, str] = {c[0]: c[2] for c in CARDS}
 
-#: 可以不带 key 的那两张卡。
+# ----------------------------------------------------------------------
+# 同一家厂商的不同计费方式
+# ----------------------------------------------------------------------
+#
+# 一张卡 = 一个厂商；同一个厂商可能同时卖按量 API 与编程套餐。
+# 两者的 Key 与地址都不通用：套餐 Key 打到按量地址上会回
+# "余额不足"，看起来像配置填错。所以「走哪条」必须是条目自己的一格，
+# 而不是靠用户改地址去猜。
+#
+# 元组里每项：
+#   id        条目里存的稳定标识（空串 = 这张卡的默认通道）
+#   label     界面上显示的名字
+#   provider  实际实例化的 `providers/` 目录
+#   base_url  这条通道的默认地址
+#   model     这条通道的默认模型名（地址与模型的占位符都跟着它走）
+#   hint      地址那一格的说明（两种地址的结尾规则不同，写清楚）
+#   note      只在需要提醒时出现（Key 不通用 / 使用范围）
+#
+# 没列在这里的卡只有一条通道（`CARD_PROVIDER` 的目录 + manifest 默认值）。
+# 这里只登记确实换了地址的套餐 —— 同一个地址、只是 Key 不同的（如 MiniMax）
+# 不占一格：多一个只有标签不同的模式，用户反而要多想一次。
+CARD_MODES: dict[str, tuple[dict, ...]] = {
+    "stepfun": (
+        {"id": "api", "label": "按量", "provider": "stepfun",
+         "base_url": "https://api.stepfun.com/v1", "model": "step-5-preview",
+         "hint": "OpenAI 兼容，以 /v1 结尾", "note": ""},
+        {"id": "plan", "label": "套餐", "provider": "stepfun",
+         "base_url": "https://api.stepfun.com/step_plan/v1", "model": "step-5-preview",
+         "hint": "OpenAI 兼容，以 /step_plan/v1 结尾",
+         "note": "套餐 Key 与按量 Key 不通用"},
+    ),
+    "glm": (
+        {"id": "api", "label": "按量", "provider": "zhipu",
+         "base_url": "https://open.bigmodel.cn/api/paas/v4", "model": "glm-4.5-flash",
+         "hint": "OpenAI 兼容，以 /api/paas/v4 结尾", "note": ""},
+        {"id": "plan", "label": "套餐", "provider": "zhipu",
+         "base_url": "https://open.bigmodel.cn/api/coding/paas/v4", "model": "GLM-5.4",
+         "hint": "OpenAI 兼容，以 /api/coding/paas/v4 结尾",
+         "note": "套餐 Key 只能走 coding 地址"},
+    ),
+    "qwen": (
+        {"id": "api", "label": "按量", "provider": "qwen",
+         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+         "model": "Qwen3.7-PLUS",
+         "hint": "OpenAI 兼容，以 /compatible-mode/v1 结尾", "note": ""},
+        {"id": "plan", "label": "套餐", "provider": "qwen",
+         "base_url": "https://coding.dashscope.aliyuncs.com/v1", "model": "qwen3.7-plus",
+         "hint": "OpenAI 兼容，以 /v1 结尾", "note": "套餐 Key 以 sk-sp- 开头"},
+    ),
+    "volcengine": (
+        {"id": "api", "label": "按量", "provider": "volcengine",
+         "base_url": "https://ark.cn-beijing.volces.com/api/v3", "model": "deepseek-v3",
+         "hint": "OpenAI 兼容，以 /api/v3 结尾", "note": ""},
+        {"id": "plan", "label": "套餐", "provider": "volcengine",
+         "base_url": "https://ark.cn-beijing.volces.com/api/coding/v3",
+         "model": "ark-code-latest",
+         "hint": "OpenAI 兼容，以 /api/coding/v3 结尾",
+         "note": "套餐 Key 与按量不通用"},
+    ),
+    "hunyuan": (
+        {"id": "api", "label": "按量", "provider": "hunyuan",
+         "base_url": "https://api.hunyuan.cloud.tencent.com/v1", "model": "hunyuan-pro",
+         "hint": "OpenAI 兼容，以 /v1 结尾", "note": ""},
+        {"id": "plan", "label": "套餐", "provider": "hunyuan",
+         "base_url": "https://api.lkeap.cloud.tencent.com/coding/v3",
+         "model": "tc-code-latest",
+         "hint": "OpenAI 兼容，以 /coding/v3 结尾",
+         "note": "套餐仅限在编程工具内交互使用"},
+    ),
+    "mimo": (
+        {"id": "api", "label": "按量", "provider": "mimo",
+         "base_url": "https://api.xiaomimimo.com/v1", "model": "mimo-v2.6-pro",
+         "hint": "OpenAI 兼容，以 /v1 结尾", "note": ""},
+        {"id": "plan", "label": "套餐", "provider": "mimo",
+         "base_url": "https://token-plan-cn.xiaomimimo.com/v1",
+         "model": "mimo-v2.6-pro",
+         "hint": "OpenAI 兼容，以 /v1 结尾",
+         "note": "套餐 Key 以 tp- 或 ttp- 开头"},
+    ),
+}
+
+#: 可以不带 key 的卡。
 #:
-#: `ollama` 是本地端点（`providers/ollama/manifest.yaml` 自带 localhost 地址），
-#: `other` 指向用户自建/中转的服务，可能压根不验 key。其余十张都要 key。
+#: `ollama` / `lmstudio` 是本地端点，`other` 指向用户自建/中转的服务，
+#: 可能压根不验 key。其余都要 key。
 #:
 #: 这个集合只回答"建的时候允不允许空着"，不改变建的动作 ——
 #: `api` 留空依然是合法的（见 `_api_of`）。它挡的是拿空 key 去联网：
 #: 那一次请求会带着 `not-needed` 占位串出门（`providers/openai_compat.py`），
 #: 上游回一句"你的 key 末四位 eded 无效"，而用户手里那把 key 一个字符都没存进去。
-KEYLESS_CARDS: frozenset[str] = frozenset({"ollama", "other"})
+KEYLESS_CARDS: frozenset[str] = frozenset({"ollama", "lmstudio", "other"})
 
 #: 判据 1。每张卡各自一条上限（不是全局）。
 MAX_PER_CARD = 10
@@ -119,6 +207,23 @@ MAX_NAME, MAX_MODEL, MAX_URL, MAX_API = 40, 120, 300, 400
 #: 判据 2 的窗口那一格（「高级选项」）。填了就按它来。
 #: 上下界只防手滑（`0` / `1e9`），不是产品判断。
 WINDOW_MIN, WINDOW_MAX = 1_024, 10_000_000
+
+#: 自定义请求头（「高级选项」）。中转站/自建端点常要求额外的一两个头。
+#:
+#: 只收数据，不收表达式；名字按 HTTP 的 token 语法，值里不许出现换行 ——
+#:   换行能把一条头拆成两条，那是请求走私的形状，不是"用户填错"。
+#: 这几条由 HTTP 栈自己写，用户设了只会把请求弄坏：
+_HEADER_FORBIDDEN: frozenset[str] = frozenset({
+    "host", "content-length", "transfer-encoding", "connection",
+    "upgrade", "expect", "te", "trailer",
+    # 鉴权头由 `api` 那一格生成（Bearer）。两处同时写，"哪一条生效"取决于
+    #   SDK 合并顺序；让用户改 `api` 才是单一入口。
+    "authorization", "proxy-authorization", "proxy-authenticate",
+})
+MAX_HEADERS = 20
+MAX_HEADER_NAME, MAX_HEADER_VALUE = 64, 2_048
+_HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+_HEADER_VALUE_BAD_RE = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
 
 #: 能力覆盖开关 —— 条目自己的三态。
 #:
@@ -172,6 +277,7 @@ _LEGACY_PROVIDER_CARD: dict[str, str] = {
     "minimax": "minimax",
     "volcengine": "volcengine",
     "hunyuan": "hunyuan",
+    "mimo": "mimo",
 }
 
 _LOCK = threading.Lock()
@@ -540,10 +646,12 @@ def get(cid: str) -> dict | None:
 
 
 def _copy_entry(entry: dict) -> dict:
-    """一行的够深副本（`capabilities` 是嵌套字典 —— 见 `get`）。"""
+    """一行的够深副本（`capabilities` / `headers` 是嵌套字典 —— 见 `get`）。"""
     out = dict(entry)
     if isinstance(out.get("capabilities"), dict):
         out["capabilities"] = dict(out["capabilities"])
+    if isinstance(out.get("headers"), dict):
+        out["headers"] = dict(out["headers"])
     return out
 
 
@@ -623,10 +731,10 @@ def _text(raw, limit: int, what: str) -> str:
 
 
 def card_of(raw) -> str:
-    """卡片 id。不在那 12 张里，拒（带路线：把合法的列出来）。"""
+    """卡片 id。不在卡片表里，拒（带路线：把合法的列出来）。"""
     cid = str(raw or "").strip()
     if cid not in CARD_PROVIDER:
-        raise ModelConfigError("没有这张卡片：%r（合法的 12 张：%s）"
+        raise ModelConfigError("没有这张卡片：%r（合法的有：%s）"
                                % (raw, "、".join(CARD_IDS)))
     return cid
 
@@ -634,6 +742,65 @@ def card_of(raw) -> str:
 def provider_dir_of(card: str) -> str:
     """卡片 → `providers/` 下的目录名（判据 3：大类隐含协议）。"""
     return CARD_PROVIDER[card_of(card)]
+
+
+def modes_of(card: str) -> tuple[dict, ...]:
+    """一张卡的全部计费方式。没列出的卡有一条隐式默认通道。
+
+    隐式那条的 `provider` 就是卡片自己的目录、地址留空（= 用 manifest
+    默认值）—— 与这张表不存在时的行为逐字相同。
+    """
+    known = CARD_MODES.get(str(card or ""))
+    if known:
+        return known
+    dirname = CARD_PROVIDER.get(str(card or ""), "")
+    return ({"id": "", "label": "", "provider": dirname,
+             "base_url": "", "model": "", "hint": "", "note": ""},)
+
+
+def default_mode_id(card: str) -> str:
+    """默认通道的 id —— 条目上存空串时就是它。"""
+    modes = modes_of(card)
+    return str(modes[0].get("id") or "")
+
+
+def mode_of(entry) -> dict:
+    """条目实际走的通道。
+
+    存的 id 认不出来（卡片改过表、账本被手改）时落回默认通道，
+      而不是让整条配置变成"装不上" —— 与 `capability_modes` 同一条方向。
+    """
+    e = entry or {}
+    card = str(e.get("card") or "")
+    modes = modes_of(card)
+    want = str(e.get("mode") or "")
+    for m in modes:
+        if str(m.get("id") or "") == want:
+            return m
+    return modes[0]
+
+
+def mode_id_for(card: str, raw) -> str:
+    """校验并规范化用户交上来的 mode。空串 = 默认通道。"""
+    card = card_of(card)
+    mid = str(raw or "").strip()
+    modes = modes_of(card)
+    ids = [str(m.get("id") or "") for m in modes]
+    if not mid:
+        return ""
+    if mid not in ids:
+        raise ModelConfigError(
+            "「%s」没有这种计费方式：%r（可选：%s）"
+            % (CARD_LABEL[card], raw,
+               "、".join("%s(%s)" % (m.get("label") or "默认", m.get("id") or "默认")
+                        for m in modes)))
+    return mid
+
+
+def provider_dir_for(entry) -> str:
+    """条目 → `providers/` 目录（默认通道 = 卡片自己的目录）。"""
+    return str(mode_of(entry).get("provider") or CARD_PROVIDER.get(
+        str((entry or {}).get("card") or ""), ""))
 
 
 def base_url_of(raw) -> str:
@@ -644,6 +811,91 @@ def base_url_of(raw) -> str:
     if s and not (s.startswith("http://") or s.startswith("https://")):
         raise ModelConfigError("请求地址要以 http:// 或 https:// 开头（收到 %r）" % s)
     return s
+
+
+def _header_pairs(raw) -> list[tuple[str, str]]:
+    """自定义请求头入参 → `[(name, value)]`。建与改用同一套判据。
+
+    收两种形状：`{名字: 值}` 与 `[{"name": ..., "value": ...}]`（界面发后者）。
+    名字重复（忽略大小写）拒 —— "两条同名头谁生效"没有正确答案。
+    """
+    if raw is None or raw == "":
+        return []
+    pairs: list[tuple[str, str]] = []
+    if isinstance(raw, dict):
+        items = list(raw.items())
+    elif isinstance(raw, (list, tuple)):
+        items = []
+        for it in raw:
+            if isinstance(it, dict):
+                items.append((it.get("name"), it.get("value")))
+            elif isinstance(it, (list, tuple)) and len(it) == 2:
+                items.append((it[0], it[1]))
+            else:
+                raise ModelConfigError("请求头要写成 {名字: 值} 或 [{name, value}]")
+    else:
+        raise ModelConfigError("请求头要写成 {名字: 值} 或 [{name, value}]")
+    if len(items) > MAX_HEADERS:
+        raise ModelConfigError("请求头最多 %d 条（收到 %d 条）" % (MAX_HEADERS, len(items)))
+    seen: set[str] = set()
+    for name, value in items:
+        n = str(name if name is not None else "").strip()
+        v = str(value if value is not None else "").strip()
+        if not n:
+            raise ModelConfigError("请求头名字不能空")
+        if len(n) > MAX_HEADER_NAME:
+            raise ModelConfigError("请求头名字太长：%s（上限 %d 字）" % (n, MAX_HEADER_NAME))
+        if not _HEADER_NAME_RE.match(n):
+            raise ModelConfigError("请求头名字里有不允许的字符：%r" % n)
+        low = n.lower()
+        if low in _HEADER_FORBIDDEN:
+            raise ModelConfigError("「%s」这一条由客户端自己写，不能自定义" % n)
+        if len(v) > MAX_HEADER_VALUE:
+            raise ModelConfigError("请求头「%s」的值太长（上限 %d 字）" % (n, MAX_HEADER_VALUE))
+        if _HEADER_VALUE_BAD_RE.search(v):
+            raise ModelConfigError("请求头「%s」的值里不许有换行或控制字符" % n)
+        if low in seen:
+            raise ModelConfigError("请求头「%s」写了两次" % n)
+        seen.add(low)
+        pairs.append((n, v))
+    return pairs
+
+
+def headers_of(raw) -> dict[str, str]:
+    """新建一条时收请求头：空值的条目丢掉（没有值的头没有意义）。"""
+    return {n: v for n, v in _header_pairs(raw) if v}
+
+
+def merge_headers(old, raw) -> dict[str, str]:
+    """改一条时合并请求头。
+
+    - 传上来的名字：值非空 = 覆盖；值为空 = 保留旧值（界面拿不到明文，
+      空值就是"这一条没改"）；
+    - 没提到的名字 = 删掉（界面删掉一行就是删掉一条）；
+    - 空字典 = 全部清空。
+    """
+    prev = dict(old) if isinstance(old, dict) else {}
+    out: dict[str, str] = {}
+    by_low = {str(k).lower(): (str(k), str(v)) for k, v in prev.items()}
+    for name, value in _header_pairs(raw):
+        if value:
+            out[name] = value
+        elif name.lower() in by_low:
+            k, v = by_low[name.lower()]
+            out[k] = v
+    return out
+
+
+def headers_masked(entry) -> list[dict]:
+    """请求头的显示形态：名字 + 值尾 4 位（与 `masked` 同一条判据）。"""
+    raw = (entry or {}).get("headers")
+    if not isinstance(raw, dict):
+        return []
+    out = []
+    for name, value in raw.items():
+        v = str(value or "")
+        out.append({"name": str(name), "value_tail": v[-4:] if len(v) >= 4 else ""})
+    return out
 
 
 def window_of(raw) -> int | None:
@@ -741,18 +993,22 @@ def _persist(ledger: dict, creds: dict) -> None:
 
 
 def create(*, card, name, model, base_url="", api="", window=None,
-           capabilities=None) -> dict:
+           capabilities=None, mode="", headers=None) -> dict:
     """建一条配置。不合规，`ModelConfigError`（一个字节都不落盘 ——
     同 `skill_factory` 那条"先体检、后落盘"）。"""
     card = card_of(card)
     clean = {
         "card": card,
+        #: 同一张卡的不同计费方式（空串 = 这张卡的默认通道）。
+        "mode": mode_id_for(card, mode),
         "name": _text(name, MAX_NAME, "配置名称") or CARD_LABEL[card],
         "model": _text(model, MAX_MODEL, "模型名"),
         "base_url": base_url_of(base_url),
         "window": window_of(window),
         #: 缺省 = 两格都 `auto`（= 老条目/老调用方的行为，一个字节不变）。
         "capabilities": capabilities_of(capabilities),
+        #: 自定义请求头（中转站的额外头）。空 = 不额外带任何头。
+        "headers": headers_of(headers),
     }
     if not clean["model"]:
         raise ModelConfigError("模型名不能空（它就是发到上游的那个串）")
@@ -792,7 +1048,8 @@ _UNSET = object()
 
 
 def update(cid: str, *, name=_UNSET, model=_UNSET, base_url=_UNSET,
-           api=_UNSET, window=_UNSET, capabilities=_UNSET) -> dict:
+           api=_UNSET, window=_UNSET, capabilities=_UNSET,
+           mode=_UNSET, headers=_UNSET) -> dict:
     """改一条。只改传上来的那几格（缺席 = 不动它）。`KeyError` = 没有这条。
 
     别写成"没传就当空"（那会把配置名清成卡片名，而用户只是改了个地址）。
@@ -806,6 +1063,8 @@ def update(cid: str, *, name=_UNSET, model=_UNSET, base_url=_UNSET,
         if cid not in ledger["configs"]:
             raise KeyError(cid)
         entry = dict(ledger["configs"][cid])
+        if mode is not _UNSET:
+            entry["mode"] = mode_id_for(str(entry.get("card") or ""), mode)
         if name is not _UNSET:
             entry["name"] = _text(name, MAX_NAME, "配置名称") or CARD_LABEL[entry["card"]]
         if model is not _UNSET:
@@ -821,6 +1080,10 @@ def update(cid: str, *, name=_UNSET, model=_UNSET, base_url=_UNSET,
             # 按格合并（`base` 是现值）—— 只给了 `vision` 时 `audio` 不动。
             entry["capabilities"] = capabilities_of(
                 capabilities, base=entry.get("capabilities"))
+        if headers is not _UNSET:
+            # 按名字合并：空值 = 保留旧值，没提到的名字 = 删掉
+            #   （界面拿不到明文，空值就是"这一条没改"）。
+            entry["headers"] = merge_headers(entry.get("headers"), headers)
         entry["updated_at"] = time.time()
         ledger["configs"][cid] = entry
         creds = dict(_creds or {})
@@ -1044,6 +1307,14 @@ def card_defaults() -> list[dict]:
             pass
         out.append({"id": cid, "label": label, "provider": dirname,
                     "base_url": base, "default_model": model,
+                    #: 这张卡的计费方式（没有切换的卡只有一条默认通道）。
+                    "modes": [{"id": str(m.get("id") or ""),
+                               "label": str(m.get("label") or ""),
+                               "base_url": str(m.get("base_url") or "") or base,
+                               "model": str(m.get("model") or "") or model,
+                               "hint": str(m.get("hint") or ""),
+                               "note": str(m.get("note") or "")}
+                              for m in modes_of(cid)],
                     #: 引导那边要据此拦一次"没读到 key 就往下走"。
                     #: 判据留在这里（一处定义），界面不自己抄一张卡名表。
                     "needs_key": cid not in KEYLESS_CARDS})
@@ -1101,7 +1372,7 @@ def probe(cid: str) -> tuple[bool, str, str]:
     if (str(entry.get("card") or "") not in KEYLESS_CARDS
             and not api_for(cid)):
         return False, "auth", "这条配置没有填 API Key"
-    dirname = CARD_PROVIDER.get(str(entry.get("card") or ""))
+    dirname = provider_dir_for(entry)
     if not dirname:
         return False, "install", "这张卡不认识（%r）" % entry.get("card")
     try:
@@ -1118,8 +1389,9 @@ def probe(cid: str) -> tuple[bool, str, str]:
 def cards_payload() -> dict:
     """`GET /api/model-configs` 的载荷。
 
-    绝不回 api 明文 —— 每条只带 `has_api` + `api_tail`。
-    卡片表照发全部 12 张（空卡也发）—— 界面靠它渲染窗格，
+    绝不回 api 明文 —— 每条只带 `has_api` + `api_tail`；请求头同理，
+      只给名字与值尾。
+    卡片表照发全部卡片（空卡也发）—— 界面靠它渲染窗格，
       而"这张卡还没有配置"是要看得见的状态（没读数 ≠ 可以清空）。
     """
     led = _snapshot()
@@ -1130,9 +1402,13 @@ def cards_payload() -> dict:
             # 卡片表里没有这张卡，渲染不出来，但不能装作没有（`_normalise`
             #   刻意保留了它）。数出来交给界面出声，见下面的 `orphan_count`。
             continue
+        mode = mode_of(entry)
         row = {
             "id": entry.get("id"),
             "card": card,
+            #: 这一条走的是哪条计费方式。空串 = 隐式默认通道。
+            "mode": str(mode.get("id") or ""),
+            "mode_label": str(mode.get("label") or ""),
             "name": entry.get("name") or CARD_LABEL.get(card, card),
             "model": entry.get("model") or "",
             "base_url": entry.get("base_url") or "",
@@ -1140,6 +1416,9 @@ def cards_payload() -> dict:
             "is_default": entry.get("id") == led["default"],
             "created_at": entry.get("created_at") or 0,
             "updated_at": entry.get("updated_at") or 0,
+            #: 请求头只给名字与值尾 —— 与 api 同一条判据（界面拿不到明文）。
+            "headers": headers_masked(entry),
+            "header_count": len(entry.get("headers") or {}),
         }
         row.update(masked(entry.get("id")))          # has_api / api_tail
         # 能力跟模型走。端配置页换一条配置时，
@@ -1148,7 +1427,7 @@ def cards_payload() -> dict:
         #   不是原始表：表可以开、不可以关（见那条的 docstring）。
         try:
             from bus.loaders.provider_loader import _capability
-            dirname = CARD_PROVIDER.get(card, "")
+            dirname = provider_dir_for(entry)
             model = str(entry.get("model") or "").strip()
             #: 把用户自己勾的覆盖口喂进同一处判定（别在这里另算一套）。
             modes = capability_modes(entry)
@@ -1177,8 +1456,17 @@ def cards_payload() -> dict:
         rows = sorted(by_card[cid], key=lambda r: r.get("created_at") or 0)
         for i, r in enumerate(rows):                 # 卡内序号，界面用
             r["index"] = i
+        modes = [{"id": str(m.get("id") or ""),
+                  "label": str(m.get("label") or ""),
+                  "base_url": str(m.get("base_url") or ""),
+                  "model": str(m.get("model") or ""),
+                  "hint": str(m.get("hint") or ""),
+                  "note": str(m.get("note") or "")}
+                 for m in modes_of(cid)]
         cards.append({
             "id": cid, "label": label, "provider": provider_dir,
+            #: 这张卡的全部计费方式。少于 2 条时界面不显示切换控件。
+            "modes": modes,
             "configs": rows, "count": len(rows),
             "is_default_card": any(r["is_default"] for r in rows),
         })
@@ -1223,10 +1511,26 @@ def _model_cfg_of(entry: dict, cid: str) -> dict:
     """
     model = (_env_override(cid, "CRANNIA_MODEL")
              or str(entry.get("model") or "").strip())
-    base_url = _env_override(cid, "CRANNIA_BASE_URL") or str(entry.get("base_url") or "")
+    #: 地址三层：环境变量 > 这一条自己填的 > 所选计费方式的默认地址。
+    #:   最后那层是"套餐换了地址"的落点 —— 用户不用手抄一遍。
+    base_url = (_env_override(cid, "CRANNIA_BASE_URL")
+                or str(entry.get("base_url") or "")
+                or str(mode_of(entry).get("base_url") or ""))
     model_cfg: dict = {"model_name": model, "api_key": api_for(cid)}
     if base_url:
         model_cfg["base_url"] = base_url
+    if isinstance(entry.get("headers"), dict) and entry["headers"]:
+        #: 账本可以被手改。坏头不许让整条配置装不上（同 `capability_modes`
+        #:   那条方向），但也不许静默当没写：出声，然后这一次不带请求头。
+        try:
+            clean_headers = headers_of(entry["headers"])
+        except ModelConfigError as exc:
+            print("[model_configs] config entry '%s' has an invalid header (%s) - "
+                  "this request goes out without custom headers"
+                  % (cid, exc))
+        else:
+            if clean_headers:
+                model_cfg["headers"] = clean_headers
     if entry.get("window"):
         model_cfg["context_window"] = entry["window"]
     #: 三态覆盖 → `build_provider` 认得的那两个键。
@@ -1248,7 +1552,7 @@ def _dirname_model(cid: str):
     entry = get(cid)
     if not entry:
         return None, "没有这条配置"
-    dirname = CARD_PROVIDER.get(str(entry.get("card") or ""))
+    dirname = provider_dir_for(entry)
     if not dirname:
         return None, "这张卡不认识（%r）" % entry.get("card")
     if not str(entry.get("model") or "").strip():
@@ -1415,7 +1719,7 @@ def provider_for(cid: str, *, fallback=None):
     entry = get(cid)
     if not entry:
         return fallback
-    dirname = CARD_PROVIDER.get(str(entry.get("card") or ""))
+    dirname = provider_dir_for(entry)
     model = str(entry.get("model") or "").strip()
     if not dirname or not model:
         print(f"[model_configs] config entry '{cid}' has no card or model name - falling back to original model")
@@ -1479,7 +1783,9 @@ def _metadata_of(entry: dict, derived: dict) -> dict:
         "description": man.get("description", ""),
         "version": man.get("version", "0.1.0"),
         "default_model": mf.get("default_model", ""),
-        "base_url": entry.get("base_url") or mf.get("base_url", ""),
+        "base_url": (entry.get("base_url")
+                     or str(mode_of(entry).get("base_url") or "")
+                     or mf.get("base_url", "")),
         "context_window": derived.get("window_tokens"),
         "window_source": derived.get("window_source"),
         "supports_function_calling": mf.get("supports_function_calling", True),
@@ -1515,8 +1821,9 @@ def active_summary() -> dict:
         "id": cid,
         "name": entry.get("name") or "",
         "model": entry.get("model") or "",
-        "provider": CARD_PROVIDER.get(str(entry.get("card") or ""), ""),
+        "provider": provider_dir_for(entry),
         "card": entry.get("card") or "",
+        "mode": str(mode_of(entry).get("id") or ""),
         "window": entry.get("window"),
     }
 

@@ -449,6 +449,243 @@ class PreProcessStage(Stage):
         ctx.response = _handle_mcp_command()
         return ctx
 
+    def _cmd_prompts(self, ctx: StageContext, user_input: str) -> StageContext:
+        """列出外部 MCP 服务器提供的提示词。"""
+        ctx.metadata["stop"] = True
+        want = user_input[len("/prompts"):].strip()
+        try:
+            from mcpx.manager import get_manager
+            got = get_manager().list_prompts(want)
+        except Exception as exc:                                # noqa: BLE001
+            ctx.response = "列 MCP 提示词失败：%s: %s" % (
+                type(exc).__name__, exc)
+            return ctx
+        if not got.get("success"):
+            ctx.response = str(got.get("error") or "列 MCP 提示词失败。")
+            return ctx
+        rows = got.get("prompts") or []
+        if not rows:
+            ctx.response = ("没有可用的 MCP 提示词。"
+                            + ("（服务器：%s）" % want if want else ""))
+            return ctx
+        lines = ["可用的 MCP 提示词："]
+        for row in rows:
+            label = "%s/%s" % (row.get("server", ""), row.get("name", ""))
+            args = row.get("arguments") or []
+            tail = ""
+            if args:
+                tail = "（参数：" + "、".join(
+                    str(a.get("name") or "") + ("*" if a.get("required") else "")
+                    for a in args) + "）"
+            desc = str(row.get("description") or "").strip()
+            lines.append("- %s%s%s" % (label, tail, (" " + desc) if desc else ""))
+        lines.append("用 /prompt <服务器>/<名称> [参数=值] 取用。")
+        ctx.response = "\n".join(lines)
+        return ctx
+
+    def _cmd_prompt(self, ctx: StageContext, user_input: str) -> StageContext:
+        """取用一条 MCP 提示词，按角色标好注入这一轮。"""
+        rest = user_input[len("/prompt"):].strip()
+        usage = ("用法：/prompt <服务器>/<名称> [参数=值]；"
+                 "先 /prompts 看有哪些。参数值里不要带空格。")
+        if not rest:
+            ctx.metadata["stop"] = True
+            ctx.response = usage
+            return ctx
+        parts = rest.split()
+        server = name = ""
+        arg_tokens: list[str] = []
+        if "/" in parts[0]:
+            server, name = parts[0].split("/", 1)
+            arg_tokens = parts[1:]
+        elif len(parts) >= 2:
+            server, name = parts[0], parts[1]
+            arg_tokens = parts[2:]
+        if not server or not name:
+            ctx.metadata["stop"] = True
+            ctx.response = usage
+            return ctx
+        arguments: dict = {}
+        for token in arg_tokens:
+            if "=" not in token:
+                ctx.metadata["stop"] = True
+                ctx.response = "参数要写成 名称=值：%r\n%s" % (token, usage)
+                return ctx
+            key, value = token.split("=", 1)
+            if not key:
+                ctx.metadata["stop"] = True
+                ctx.response = "参数名不能为空。\n%s" % usage
+                return ctx
+            arguments[key] = value
+        try:
+            from mcpx.manager import get_manager
+            got = get_manager().get_prompt(server, name, arguments)
+        except Exception as exc:                                # noqa: BLE001
+            ctx.metadata["stop"] = True
+            ctx.response = "取 MCP 提示词失败：%s: %s" % (
+                type(exc).__name__, exc)
+            return ctx
+        if not got.get("success"):
+            ctx.metadata["stop"] = True
+            ctx.response = str(got.get("error") or "取 MCP 提示词失败。")
+            return ctx
+        from core.content_sanitizer import sanitize_text
+        blocks = ["以下是通过 MCP 提示词取回的内容（%s/%s）。" % (server, name)]
+        for item in got.get("messages") or []:
+            role = str(item.get("role") or "user")
+            body = sanitize_text(str(item.get("content") or ""))
+            blocks.append("[%s]\n%s" % (role, body))
+        ctx.user_message = "\n\n".join(blocks)
+        return ctx
+
+    def _cmd_task(self, ctx: StageContext, user_input: str) -> StageContext:
+        """运行一个任务包：展开提示词，带上工具集 / 模型 / 输出 schema。"""
+        from core import task_packages as TP
+        rest = user_input[len("/task"):].strip()
+        if not rest:
+            ctx.metadata["stop"] = True
+            ctx.response = TP.task_listing()
+            return ctx
+
+        parts = rest.split()
+        name = parts[0]
+        values: dict = {}
+        for token in parts[1:]:
+            if "=" not in token:
+                ctx.metadata["stop"] = True
+                ctx.response = "参数要写成 名称=值：%r\n%s" % (
+                    token, TP.task_listing())
+                return ctx
+            key, value = token.split("=", 1)
+            if not key:
+                ctx.metadata["stop"] = True
+                ctx.response = "参数名不能为空。"
+                return ctx
+            values[key] = value
+
+        task = TP.find(name)
+        if task is None:
+            ctx.metadata["stop"] = True
+            ctx.response = "没有名为 %r 的任务包。\n%s" % (name, TP.task_listing())
+            return ctx
+        text, why = TP.render(task, values)
+        if why:
+            ctx.metadata["stop"] = True
+            ctx.response = "任务包 %s 没能展开：%s" % (task.name, why)
+            return ctx
+
+        session_key = session_key_of_ctx(ctx)
+        if task.tools:
+            ctx.tool_allowlist = task.tools
+
+        if task.model:
+            from core import model_configs as _mc
+            inst = _mc.instance_for(task.model, fallback=None, say=True)
+            if inst is None:
+                ctx.metadata["stop"] = True
+                ctx.response = (
+                    "任务包 %s 指定的模型用不了：%s（%s）\n"
+                    "改 %s 的 `model`，或删掉这一行。"
+                    % (task.name, task.model,
+                       _mc.preflight(task.model) or "这条配置今天装不上",
+                       task.path))
+                return ctx
+            ctx.provider = inst
+
+        if task.output_schema:
+            from core import final_output as _fo
+            _fo.set_expected(session_key, task.output_schema, task.retries)
+            try:
+                from bus.registry import note_discovered
+                note_discovered(session_key, ["final_output"])
+            except Exception:                                # noqa: BLE001
+                pass
+
+        ctx.metadata["task_package"] = task.name
+        ctx.user_message = text
+        return ctx
+
+    def _cmd_plugins(self, ctx: StageContext, user_input: str) -> StageContext:
+        """插件包的查看、安装、启用、更新与移除。"""
+        from core import plugin_install as PI
+        rest = user_input[len("/plugins"):].strip()
+        ctx.metadata["stop"] = True
+        usage = ("用法：/plugins（列表）· /plugins preview <git 地址> · "
+                 "/plugins install <git 地址> · /plugins enable <名字> · "
+                 "/plugins disable <名字> · /plugins update <名字> · "
+                 "/plugins remove <名字>")
+
+        if not rest:
+            rows = PI.list_installed()
+            if not rows:
+                ctx.response = ("没有已安装的插件包。先用 "
+                                "/plugins preview <git 地址> 看一个。")
+                return ctx
+            lines = ["已安装的插件包："]
+            for row in rows:
+                state = "启用" if row.get("enabled") else "停用"
+                bits = []
+                for key, label in (("skills", "技能"), ("hooks", "钩子"),
+                                   ("mcp_servers", "MCP"),
+                                   ("agents", "agent"),
+                                   ("commands", "命令")):
+                    values = row.get(key) or []
+                    if values:
+                        bits.append("%s %d" % (label, len(values)))
+                lines.append("- %s [%s]%s" % (
+                    row.get("name", "?"), state,
+                    ("：" + "、".join(bits)) if bits else ""))
+            lines.append("重启后才会装载启用区的技能 / 钩子 / MCP。")
+            ctx.response = "\n".join(lines)
+            return ctx
+
+        parts = rest.split()
+        action = parts[0].lower()
+        arg = parts[1] if len(parts) > 1 else ""
+        ref = parts[2] if len(parts) > 2 else ""
+
+        if action == "preview":
+            if not arg:
+                ctx.response = usage
+                return ctx
+            got = PI.preview(arg, ref)
+            if not got.get("success"):
+                ctx.response = got.get("error", "预览失败。")
+                return ctx
+            ctx.response = _plugin_preview_text(got)
+            PI.discard(got.get("preview_dir") or "")
+            return ctx
+
+        if action == "install":
+            if not arg:
+                ctx.response = usage
+                return ctx
+            got = PI.install(arg, ref, confirm=True)
+            if not got.get("success"):
+                ctx.response = got.get("error", "安装失败。")
+                return ctx
+            ctx.response = ("已安装 %s（停用状态）。用 /plugins enable %s 启用，"
+                            "重启后生效。" % (got.get("name"), got.get("name")))
+            return ctx
+
+        if action == "enable":
+            got = PI.enable(arg)
+        elif action == "disable":
+            got = PI.disable(arg)
+        elif action == "update":
+            got = PI.update(arg)
+        elif action == "remove":
+            got = PI.uninstall(arg, confirm=True)
+        else:
+            ctx.response = usage
+            return ctx
+
+        if not got.get("success"):
+            ctx.response = got.get("error", "操作失败。")
+        else:
+            ctx.response = got.get("note") or "完成。"
+        return ctx
+
     def _cmd_stop(self, ctx: StageContext, user_input: str) -> StageContext:
         # ---- /stop（刹车 1：中断正在跑的那一轮）----
         #
@@ -1096,6 +1333,19 @@ def _validate_input(text: str) -> str | None:
 # /skill 命令处理器
 # ------------------------------------------------------------------
 
+def _plugin_preview_text(info: dict) -> str:
+    lines = ["插件包：%s（提交 %s）" % (
+        info.get("name", "?"), info.get("commit") or "?")]
+    for key, label in (("skills", "技能"), ("hooks", "钩子事件"),
+                       ("mcp_servers", "MCP 服务器"), ("agents", "agent"),
+                       ("commands", "命令")):
+        values = info.get(key) or []
+        lines.append("%s：%s" % (label, "、".join(values) if values else "无"))
+    lines.append("安装会落到停用区；确认无误后运行 "
+                 "/plugins install <地址>，再用 /plugins enable 启用。")
+    return "\n".join(lines)
+
+
 def _handle_mcp_command() -> str:
     """处理 /mcp —— 显示 MCP 服务器状态。"""
     try:
@@ -1150,6 +1400,21 @@ def _handle_mcp_command() -> str:
         for name, server in mgr._external_servers.items():
             tools = len(server._tools) if hasattr(server, "_tools") else 0
             lines.append(trf("   {name}: {tools} 个工具", name, tools))
+
+    # 最近的通知只报数量，逐条内容留给诊断日志。
+    try:
+        from mcpx.notifications import recent
+        rows = recent(limit=100)
+        if rows:
+            counts: dict = {}
+            for row in rows:
+                kind = str(row.get("kind") or "?")
+                counts[kind] = counts.get(kind, 0) + 1
+            summary = "、".join("%s %d" % (k, counts[k])
+                                for k in sorted(counts))
+            lines.append(trf("\n🔔 最近通知: {summary}", summary))
+    except Exception:                                           # noqa: BLE001
+        pass
 
     lines.append(trf("\n💡 添加外部 MCP: 编辑 data/mcp_servers.json 后重启框架"))
     return "\n".join(lines)
@@ -2229,6 +2494,14 @@ class _CommandSpec:
 #:   实现"唯一的诚实出口（`_COMMAND_UNIMPLEMENTED` 从它推导）。
 _COMMANDS: tuple = (
     _CommandSpec("/mcp", "管理 MCP 服务器", "_cmd_mcp", MATCH_PREFIX),
+    _CommandSpec("/prompts", "列出外部 MCP 服务器提供的提示词",
+                 "_cmd_prompts", MATCH_BOTH),
+    _CommandSpec("/prompt", "取用一条 MCP 提示词", "_cmd_prompt",
+                 MATCH_BOTH, CMD_REWRITE),
+    _CommandSpec("/task", "运行一个任务包", "_cmd_task",
+                 MATCH_PREFIX, CMD_REWRITE),
+    _CommandSpec("/plugins", "查看 / 安装 / 启用 / 更新插件包", "_cmd_plugins",
+                 MATCH_PREFIX),
     _CommandSpec("/stop", "停止当前这一轮", "_cmd_stop"),
     _CommandSpec("/clear", "清空当前上下文，开始新对话", "_cmd_clear"),
     _CommandSpec("/compact", "压缩对话记录，释放上下文空间", "_cmd_compact"),

@@ -110,8 +110,8 @@ def binary_path() -> Path:
 
 #: 单个文件的上限（与我们旧的 `_MAX_GREP_FILE_BYTES` 对齐；调用方传进来）。
 def build_args(pattern: str, root, *, glob: str = "", context: int = 0,
-               include_ignored: bool = False, skip_dirs=(), max_file_bytes=0,
-               max_line_chars=0) -> list:
+               include_ignored: bool = False, multiline: bool = False,
+               skip_dirs=(), max_file_bytes=0, max_line_chars=0) -> list:
     """拼 argv（不含二进制本身）。
 
     *skip_dirs* 是 `-g '!<dir>/**'` 的排除名单 —— 调用方从
@@ -147,6 +147,10 @@ def build_args(pattern: str, root, *, glob: str = "", context: int = 0,
             if d:
                 #: 两种写法都要：`!/x/` 管"任意深度"，`!x/**` 管"就是根上那层"。
                 args += ["-g", "!**/%s/**" % d, "-g", "!%s/**" % d]
+    if multiline:
+        # `-U` 让正则跨行；`.` 是否跨行仍由写法决定（`(?s)` 才跨），
+        #   这样"跨行搜索"不会顺手改掉 `.` 的语义。
+        args.append("-U")
     if context and int(context) > 0:
         args += ["-C", str(int(context))]
     if glob:

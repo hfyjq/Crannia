@@ -84,6 +84,8 @@ def _create_openai_compat(
         ),
         # 价格表按 `(provider, model)` 查。
         "provider_name": name,
+        # 单次请求超时（秒）。配置里没有时沿用历史值 120。
+        "request_timeout": model_cfg.get("request_timeout", 120.0),
     }
 
     # Optional multi-key pool

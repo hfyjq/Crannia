@@ -48,6 +48,10 @@ def _slug() -> str:
 
 def create(workspace) -> dict:
     """从一个 git 仓库开一个隔离工作树。返回 `{success, repo, path, branch, slug}`。"""
+    # 先转绝对路径：`run_quiet` 自己会进到 cwd 里再跑，而 `git -C <相对路径>`
+    # 是从那个 cwd 起算的 —— 传 `workspace` 会得到 "cannot change to"。
+    # 默认工作区在不少机器上正是相对路径（`./workspace`）。
+    workspace = Path(str(workspace)).expanduser().resolve()
     rc, root = _git(["rev-parse", "--show-toplevel"], workspace)
     if rc != 0 or not root:
         return {

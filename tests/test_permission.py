@@ -318,7 +318,7 @@ def test_only_the_framework_may_take_over_a_name():
 
     这条保护的是测试的"注入替身"那套既有用法（`test_chunk_tools_guard`
     拿桩替 `parse_csv` · `test_subagent` 替 `run_command` · `test_content_sanitizer`
-    替 `get_workbook_metadata` …，8 个文件）。
+    替 `memory_search` …，8 个文件）。
     威胁模型是「外来登记不许顶掉任何东西」—— 把"框架也能被拒"写进去，
     等于为一个不存在的攻击面把一套既有测试全打断。
     """
@@ -493,23 +493,29 @@ _UNDECLARED_BASELINE = (0, 0, 0)
 #: 就是一次真闸改动，而它不会有任何东西红。
 #:要动它，必须先动这份基线，而那是一次看得见的、单独的动作。
 _READ_SET_BASELINE = frozenset({
-    # netops / ssh（）：从出生起就只有读操作 -
-    #   net_ifaces / net_routes（读本机状态）、net_dns / net_ports
+    # netops / ssh：从出生起就只有读操作 -
+    #   net_local（读本机状态）、net_dns / net_ports
     #   （发查询/建连接，不写任何东西）、net_http_probe（只读 GET）、
     #   ssh_probe（只建 TCP、读 banner，不认证）。
     #   ssh_exec / ssh_upload / ssh_download 一个都不在这张表里（write）。
-    "net_ifaces", "net_routes", "net_dns", "net_ports", "net_http_probe",
+    "net_local", "net_dns", "net_ports", "net_http_probe",
     "ssh_probe",
-    # GitHub 原生的读工具（只读、可并发、可进只读子 agent）——
-    #   这是一次看得见的决定：它们只发 GET、不发写请求。
-    "github_whoami", "github_get_file", "github_search_code",
-    "github_list_issues", "github_get_issue", "github_list_pulls",
-    "github_get_pull", "github_list_commits",
-    "detect_platform", "extract_document_structure", "get_all_comments",
-    "get_comments_by_author", "get_comments_for_paragraph", "get_design_context",
-    "get_document_info", "get_document_outline", "get_document_text", "get_email",
-    "get_merged_cells", "get_workbook_metadata", "glob", "grep",
-    "history_search", "list_available_documents", "list_folders",
+    # GitHub 原生的读入口（只读、可并发、可进只读子 agent）——
+    #   它只发 GET、不发写请求；写走 github_create。
+    "github_read",
+    # 本地 git 的读侧：只跑 status/diff/log/show/blame，不改仓库
+    "git_read",
+    # 外部 MCP 资源读取：只取内容，不调用服务器上的工具、不改任何状态
+    "mcp_resource",
+    # HTML 预览截图：读一个本地 HTML、在壳的离屏窗口里渲染、回一张图。
+    #   一个字节都不写（图片落盘是框架的附件管道，不是这个工具写的）。
+    #   进 `read` 的两个真后果是有意的：可并发、可进只读子 agent。
+    "render_html",
+    "detect_platform", "extract_document_structure",
+    "get_design_context",
+    "get_document_text", "get_email",
+    "glob", "grep",
+    "history_search", "list_folders",
     "list_supported_platforms", "list_workspace_files", "memory_read", "memory_search",
     "parse_csv", "parse_docx", "parse_pdf", "parse_pptx",
     "parse_txt", "parse_xlsx", "pdf_info", "read_excel_data", "read_file",
@@ -521,7 +527,7 @@ _READ_SET_BASELINE = frozenset({
     # 新加的三件读工具 —— 不是"把现成的提成 read"，
     #   而是从出生起就只有读操作（画像走 iter_rows、定位只扫、批注只读注释）。
     #   按本测试自己的规矩，这要动基线，那是一次单独看得见的动作（就是这一笔）。
-    "profile_excel_data", "find_excel_value", "get_excel_comments",
+    "profile_excel_data", "find_excel_value",
     # 又两件新读工具 —— 判据与上面那三条逐字相同：
     #   不是"把现成的提成 read"，而是从出生起就只有读操作
     #   （`extract_pptx_identity` 只 `Presentation(...)` 之后读 XML 与 run 属性、

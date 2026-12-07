@@ -1,12 +1,15 @@
-const { app, BrowserWindow, Menu, Tray, shell, ipcMain, protocol, dialog, screen, net, nativeTheme, clipboard, Notification } = require("electron");
+const { app, BrowserWindow, Menu, Tray, shell, ipcMain, protocol, dialog, screen, net, nativeTheme, clipboard, Notification, powerSaveBlocker, session } = require("electron");
 const { spawn } = require("node:child_process");
 const http = require("node:http");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 // 后端子进程的生命周期。不 import electron ——
 // 只接收"像 child 的对象"与"能查状态的函数"，因此可以在真实子进程上单独测试。
 const life = require("./backend-lifecycle.cjs");
+// 本机回环的「渲染截图」端点（纯 Node；渲染那半在本文件里注入）。
+const { createRenderServer } = require("./render-server.cjs");
 // 壳自带的静态投递 + 到后端的请求转发。不 import electron ——
 // 因此可以用纯 Node 单独运行与测试。
 const { serveWebDocument, forwardWebRequest } = require("./web-document.cjs");
@@ -19,6 +22,9 @@ const gone = require("./renderer-gone.cjs");
 // 换装脚本的生成与安装目录判据。不 import electron —— 纯函数，node 直接测。
 // 现场：路径含空格时 `$Dir` 被截断，装到了盘根，还触发 NSIS 按路径前缀误杀。
 const updateApply = require("./update-apply.cjs");
+// 版本化 payload 的指针（`resources/current.json`）。不 import electron ——
+// 纯 Node，`tests/test_payload_pointer.py` 用真 node 直接跑。
+const payloadPointer = require("./payload-pointer.cjs");
 
 //: 图标按平台选格式：Windows 读 `.ico`，Linux/macOS 读 `.png`
 //:   （Electron 在非 Windows 上不保证解码 `.ico`；托盘在 Linux 上尤其只认 PNG）。
@@ -33,6 +39,8 @@ const APP_ICON = path.join(__dirname, "../../" +
 app.setAppUserModelId("com.crannia.desktop");
 
 let mainWindow; let tray; let quitting = false; let backend;
+//: 托盘「重启」的确认框正在问 —— 连点两下不叠两个框（同 `quitAsking` 那条）。
+let restartAsking = false;
 let backendStopped = false;  // 子进程收过尾了（`will-quit` 只许走一次）
 let quitChecked = false;     // "现在退会打断什么"问过了（`before-quit` 只许走一次）
 let quitAsking = false;      // 那个确认框正开着（再按一次「退出」= 直接走）
@@ -101,6 +109,27 @@ function isAppOwnedPath(pathname) {
   return _APP_OWNED.has(pathname) || pathname.startsWith("/assets/");
 }
 
+/** 前端产物的根目录。两处必须对得上 `electron-builder.config.mjs`：
+ *
+ *  安装版 = `resources/app/ui` —— 与 Python 代码同一个 `app` 目录，
+ *    所以代码包整棵换 `app` 的时候 UI 跟着换（2026-11-29 起 UI 不再进 asar；
+ *    理由：`shell_sig` 拿 asar 算，UI 在 asar 里就每版都让"只改界面"退成全量）。
+ *  开发树 = `apps/desktop/dist`（`npm run build` 的输出，`electron .` 读它）。
+ *
+ *  判据用"文件在不在"，不是 `app.isPackaged` —— 开发时 Electron 的
+ *  `process.resourcesPath` 指向它自己的目录，那里当然没有 `app/ui`；
+ *  用 `app.isPackaged` 也能分，但"装好的包里真有那份 UI"是更强的判据。
+ */
+function uiRoot() {
+  //: UI 在代码根里（`resources/app/ui` 或 `payload/<版本>/app/ui`）——
+  //:   跟着 `backendRoot()` 走，代码包换版本时 UI 自动跟着换。
+  try {
+    const packed = path.join(backendRoot(), "ui");
+    if (fs.existsSync(path.join(packed, "index.html"))) return packed;
+  } catch (_) { /* 普通 node 下 `backendRoot()` 可能不可用 —— 退回开发树 */ }
+  return path.join(__dirname, "dist");
+}
+
 /** 两个 hostname 的分工。
  *
  *     crannia-app://shell/*   → 壳自己的页面（启动小窗）—— 永不经过后端
@@ -124,7 +153,7 @@ function handleProtocolRequest(request) {
   // 接管横幅是壳自己的页面（同样的 `__dirname`，同样的"不经后端"）。
   if (url.hostname === "overlay") return serveWebDocument(request, __dirname);
   if (url.hostname === "app") {
-    if (isAppOwnedPath(url.pathname)) return serveWebDocument(request, path.join(__dirname, "dist"));
+    if (isAppOwnedPath(url.pathname)) return serveWebDocument(request, uiRoot());
     // 后端还没起来，503，不是 404。
     //    404 说的是"这个地址不存在"—— 那是一句假话，它会把排查推到
     //    "路径写错了"那个方向；503 说的是"我现在没法伺候你"，而那正是此刻的事实。
@@ -144,17 +173,14 @@ function handleProtocolRequest(request) {
 //: 后端子进程的有界诊断缓冲（64KB，留尾部）。
 const backendDiag = life.createDiagnostics();
 
-//: 小窗尺寸 —— 必须与 `splash.html` 里那几个变量一致：
-//:   `SPLASH_W` = `--win-w`；`SPLASH_H` = `--win-h` − 2 × `--cut`。
+//: 小窗尺寸 —— 必须与 `splash.html` 的 `--win-w` / `--win-h` 一致。
 //: 两处写同一个数是有意的（那个页面在浏览器里也要能独立打开），
 //: 但谁改谁得改两处：症状是"窗口比画布大一圈、内容被切/多一条空白"。
-const SPLASH_W = 688, SPLASH_H = 330;   // 内容 386 - 上下各裁 28
-//: 上下各裁多少（与 CSS 的 `--cut` 同一个数）。
-const SPLASH_CUT = 28;
+const SPLASH_W = 420, SPLASH_H = 272;
 //: 圆角半径（与 CSS 的 `border-radius` 同一个数）。
 //:   Windows 上还会按它把窗口本身裁成圆角（`setShape`）——
 //:   判据：透明合成在远控/部分显卡驱动下会渲染成白底，那时 CSS 圆角
-//:   叠在同色底上"看不见"（用户 2026-11-28 真机反馈）。
+//:   叠在同色底上"看不见"（2026-11-28 真机反馈）。
 const SPLASH_RADIUS = 28;
 
 /** 圆角矩形的窗口区域（`setShape` 只吃 rect 列表，所以按行铺）。
@@ -217,6 +243,10 @@ else {
         if (pend && applyPendingUpdate(pend)) return;
       }
     }
+    //: 渲染端点必须在 `startBackend()` 之前起来 —— 它的地址与令牌要随 env
+    //:   进后端进程（`render_html` 工具那条通道）。起不来不影响启动：
+    //:   工具会如实说"只在桌面版可用"。
+    await startRenderServer();
     try {
       //: 一个数据根只许一个后端：先看端点文件，活着就接上，不 spawn。
       //:   TUI 先起、GUI 后开是正常形态（两套安装共享数据与服务）；版本不一致时这里抛错。
@@ -450,8 +480,23 @@ function bridgeRenderer(win, tag) {
  *    `tests/test_desktop_package.py` 钉着它们。
  */
 function backendRoot() {
-  if (app.isPackaged) return path.join(process.resourcesPath, "app");
-  return path.resolve(__dirname, "../..");
+  if (!app.isPackaged) return path.resolve(__dirname, "../..");
+  //: 指针优先（`resources/current.json` -> `payload/<版本>/app`）；
+  //:   还没有指针（老安装，或者迁移在下面失败）就退回 `resources/app`。
+  return payloadPointer.appRoot(process.resourcesPath)
+    || path.join(process.resourcesPath, "app");
+}
+
+//: 老布局（`resources/app`）迁成 `payload/<版本>/app` —— 只做一次。
+//:   必须发生在任何 `backendRoot()` 使用者之前（下面 `QUOTES_FILE` 就是用它拼的）。
+//:   迁移只是一次 `rename`（同一文件系统内瞬间完成），失败就继续用老布局。
+if (app.isPackaged) {
+  try {
+    payloadPointer.migrateLegacy(process.resourcesPath, app.getVersion());
+  } catch (e) {
+    console.warn("[payload] 迁移失败（继续用老布局）："
+      + (e && e.message ? e.message : e));
+  }
 }
 
 /** 数据根 —— 与 `core/paths.py::data_root()` 同一套判据。
@@ -588,10 +633,13 @@ function logUpdate(line) {
   } catch (e) { /* 写不了日志不拦更新 */ }
 }
 
-/** 下好、解到 `<resources>/app.new` 的代码包（后端写的 `pending_codepack.json`）。
+/** 下好的代码包（后端写的 `pending_codepack.json`）。
  *
- *  四条都成立才认：文件读得出 · 新树里有 `core/version.py` ·
- *  版本比当前新 · 三个目录路径都在。
+ *  格式 2：`payload_dir` = `<resources>/payload/<版本>`（版本化 payload + 指针）；
+ *  格式 1：`new_dir` / `app_dir` / `backup_dir` 那一套（老客户端留下的标记）。
+ *  两种都要求：标记读得出 · 树里有 `core/version.py` · 版本比当前 payload 新。
+ *  比的是 payload 版本而不是壳的 `app.getVersion()` —— 同一个壳上可以连续打
+ *  代码包（1.2.0 壳 + 1.2.1/1.2.2 payload），拿壳版本比会把第二个包判死。
  */
 function codePackMarker() {
   const file = path.join(dataRoot(), "data", "updates", "pending_codepack.json");
@@ -599,13 +647,31 @@ function codePackMarker() {
     const raw = JSON.parse(fs.readFileSync(file, "utf8"));
     if (!raw || raw.kind !== "codepack") return null;
     const version = String(raw.version || "").trim();
+    if (!version) return null;
+    const current = payloadPointer.currentVersion(process.resourcesPath)
+      || app.getVersion();
+    if (!versionIsNewer(version, current)) return null;
+
+    if (Number(raw.format || 0) >= 2) {
+      const payloadDir = String(raw.payload_dir || "").trim();
+      if (!payloadDir) return null;
+      const abs = path.resolve(payloadDir);
+      const base = path.join(process.resourcesPath, "payload") + path.sep;
+      if (!abs.toLowerCase().startsWith(base.toLowerCase())) {
+        logUpdate("code pack marker rejected: payload_dir is not under resources/payload");
+        return null;
+      }
+      if (!fs.existsSync(path.join(abs, "app", "core", "version.py"))) return null;
+      return { format: 2, marker: file, version, payloadDir: abs };
+    }
+
+    // 格式 1：三个目录都必须是 `<安装目录>\resources` 的直接子目录 ——
+    //   它们随后会被 `rmSync(recursive)` / `renameSync` 动到，判据必须比
+    //   "字符串可信"更硬（同族：那次把应用装进盘根的事故）。
     const newDir = String(raw.new_dir || "").trim();
     const appDir = String(raw.app_dir || "").trim();
     const backupDir = String(raw.backup_dir || "").trim();
-    if (!version || !newDir || !appDir || !backupDir) return null;
-    //: 三个目录都必须是 `<安装目录>\resources` 的直接子目录 ——
-    //:   它们随后会被 `rmSync(recursive)` / `renameSync` 动到，判据必须比
-    //:   "字符串可信"更硬（同族：那次把应用装进盘根的事故）。
+    if (!newDir || !appDir || !backupDir) return null;
     for (const [name, val] of [["new_dir", newDir], ["app_dir", appDir],
                                ["backup_dir", backupDir]]) {
       if (!isDirectChildOfResources(val)) {
@@ -614,8 +680,7 @@ function codePackMarker() {
       }
     }
     if (!fs.existsSync(path.join(newDir, "core", "version.py"))) return null;
-    if (!versionIsNewer(version, app.getVersion())) return null;
-    return { marker: file, version, newDir, appDir, backupDir };
+    return { format: 1, marker: file, version, newDir, appDir, backupDir };
   } catch (e) {
     return null;
   }
@@ -632,13 +697,45 @@ function isDirectChildOfResources(p) {
   }
 }
 
-/** 换目录：`app` -> `app.old`，`app.new` -> `app`。
+/** 落地代码包。
+ *
+ *  格式 2：改 `current.json` 指针（版本化 payload，推荐路径）。
+ *  格式 1：`app` -> `app.old`，`app.new` -> `app`（老标记的兼容路径）。
  *
  *  必须发生在任何 Python 进程启动之前（运行中的进程持有 .pyc/句柄，
  *    原地覆盖会失败，这正是 NSIS 要"退出再装"的原因）。
  *  失败时尽力把 `app` 挪回来，并记日志；返回 `null` = 没换。
  */
 function applyCodePack(cp) {
+  if (cp.format === 2) {
+    const cur = payloadPointer.readPointer(process.resourcesPath);
+    //: 先把"这一版还没确认"落盘，再改指针（2026-12-08 审查 P1）。
+    //:   改指针是原子的，但确认发生在后端起完之后；两步之间被强杀的话，
+    //:   内存里的标记就没了。状态写不出来就不换 —— 宁可这次不更新。
+    try {
+      fs.mkdirSync(path.dirname(applyStateFile()), { recursive: true });
+      fs.writeFileSync(applyStateFile(), JSON.stringify({
+        format: 2,
+        version: cp.version,
+        previous: cur ? cur.version : null,
+        at: Date.now(),
+      }), "utf8");
+    } catch (e) {
+      logUpdate(`code pack state write failed: ${e && e.message ? e.message : e}`);
+      return null;
+    }
+    try {
+      payloadPointer.switchTo(process.resourcesPath, cp.version,
+                              cur ? cur.version : null);
+      try { fs.unlinkSync(cp.marker); } catch (e) { /* 清不掉也别拦住启动 */ }
+      logUpdate(`code pack v${cp.version} pointer switched (previous: ${cur ? cur.version : "none"})`);
+      return { ...cp, swapped: true, previousVersion: cur ? cur.version : null };
+    } catch (e) {
+      try { fs.unlinkSync(applyStateFile()); } catch (_) { /* 没换成，状态也别留 */ }
+      logUpdate(`code pack pointer switch failed: ${e && e.message ? e.message : e}`);
+      return null;
+    }
+  }
   try {
     if (fs.existsSync(cp.backupDir)) {
       fs.rmSync(cp.backupDir, { recursive: true, force: true });
@@ -671,6 +768,16 @@ function applyCodePack(cp) {
 
 /** 后端真的起来了 -> 删备份、清状态。"成功"的判据是启动这一步过了。 */
 function finalizeCodePack(applied) {
+  if (applied.format === 2) {
+    //: 只留"当前 + 上一个"；更老的版本和残留的 `tmp-*` 一起清掉。
+    const removed = payloadPointer.prunePayloads(
+      process.resourcesPath,
+      [applied.version, applied.previousVersion].filter(Boolean));
+    if (removed.length) logUpdate(`payload pruned: ${removed.join(", ")}`);
+    try { fs.unlinkSync(applyStateFile()); } catch (e) { /* 同上 */ }
+    logUpdate(`code pack v${applied.version} started ok`);
+    return;
+  }
   try { fs.rmSync(applied.backupDir, { recursive: true, force: true }); } catch (e) { /* 下次启动再清 */ }
   try { fs.unlinkSync(applyStateFile()); } catch (e) { /* 同上 */ }
   logUpdate(`code pack v${applied.version} started ok`);
@@ -678,6 +785,20 @@ function finalizeCodePack(applied) {
 
 /** 新树起不来 -> 反向 rename 回滚（坏树留着供人工看，不删）。 */
 function rollbackCodePack(applied) {
+  if (applied.format === 2) {
+    try {
+      const back = payloadPointer.rollback(process.resourcesPath);
+      if (!back) return false;
+      //: 回滚成功 = 这次更新已经了结，别把「未确认」状态留给下次启动
+      //:   （下次会按 clear 分支清掉，但晚一步不如当场清）。
+      try { fs.unlinkSync(applyStateFile()); } catch (e) { /* 下次再清 */ }
+      logUpdate(`code pack v${applied.version} rolled back -> ${back.version}`);
+      return true;
+    } catch (e) {
+      logUpdate(`code pack rollback failed: ${e && e.message ? e.message : e}`);
+      return false;
+    }
+  }
   try {
     if (!fs.existsSync(applied.backupDir)) return false;
     const failedDir = applied.appDir + ".failed";
@@ -697,6 +818,25 @@ function rollbackCodePack(applied) {
 function recoverInterruptedSwap() {
   let st = null;
   try { st = JSON.parse(fs.readFileSync(applyStateFile(), "utf8")); } catch (e) { return; }
+  //: 版本化 payload：状态文件 = 「这一版换了但还没确认」。
+  //:   指针还停在那次换上的版本，说明上次死在确认之前 —— 回滚到 previous。
+  const action = updateApply.unconfirmedCodePackAction(
+    st, payloadPointer.readPointer(process.resourcesPath));
+  if (action === "rollback") {
+    const back = payloadPointer.rollback(process.resourcesPath);
+    logUpdate(back
+      ? `unconfirmed code pack v${st.version} rolled back -> ${back.version}`
+      : `unconfirmed code pack v${st.version}: rollback failed`);
+    try { fs.unlinkSync(applyStateFile()); } catch (e) { /* 下次再清 */ }
+    return;
+  }
+  if (action === "clear") {
+    //: 指针已经不在那次换上的版本上了（用户手动换过 / 树没了）——
+    //:   这条状态没有意义了，清掉，别让它永远卡在"未确认"。
+    logUpdate(`unconfirmed code pack state cleared (v${st.version})`);
+    try { fs.unlinkSync(applyStateFile()); } catch (e) { /* 下次再清 */ }
+    return;
+  }
   const appDir = String((st && st.app_dir) || "");
   const backup = String((st && st.backup_dir) || "");
   if (!appDir || !backup) return;
@@ -818,61 +958,8 @@ function applyPendingUpdate(p) {
   return true;
 }
 
-//: 随机句的文件 —— 桌面壳的内容，跟着版本走。
-//: 路径相对后端根：开发时是仓库根，打包后是 `resources/app`。
-//: 打包白名单里必须有这一条（`electron-builder.config.mjs` 的 `BACKEND_TREE`），
-//: 否则它在包里静默不存在。
-const QUOTES_FILE = path.join(backendRoot(), "apps", "desktop", "quotes.txt");
-
-/** 解析 `quotes.txt`。
- *
- *  格式（"怎么写"写在文件自己头上，那边才是用户看的地方）：
- *  块之间空行隔开，块里 `orig:` / `zh:` / `by:` 三行，顺序随意，`#` 是注释。
- *
- *  键名是 `orig` 不是 `en`：原文可能是俄文、日文、中文
- *，叫 `en` 就是说谎。`orig` = 原文（任何语言）。
- *  `zh` 可省：原文本身就是中文的那几条，写了就是同一句话显示两遍。
- *
- *  坏块只跳过、不作废整个文件，而且要出声（`[quotes] 跳过第 N 块`）：
- *  用户会自己往里加句子，写漏一个字段是常态；静默丢掉那一条，
- *  只会看到"我加的句子怎么不出现"，而终端里一个字都没有。
- *  这里的解析故意极简（只切 `键:值`），不认引号、不认续行 ——
- *  多一条规则就多一种"用户以为能写、其实写不出"的形状。
- */
-function parseQuotes(text) {
-  const out = [];
-  const blocks = String(text).replace(/\r\n/g, "\n").split(/\n\s*\n/);
-  blocks.forEach((raw, bi) => {
-    const lines = raw.split("\n").map((l) => l.trim())
-      .filter((l) => l && !l.startsWith("#"));
-    if (!lines.length) return;                       // 纯注释块，正常
-    const q = {};
-    for (const line of lines) {
-      const m = line.match(/^([A-Za-z]+)\s*[:：]\s*(.+)$/);
-      if (!m) continue;
-      q[m[1].toLowerCase()] = m[2].trim();
-    }
-    if (q.orig && q.by) out.push({ orig: q.orig, zh: q.zh || "", by: q.by });
-    else console.warn(`[quotes] 跳过第 ${bi + 1} 块（缺 orig / by）：`
-      + JSON.stringify(q).slice(0, 120));
-  });
-  return out;
-}
-
-function readQuotes() {
-  try {
-    return parseQuotes(fs.readFileSync(QUOTES_FILE, "utf8"));
-  } catch (e) {
-    // 读不到不是启动失败 —— 那只是一句话显示不出来，不该拦着用户用应用。
-    console.warn(`[quotes] 读不到 ${QUOTES_FILE}（${e.code || e.message}）`
-      + " —— 小窗会用内置的那两句");
-    return [];
-  }
-}
-
 //: 界面语言（`data/settings.json` 的 `interface_language`）。
-//: 只用来决定启动小窗那句引文要不要带中文译文 —— 非中文用户看中文译文
-//:   是纯噪声，所以不翻译、只留原文。
+//: 只用来决定启动小窗那几句状态字用哪种语言。
 //: 读不到 / 坏 JSON / 没这个键，按中文（源码语言，也是默认值）。
 //:   这里不上抛：小窗早于后端起来，为了一个字号问题拦着启动不值得。
 //: 走查询串给小窗（`?lang=…`），不走 IPC —— 它是首屏就要用的值，
@@ -1220,14 +1307,6 @@ ipcMain.on("splash:boot", (event, tag) => {
   if (rejectForeign(event, splash, ["shell"], "splash:boot")) return;
   console.log(`[splash] boot: ${tag}`);
 });
-//: 小窗来取随机句（拉，不是推 —— 页面自己决定什么时候要，主进程不必知道它加载到哪了）。
-ipcMain.handle("splash:quotes", (event) => {
-  // 拒的那一支返回空数组（不是抛）：调用方本来就备着"读不到"这条路
-  //    （`splash.html` 有内置的兜底两句），抛出去只会把一次越权变成启动时的一屏报错。
-  if (rejectForeign(event, splash, ["shell"], "splash:quotes")) return [];
-  return readQuotes();
-});
-
 // 接管横幅
 //
 // 接管后屏幕顶层渲染一个横幅「操作接管-esc退出」。
@@ -1337,6 +1416,113 @@ ipcMain.on("takeover:overlay", (event, on) => {
   setTakeoverOverlay(!!on);
 });
 
+//: 「保持运行」—— 设置页那个开关（值存在服务端，前端读到后同步到这里）。
+//:   `prevent-app-suspension` 防的是系统睡眠，不阻止屏幕熄灭 ——
+//:   用户要的是"电脑别睡着"，不是"屏幕别黑"。
+//:   `id` 留在主进程：前端重复发同一个值不会叠出第二个 blocker。
+let keepAwakeId = 0;
+ipcMain.on("power:keep-awake", (event, on) => {
+  if (rejectForeign(event, mainWindow, ["app"], "power:keep-awake")) return;
+  const want = on === true;
+  try {
+    if (want) {
+      if (!keepAwakeId || !powerSaveBlocker.isStarted(keepAwakeId)) {
+        keepAwakeId = powerSaveBlocker.start("prevent-app-suspension");
+      }
+    } else if (keepAwakeId) {
+      if (powerSaveBlocker.isStarted(keepAwakeId)) powerSaveBlocker.stop(keepAwakeId);
+      keepAwakeId = 0;
+    }
+    console.log(`[power] keep-awake ${want ? "on" : "off"}`);
+  } catch (err) {
+    console.warn(`[power] keep-awake failed: ${err && err.message ? err.message : err}`);
+  }
+});
+
+// ── 右栏「终端」 ──────────────────────────────────────────────────────
+// 用户在面板里自己敲命令的地方 —— 与 agent 的工具/审批链无关：
+//   它不经过 `run_command`，模型也看不到它（等同于用户另开一个 PowerShell）。
+// 用 `child_process` + 管道，不引原生依赖（`node-pty`）：
+//   代价是拿不到真 TTY —— 没有 Tab 补全 / ANSI 彩色 / 全屏交互程序；
+//   换来的是零打包负担。同一进程里 `cd` 与环境变量是保留的。
+let termProc = null;
+
+function termSend(chunk) {
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("terminal:data", String(chunk));
+    }
+  } catch { /* 窗口没了就算了 —— 数据没有别的去处 */ }
+}
+
+function stopTerminal() {
+  const proc = termProc;
+  termProc = null;
+  if (!proc) return;
+  try { proc.stdin.end(); } catch { /* 已关 */ }
+  try { proc.kill(); } catch { /* 已退 */ }
+}
+
+/** 本机渲染端点的收尾（它只为本机工具活着）。 */
+function stopRenderServer() {
+  try { if (renderServer) renderServer.close(); } catch { /* 已关 */ }
+  renderServer = null;
+}
+
+function startTerminal() {
+  if (termProc && termProc.exitCode === null && !termProc.killed) {
+    return { ok: true, reused: true };
+  }
+  const isWin = process.platform === "win32";
+  const cmd = isWin ? "powershell.exe" : (process.env.SHELL || "/bin/bash");
+  const args = isWin
+    ? ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"]
+    : ["-s"];
+  let cwd = "";
+  try { cwd = app.getPath("home"); } catch { cwd = process.cwd(); }
+  let proc;
+  try {
+    proc = spawn(cmd, args, { cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+  termProc = proc;
+  // Windows PowerShell 在管道里默认按控制台代码页写字节（中文会乱码）——
+  //   先让它改成 UTF-8，下面统一按 UTF-8 解码。
+  if (isWin) {
+    try {
+      proc.stdin.write("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8\r\n");
+    } catch { /* 没起来 */ }
+  }
+  proc.stdout.on("data", (d) => termSend(d.toString("utf8")));
+  proc.stderr.on("data", (d) => termSend(d.toString("utf8")));
+  proc.on("error", (err) => {
+    termSend(`\n[shell error] ${(err && err.message) || err}\n`);
+    if (termProc === proc) termProc = null;
+  });
+  proc.on("exit", (code) => {
+    termSend(`\n[shell exited ${code == null ? "" : code}]\n`);
+    if (termProc === proc) termProc = null;
+  });
+  return { ok: true, reused: false, shell: isWin ? "PowerShell" : cmd, cwd };
+}
+
+ipcMain.handle("terminal:start", (event) => {
+  if (rejectForeign(event, mainWindow, ["app"], "terminal:start")) {
+    return { ok: false, error: "forbidden" };
+  }
+  return startTerminal();
+});
+ipcMain.on("terminal:input", (event, text) => {
+  if (rejectForeign(event, mainWindow, ["app"], "terminal:input")) return;
+  if (!termProc) return;
+  try { termProc.stdin.write(String(text == null ? "" : text)); } catch { /* 已关 */ }
+});
+ipcMain.on("terminal:stop", (event) => {
+  if (rejectForeign(event, mainWindow, ["app"], "terminal:stop")) return;
+  stopTerminal();
+});
+
 //: 横幅上的「退出」按钮 —— 与前端那个按钮走同一个后端端点（不另开一套语义）。
 ipcMain.on("takeover:stop", (event) => {
   if (rejectForeign(event, takeoverOverlay, ["overlay"], "takeover:stop")) return;
@@ -1379,7 +1565,7 @@ ipcMain.handle("dialog:pick-skill-dir", async (event) => {
   }
 });
 
-// 任务完成 / 有待回答时的系统通知（用户 2026-11-26 定）。
+// 任务完成 / 有待回答时的系统通知（2026-11-26 起）。
 //   判据：主窗在前台就不弹 —— 只要在窗口上，在不在活跃对话都无关。
 //   文案由渲染进程按 i18n 给（主进程没有界面语言上下文，写死会中英混杂）；
 //   缺文案就不弹（宁可没有，也不要弹一条半截的）。
@@ -1547,6 +1733,191 @@ function venvPath() {
   return process.platform === "win32" ? "python" : "python3";
 }
 
+// ── 渲染截图（HTML 预览）─────────────────────────────────────────────
+// 给 Python 侧 `render_html` 工具用：壳里开一个隐藏的 Chromium 窗口把本地
+// HTML/CSS 真渲染一遍，截图 + 控制台报错一起回给 agent。
+//
+// 口径（与工具描述一致）：
+//   · 只接受本地文件 / 内联 HTML，不接受任意 URL（`will-navigate` 也拦远程跳转）；
+//   · 隐藏窗口 + 独立 partition（不带应用的 cookie / 缓存）；
+//   · 一次只渲染一个（串行）—— `webRequest.onErrorOccurred` 是每条 session 一个
+//     监听器，并发会互相覆盖。
+let renderServer = null;
+let renderUrl = "";
+let renderToken = "";
+let renderChain = Promise.resolve();
+let renderFailed = null;
+
+const RENDER_PARTITION = "render-preview";
+
+function _clampInt(v, lo, hi, dflt) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return dflt;
+  return Math.min(hi, Math.max(lo, Math.round(n)));
+}
+
+function _ensureRenderHooks() {
+  try {
+    session.fromPartition(RENDER_PARTITION).webRequest.onErrorOccurred((details) => {
+      if (renderFailed && renderFailed.length < 30) {
+        renderFailed.push({
+          url: String((details && details.url) || "").slice(0, 300),
+          error: String((details && details.error) || ""),
+        });
+      }
+    });
+  } catch (err) {
+    console.warn(`[render] session hook failed: ${err && err.message ? err.message : err}`);
+  }
+}
+
+async function _renderOnce(payload) {
+  const width = _clampInt(payload.width, 320, 2560, 1280);
+  const height = _clampInt(payload.height, 240, 4000, 800);
+  const waitMs = _clampInt(payload.wait_ms, 0, 5000, 300);
+  const fullPage = payload.full_page !== false;
+  const filePath = typeof payload.path === "string" ? payload.path.trim() : "";
+  const html = typeof payload.html === "string" ? payload.html : "";
+  if (!filePath && !html) throw new Error("需要 path 或 html");
+  if (filePath && html) throw new Error("path 与 html 只能给一个");
+  if (filePath) {
+    let st = null;
+    try { st = fs.statSync(filePath); } catch { st = null; }
+    if (!st || !st.isFile()) throw new Error(`文件不存在：${filePath}`);
+    if (st.size > 4 * 1024 * 1024) throw new Error("文件超过 4 MiB");
+    if (!/\.(html?|xhtml|svg)$/i.test(filePath)) {
+      throw new Error("只接受 .html / .htm / .xhtml / .svg");
+    }
+  }
+  if (html.length > 1024 * 1024) throw new Error("html 超过 1 MiB");
+
+  const win = new BrowserWindow({
+    show: false, width, height,
+    webPreferences: {
+      offscreen: true,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+      partition: RENDER_PARTITION,
+    },
+  });
+  const consoleErrors = [];
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    try { win.destroy(); } catch { /* 已经没了 */ }
+  }, 25000);
+  //: Electron 44 把 `console-message` 的载荷放在第一个参数（Event 对象，
+  //:   `level` 是字符串 "warning"/"error"）；老版本是第二参数的 details、`level`
+  //:   是 0–3 的数字。两种都接 —— 只认一种的话，控制台报错会静默丢光
+  //:   （冒烟实测：新版本里第二参数是空对象）。
+  const onConsole = (event, details) => {
+    const d = (details && details.message != null) ? details : (event || {});
+    const raw = d.level;
+    const isErr = raw === "error" || raw === 3 || Number(raw) >= 3;
+    const isWarn = raw === "warning" || raw === "warn" || raw === 2 || Number(raw) === 2;
+    //: Electron 对每个没有 CSP 的本地页面都会打一条自己的安全告警 ——
+    //:   那是框架的话，不是页面的话，不该混进"页面控制台报错"里
+    //:   （开发版每张预览都会带上它，像是一页都有问题）。
+    if (/Electron Security Warning/i.test(String(m.message || ""))) return;
+    if (isErr || isWarn) {
+      const where = d.sourceId
+        ? ` (${String(d.sourceId).slice(-80)}:${d.lineNumber || 0})` : "";
+      consoleErrors.push(
+        `${isErr ? "error" : "warning"}: ${String(d.message || "").slice(0, 500)}${where}`);
+    }
+  };
+  win.webContents.on("console-message", onConsole);
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  //: 内联 HTML 先落一个临时文件再按 `file://` 载入 —— data: URL 对长度有上限，
+  //:   1 MiB 的 HTML 编码完可能撞上限（撞了是空白页，不是报错）。
+  //:   这里用 `loadURL(pathToFileURL(...))` 而不是 `loadFile`：路径是动态拼的，
+  //:   显式给 URL 才没有 `loadFile` 那套相对 app 根的解析歧义。
+  let tempFile = "";
+  //: 工具不接受任意 URL —— 页面自己往远程跳也拦下来（本地页 / data / about 放行）。
+  win.webContents.on("will-navigate", (e, url) => {
+    if (!/^(file:|data:|about:|blob:)/i.test(String(url || ""))) {
+      e.preventDefault();
+      consoleErrors.push(`navigation blocked: ${String(url || "").slice(0, 300)}`);
+    }
+  });
+  try {
+    if (filePath) {
+      await win.loadURL(pathToFileURL(filePath).href);
+    } else {
+      tempFile = path.join(app.getPath("temp"),
+        `crannia-render-${crypto.randomBytes(6).toString("hex")}.html`);
+      fs.writeFileSync(tempFile, html, "utf8");
+      await win.loadURL(pathToFileURL(tempFile).href);
+    }
+    if (timedOut) throw new Error("渲染超时（25 秒）");
+    if (waitMs) await new Promise((r) => setTimeout(r, waitMs));
+    let outH = height;
+    if (fullPage) {
+      let sh = 0;
+      try {
+        sh = await win.webContents.executeJavaScript(
+          "Math.max(document.documentElement ? document.documentElement.scrollHeight : 0,"
+          + " document.body ? document.body.scrollHeight : 0)", true);
+      } catch { sh = 0; }
+      outH = Math.min(4000, Math.max(height, Math.ceil(Number(sh) || height)));
+      if (outH !== height) {
+        try { win.setContentSize(width, outH); } catch { /* 超出上限就看视口 */ }
+        await new Promise((r) => setTimeout(r, 160));
+      }
+    }
+    const image = await win.webContents.capturePage();
+    const png = image.toPNG();
+    return {
+      png, width, height: outH,
+      console_errors: consoleErrors.slice(0, 30),
+      failed_requests: (renderFailed || []).slice(0, 30),
+    };
+  } catch (err) {
+    if (timedOut) throw new Error("渲染超时（25 秒）");
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    try { win.webContents.removeListener("console-message", onConsole); } catch { /* 已销毁 */ }
+    try { win.destroy(); } catch { /* 已销毁 */ }
+    if (tempFile) {
+      try { fs.unlinkSync(tempFile); } catch { /* 删不掉就算了（临时目录会回收） */ }
+    }
+  }
+}
+
+/** 串行执行渲染 —— 见上面那条（webRequest 监听器是每条 session 一个）。 */
+function renderHtmlSnapshot(payload) {
+  const job = renderChain.then(async () => {
+    renderFailed = [];
+    try {
+      return await _renderOnce(payload);
+    } finally {
+      renderFailed = null;
+    }
+  });
+  renderChain = job.catch(() => {});       // 一次失败不拖死后面的
+  return job;
+}
+
+async function startRenderServer() {
+  try {
+    renderToken = crypto.randomBytes(24).toString("hex");
+    renderServer = createRenderServer({ token: renderToken, render: renderHtmlSnapshot });
+    _ensureRenderHooks();
+    const port = await renderServer.listen(0);
+    renderUrl = `http://127.0.0.1:${port}/render`;
+    console.log(`[render] html snapshot endpoint on 127.0.0.1:${port}`);
+  } catch (err) {
+    renderServer = null;
+    renderUrl = "";
+    renderToken = "";
+    console.warn(`[render] 渲染端点没起来（render_html 会报"只在桌面版可用"）：`
+      + `${err && err.message ? err.message : err}`);
+  }
+}
+
 function startBackend() {
   return new Promise((resolve, reject) => {
     const python = pythonExe();
@@ -1563,6 +1934,12 @@ function startBackend() {
         PYTHONIOENCODING: "utf-8",
         //: 壳生成的令牌（后端照它比对，不再自己铸一个）。
         CRANNIA_LAUNCH_TOKEN: _token,
+        //: 「渲染截图」的本机端点（`render_html` 工具那条通道）。
+        //:   没起来就不塞 —— 工具会如实说"只在桌面版可用"。
+        ...(renderUrl ? {
+          CRANNIA_RENDER_URL: renderUrl,
+          CRANNIA_RENDER_TOKEN: renderToken,
+        } : {}),
         //: 系统语言：界面语言"没设过"时后端按它选。
         //:   壳是唯一知道 `app.getLocale()` 的那一侧 —— 后端自己猜（`locale` 模块）
         //:   在 Windows 上给的是 `Chinese (Simplified)_China` 这种不是标签的串。
@@ -1967,9 +2344,9 @@ function menuText() {
   const zh = String(readInterfaceLanguage()).startsWith("zh");
   return zh
     ? { cut: "剪切", copy: "复制", paste: "粘贴", selectAll: "全选",
-        open: "打开 Crannia", quit: "退出" }
+        open: "打开 Crannia", restart: "重启 Crannia", quit: "退出" }
     : { cut: "Cut", copy: "Copy", paste: "Paste", selectAll: "Select All",
-        open: "Open Crannia", quit: "Quit" };
+        open: "Open Crannia", restart: "Restart Crannia", quit: "Quit" };
 }
 
 function attachContextMenu(win) {
@@ -1997,13 +2374,96 @@ function attachContextMenu(win) {
   });
 }
 
+/** 有活在跑时那一个「仍然重启？」确认框。返回 true = 真的重启。
+ *
+ *  文案固定；判据与退出那条同一个 `inspectQuit()` ——
+ *  问不出来 / 读不到一律按"有任务"处理（fail-safe 的方向不能反）。
+ *  与 `confirmQuit` 分开写：两句话说的是两件事（"退出会打断" vs
+ *  "重启会中断并重来"），合成一个模板会让其中一边在说谎。
+ */
+async function confirmRestart(reason) {
+  try {
+    const r = await dialog.showMessageBox({
+      type: "warning",
+      buttons: ["取消", "仍然重启"],
+      defaultId: 0,
+      cancelId: 0,
+      title: "重启 Crannia",
+      message: "当前 Crannia 有未完成的任务，仍然重启？",
+      detail: reason,
+    });
+    return r.response === 1;
+  } catch (err) {
+    // 与退出那条同一条出路的另一半：问不了人也不能把人关在里面。
+    console.error(`[restart] 问不了用户（${err && err.message ? err.message : err}）—— 照常重启`);
+    return true;
+  }
+}
+
+/** 托盘「重启」的入口：先问有没有活，有就确认，没有就直接走。 */
+async function restartFromTray() {
+  if (restartAsking) return;          // 连点两下不叠两个框
+  restartAsking = true;
+  //: flag 必须一直占到对话框关掉为止 —— 在上面 `inspectQuit` 之后就松手，
+  //:   用户在框里犹豫时再点一次托盘会叠出第二个框（两个都点"仍然重启"就重启两次）。
+  try {
+    let verdict;
+    try {
+      verdict = await inspectQuit();
+    } catch (err) {
+      // `inspectQuit` 自己已经按 busy 兜底；这里只是防御它被改坏。
+      verdict = { busy: true, reason: `问不出来（${err && err.message ? err.message : err}）` };
+    }
+    if (verdict && verdict.busy) {
+      const go = await confirmRestart(verdict.reason);
+      if (!go) {
+        console.log(`[restart] 用户取消（${verdict.reason}）`);
+        return;
+      }
+      console.log(`[restart] 用户确认（${verdict.reason}）`);
+    }
+    restartApp();
+  } finally {
+    restartAsking = false;
+  }
+}
+
+/** 彻底重启（托盘那一项）—— 先收掉后端子进程，再 `app.relaunch()`。
+ *
+ *  `app.exit()` 跳过 `will-quit`，收尾必须自己做，与 `splash:retry`
+ *  同一条判据：裸的 `app.relaunch(); app.exit(0)` 会让旧后端成孤儿，
+ *  新起的那一份绑不上端口 —— 用户看到的是"重启按了没反应"，
+ *  而两次失败的原因完全不同。终端那个 shell 也一起收（`will-quit` 同样不跑）。
+ */
+function restartApp() {
+  quitting = true;
+  stopTerminal();
+  stopRenderServer();
+  stopBackend()
+    .then(({ stop }) => {
+      console.log(`[restart] 后端已停（${stop.level}，${stop.waitedMs}ms），正在重启`);
+    })
+    .catch((err) => {
+      console.error(`[restart] 收尾时出错（照常重启）：${err && err.message ? err.message : err}`);
+    })
+    .finally(() => { app.relaunch(); app.exit(0); });
+}
+
 function createTray() {
   //: 托盘不是启动的必要条件：Linux 桌面（尤其 WSLg / 精简会话）可能没有
   //: StatusNotifier 宿主，`new Tray` 会抛。抛了就说一句，主窗照常起。
   try {
     const mt = menuText();
     tray = new Tray(APP_ICON); tray.setToolTip("Crannia");
-    tray.setContextMenu(Menu.buildFromTemplate([{ label: mt.open, click: () => mainWindow?.show() }, { type: "separator" }, { label: mt.quit, click: () => { quitting = true; app.quit(); } }]));
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: mt.open, click: () => mainWindow?.show() },
+      { type: "separator" },
+      //: 「彻底重启」：壳 + 后端一起重来（不同于设置页那个"重启框架"，
+      //:   那个只重启后端的那一套，壳本身不动）。会中断正在进行的一轮；
+      //:   有活在跑时先弹一句"仍然重启？"（`restartFromTray`）。
+      { label: mt.restart, click: () => { restartFromTray(); } },
+      { label: mt.quit, click: () => { quitting = true; app.quit(); } },
+    ]));
     tray.on("click", () => mainWindow?.show());
   } catch (err) {
     console.warn("[tray] 托盘不可用（本桌面没有托盘宿主）：" + (err && err.message ? err.message : err));
@@ -2024,6 +2484,10 @@ app.on("before-quit", (event) => {
   askThenQuit();
 });
 app.on("will-quit", (event) => {
+  // 终端那个 shell 也要收掉 —— 它是主进程起的子进程，主进程走了它不该成孤儿。
+  stopTerminal();
+  // 渲染端点也一起关（它只为本机工具活着）。
+  stopRenderServer();
   if (backendStopped) return;
   event.preventDefault();
   stopBackend()

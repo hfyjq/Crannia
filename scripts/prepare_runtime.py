@@ -501,7 +501,8 @@ def _site_dir(py_root: Path, target: str) -> Path:
 
 
 def assemble(lock: dict, archive: Path, out_dir: Path = RUNTIME_DIR,
-             *, prune: bool = True, tiktoken: bool = True) -> dict:
+             *, prune: bool = True, tiktoken: bool = True,
+             aggregate: bool = True) -> dict:
     """组装到临时目录，再事务式落地（判据 5）。返回那份 `runtime.json`。"""
     target = lock["target"]
     spec = _TARGETS[target]
@@ -537,6 +538,9 @@ def assemble(lock: dict, archive: Path, out_dir: Path = RUNTIME_DIR,
         #:   ② 瘦身（装出来的包因此少三成文件 —— 安装速度按文件数付费）
         token_info = vendor_tiktoken_cache(payload) if tiktoken else {"skipped": True}
         prune_info = prune_runtime(payload, target) if prune else {"skipped": True}
+        #: 聚合在瘦身后（测试目录 / .pyc 已经删掉，zip 里不会带它们）。
+        aggregate_info = (aggregate_pure_python(payload, target)
+                          if aggregate else {"skipped": True})
 
         plat, arch = target_platform(lock["target"])
         manifest = {
@@ -555,6 +559,9 @@ def assemble(lock: dict, archive: Path, out_dir: Path = RUNTIME_DIR,
             #: 「这个包里删掉了什么、为什么」—— 没有这一格，下一次有人问
             #:   "包里怎么少了个 idlelib" 就没人答得上来。
             "prune": prune_info,
+            #: 「哪些纯 Python 包被收进了 zip、省了多少文件」—— 文件数是安装耗时的
+            #:   主因，所以这份读数要写进产物，下一次有人问"为什么少了 15k 文件"能答。
+            "aggregate": aggregate_info,
             "tiktokenCache": token_info,
         }
         (payload / "runtime.json").write_text(
@@ -695,7 +702,119 @@ def prune_runtime(payload: Path, target: str) -> dict:
 
 
 # ----------------------------------------------------------------------
-# 4b. tiktoken 词表（随包走，否则装出来的应用第一次用模型要联网下载）
+# 4b. 聚合：纯 Python 包收进一个 zip（zipimport）
+# ----------------------------------------------------------------------
+#
+# 判据（2026-11-29）：安装耗时由文件数主导，不由字节数主导。
+#   实测（出处见 `更新链改进-设计-2026-11-15.md` §3）：一份同类桌面版
+#   1.37 GB / 7,234 个文件；我们 923 MB / 29,667 个；一份单文件 CLI 403 MB
+#   一个文件。
+#   我们 site-packages 的 26,715 个文件里，22,066 个是纯 Python 包 ——
+#   其中 lark_oapi（11,116）· anthropic（2,294）· openai（1,820）三个就占 15,230；
+#   再加 tzdata / openpyxl / pypdf / dns / pygments / pydantic / rich / telegram，
+#   共约 17,400 个文件。打进一个 deflated zip 后只有十几 MB，且从 zip 里
+#   import 成功（2026-11-29 当场用自带 3.13 运行时验证过，含
+#   `lark_oapi.ws` / `lark_oapi.api.im.v1` /
+#   `zoneinfo.ZoneInfo("Asia/Shanghai")` / `openpyxl.Workbook()` 四个真实入口）。
+#
+# 两个坑（都在这条函数里处理）：
+#   ① zipimport 不认 namespace package（目录没有 `__init__.py`）——
+#      anthropic 有 `_decoders` / `lib/_parse` 两个，构建时补一个空的。
+#   ② zipimport 不认 `.pyd` / `.so`，有本地扩展的包整包跳过，
+#      不是硬失败（跳过要出声）。
+#: 收进来的前提不是"看着像纯 Python"，而是两条都成立：
+#:   ① 目录里没有任何 `.pyd/.so/.dll`（函数里还再查一遍，兜底）；
+#:   ② 在自带运行时里从 zip 真 import 过（2026-11-29 当场验过，含
+#:      `lark_oapi.ws` / `lark_oapi.api.im.v1` / `zoneinfo.ZoneInfo("Asia/Shanghai")` /
+#:      `openpyxl.Workbook()` 这些真实入口）。
+#: 刻意不含 `textual`：它在 `_text_area.py` 里用 `Path(__file__).parent`
+#:   找 tree-sitter 语法目录 —— 现在没装 tree-sitter 所以不炸，但一旦装了就是
+#:   一个只在 zip 下坏、只在用到 TextArea 时才炸的坑。`docx` / `pptx` /
+#:   `reportlab` / `pdfminer` 同理（读包内模板/字体数据）—— 都不收。
+ZIP_SAFE_PACKAGES = (
+    "lark_oapi", "anthropic", "openai",
+    "tzdata", "openpyxl", "pypdf", "dns",
+    "pygments", "pydantic", "rich", "telegram",
+)
+ZIP_NAME = "site-packages.zip"
+ZIP_PTH_NAME = "_crannia_pkgs.pth"
+_NATIVE_SUFFIXES = (".pyd", ".so", ".dylib", ".dll")
+
+
+def aggregate_pure_python(payload: Path, target: str) -> dict:
+    """把 `ZIP_SAFE_PACKAGES` 收成 `<python>/site-packages.zip`。
+
+    只在构建期做：落地之前、瘦身之后。`runtime.json.aggregate` 记读数。
+    新增一个包的前提：先把它加进 `SMOKE_IMPORTS` 并真跑一次冒烟 ——
+    「能 import」与「运行期不读 `__file__` 旁边的数据」是两件事。
+    """
+    py = payload / "python"
+    site = _site_dir(py, target)
+    if not site.is_dir():
+        return {"skipped": True, "why": "no site-packages", "packages": []}
+
+    picked: list[Path] = []
+    skipped: list[dict] = []
+    for name in ZIP_SAFE_PACKAGES:
+        pkg = site / name
+        if not pkg.is_dir():
+            continue
+        native = [p for p in pkg.rglob("*")
+                  if p.is_file() and p.suffix.lower() in _NATIVE_SUFFIXES]
+        if native:
+            skipped.append({"package": name, "why": "has native extension",
+                            "sample": native[0].relative_to(site).as_posix()})
+            continue
+        picked.append(pkg)
+    if not picked:
+        return {"skipped": True, "why": "nothing eligible",
+                "packages": [], "skipped": skipped}
+
+    zip_path = py / ZIP_NAME
+    files_before = bytes_before = 0
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED,
+                         compresslevel=6) as zf:
+        for pkg in picked:
+            for p in pkg.rglob("*"):
+                if p.is_file():
+                    zf.write(p, p.relative_to(site).as_posix())
+            #: ① namespace 目录补空 `__init__.py`（zipimport 不认 PEP 420）。
+            for d in sorted(pkg.rglob("*")):
+                if not d.is_dir() or "__pycache__" in d.parts:
+                    continue
+                if not (d / "__init__.py").exists():
+                    zf.writestr(d.relative_to(site).as_posix() + "/__init__.py", b"")
+
+    #: `.pth` 里的相对路径，基准是 `.pth` 自己所在的目录（= site-packages）。
+    rel = os.path.relpath(zip_path, site).replace(os.sep, "/")
+    (site / ZIP_PTH_NAME).write_text(rel + "\n", encoding="utf-8")
+
+    for pkg in picked:
+        n, s = _measure(pkg)
+        files_before += n
+        bytes_before += s
+        shutil.rmtree(pkg, ignore_errors=True)
+
+    zip_bytes = zip_path.stat().st_size if zip_path.exists() else 0
+    print("[runtime] 聚合：%d 个包 / %d 个文件 / %.1f MB -> %s（%.1f MB）"
+          % (len(picked), files_before, bytes_before / 1e6,
+             ZIP_NAME, zip_bytes / 1e6))
+    for item in skipped:
+        print("[runtime] 聚合跳过 %s：%s（%s）"
+              % (item["package"], item["why"], item["sample"]))
+    return {
+        "packages": [p.name for p in picked],
+        "files_before": files_before,
+        "bytes_before": bytes_before,
+        "zip": ZIP_NAME,
+        "zip_bytes": zip_bytes,
+        "pth": ZIP_PTH_NAME,
+        "skipped": skipped,
+    }
+
+
+# ----------------------------------------------------------------------
+# 4c. tiktoken 词表（随包走，否则装出来的应用第一次用模型要联网下载）
 # ----------------------------------------------------------------------
 
 #: `tiktoken.get_encoding("cl100k_base")` 第一次会去这里取 BPE 文件。
@@ -760,6 +879,9 @@ SMOKE_CODE = (
 #: 这几样故意挑的是"框架启动就要用、或常驻工具就要用"的：
 #:   太长的全量清单会让冒烟变成一次完整启动（那是另一个更贵的验收）。
 SMOKE_IMPORTS = ("flask", "waitress", "yaml", "httpx", "openai", "anthropic",
+                 #: 被聚合进 zip 的那个飞书 SDK（11,116 个文件）—— 冒烟同时是
+                 #:   zipimport 的验收：它读不到，说明聚合把包打坏了。
+                 "lark_oapi",
                  "openpyxl", "docx", "pptx", "pypdf", "pdfplumber", "jieba",
                  "tiktoken", "rank_bm25", "numpy", "PIL", "dotenv", "psutil",
                  "resvg_py",
@@ -912,6 +1034,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="跳过瘦身（调试用；正常组装**一定**瘦身）")
     ap.add_argument("--no-tiktoken", action="store_true",
                     help="不把 tiktoken 词表带进包（调试用；正常组装**一定**带）")
+    ap.add_argument("--no-aggregate", action="store_true",
+                    help="不把纯 Python 包收进 zip（调试用；正常组装**一定**收）")
     args = ap.parse_args(argv)
 
     target = args.target
@@ -936,7 +1060,8 @@ def main(argv: list[str] | None = None) -> int:
     archive = download(lock)
     manifest = assemble(lock, archive,
                         prune=not args.no_prune,
-                        tiktoken=not args.no_tiktoken)
+                        tiktoken=not args.no_tiktoken,
+                        aggregate=not args.no_aggregate)
     print("[runtime] 组装好了：%s" % out_dir)
     print("[runtime] payloadDigest = %s" % manifest["payloadDigest"][:16])
     if not args.no_smoke:

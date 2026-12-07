@@ -20,8 +20,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
-__all__ = ["init", "net_ifaces", "net_routes", "net_dns", "net_ports",
-           "net_http_probe"]
+__all__ = ["init", "net_local", "net_ifaces", "net_routes", "net_dns",
+           "net_ports", "net_http_probe"]
 
 DEFAULT_TIMEOUT = 3.0
 MAX_PORTS = 64
@@ -38,7 +38,7 @@ def init(security_guard=None) -> None:
 
 
 def _audit(channel: str, target: str, action: str, verdict: str = "") -> None:
-    """写一行 EGRESS 审计（诊断类也要留痕 —— 决定 7：只审计、不弹窗）。"""
+    """写一行 EGRESS 审计（诊断类也要留痕 —— 只审计、不弹窗）。"""
     if _guard is None:
         return
     try:
@@ -66,6 +66,17 @@ def _addr(nic: Any) -> str:
 
 
 # 工具
+
+def net_local(kind: str = "ifaces") -> dict:
+    """看本机网络配置：ifaces = 网卡 / IP / 掩码 / MAC，routes = 路由表 / 网关。"""
+    k = str(kind or "ifaces").strip().lower()
+    if k == "ifaces":
+        return net_ifaces()
+    if k == "routes":
+        return net_routes()
+    return _err("net_local", "kind 只认 ifaces / routes（收到 %r）" % (kind,),
+                time.monotonic())
+
 
 def net_ifaces() -> dict:
     """网卡配置 —— Windows ipconfig / Linux ip addr 的统一形状。"""

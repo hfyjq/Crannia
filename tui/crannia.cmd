@@ -15,9 +15,11 @@ rem `--once` is the exception: that path prints to a pipe or a log, needs no
 rem UI, and must not pop a new window.
 rem
 rem Three layouts share this one file:
-rem   A) next to Crannia.exe (TUI ships inside the GUI installer)
-rem        <install>\crannia.cmd
-rem        <install>\resources\app\tui\crannia_tui
+rem   A) inside the GUI installation (TUI ships inside the GUI installer)
+rem        <install>\crannia.cmd  or  <install>\bin\crannia.cmd
+rem        old: <install>\resources\app\tui\crannia_tui
+rem        1.2.1+: <install>\resources\payload\<ver>\app\tui\crannia_tui
+rem                (which version = <install>\resources\current.json)
 rem        <install>\resources\primary-runtime\python\python.exe
 rem   B) the dev tree: this file lives in <repo>\tui\
 rem        <repo>\tui\crannia_tui
@@ -81,20 +83,37 @@ rem in the standalone layout the running code is under releases\<current>,
 rem and updates must land next to this file or the launcher never sees them.
 set "CRANNIA_LAUNCH_ROOT=%HERE%"
 
-rem Layout A0: the shim installed on PATH lives in
-rem %LOCALAPPDATA%\Microsoft\WindowsApps and points back here:
-rem   <install>\bin\crannia.cmd -> ..\resources\app\tui + ..\resources\primary-runtime
-if exist "%HERE%..\resources\app\tui\crannia_tui" (
-    set "PY=%HERE%..\resources\primary-runtime\python\python.exe"
-    set "RUN=%HERE%..\resources\app\tui"
-    goto have_layout
-)
+rem Layout A: inside the GUI installation. Two shapes share it:
+rem   flat (<= 1.2.0):            resources\app\tui
+rem   versioned (1.2.1+):         resources\payload\<ver>\app\tui
+rem                               + resources\current.json (the pointer)
+rem The PATH shim lives in <install>\bin, so the install root is its parent;
+rem when this file itself sits next to Crannia.exe, the root is HERE.
+set "BASE=%HERE%"
+if exist "%HERE%..\resources\primary-runtime\python\python.exe" set "BASE=%HERE%.."
 
-rem A) inside the GUI installation: this file sits next to Crannia.exe.
-if exist "%HERE%resources\app\tui\crannia_tui" (
-    set "PY=%HERE%resources\primary-runtime\python\python.exe"
-    set "RUN=%HERE%resources\app\tui"
-    goto have_layout
+if exist "%BASE%\resources\primary-runtime\python\python.exe" (
+    set "PY=%BASE%\resources\primary-runtime\python\python.exe"
+    rem A) flat tree
+    if exist "%BASE%\resources\app\tui\crannia_tui" (
+        set "RUN=%BASE%\resources\app\tui"
+        goto have_layout
+    )
+    rem A') versioned payload: the pointer names the running copy. The line
+    rem     `"app": "payload/1.2.1/app",` is the only one containing `app`,
+    rem     so a plain findstr + token 2 gets it without a JSON parser.
+    set "APPREL="
+    if exist "%BASE%\resources\current.json" (
+        for /f "tokens=2 delims=:," %%A in ('findstr /c:"app" "%BASE%\resources\current.json" 2^>nul') do set "APPREL=%%~A"
+    )
+    if defined APPREL set "APPREL=%APPREL:/=\%"
+    if defined APPREL if exist "%BASE%\resources\%APPREL%\tui\crannia_tui" (
+        set "RUN=%BASE%\resources\%APPREL%\tui"
+        goto have_layout
+    )
+    rem Pointer unreadable: take any payload that is really there.
+    for /d %%V in ("%BASE%\resources\payload\*") do if exist "%%~fV\app\tui\crannia_tui" set "RUN=%%~fV\app\tui"
+    if defined RUN goto have_layout
 )
 
 rem B) dev tree, or C) standalone package. Dev prefers its own venv; the

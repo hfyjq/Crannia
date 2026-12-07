@@ -29,6 +29,14 @@ eq("multiple attachments are stripped",
     "都看看"),
   "都看看");
 
+eq("framework hint (interrupted turn) is stripped",
+  userTextForDisplay(
+    "（框架提示：上一轮在**执行某个工具的过程中**被用户主动打断了"
+    + " —— 那一步可能**只做了一半**，不要假定它完成了。"
+    + "下面这条是用户的新消息。）\n\n"
+    + "你好"),
+  "你好");
+
 eq("plain text is unchanged", userTextForDisplay("你好"), "你好");
 eq("empty becomes attachment placeholder", userTextForDisplay(""), "（附件）");
 eq("attachment-only becomes placeholder",

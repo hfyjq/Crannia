@@ -1,4 +1,4 @@
-:root{font-family:"DM Sans","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;color:var(--c-app-fg-02);background:var(--c-app-bg-48);font-synthesis:none;-webkit-font-smoothing:antialiased;--ink:var(--th-box-fg);--muted:#829086;--line:#e0e9e1;--side:var(--th-side-bg);--mint:#dcefe1;--green:#4d9a5d;--green-dark:#2e7442;--clay:#a76d42;--c-code-lang-fg:#b4642c;--c-warn-bg:#fff8e1;--c-warn-line:#e8c96a;--c-warn-fg:#6b5200;
+:root{font-family:"DM Sans","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;color:var(--c-app-fg-02);background:var(--c-app-bg-48);font-synthesis:none;-webkit-font-smoothing:antialiased;--ink:var(--th-box-fg);--muted:#829086;--line:#e0e9e1;--side:var(--th-side-bg);--mint:#dcefe1;--green:#4d9a5d;--green-dark:#2e7442;--clay:#a76d42;--c-code-lang-fg:#b4642c;--c-warn-bg:#fff8e1;--c-warn-line:#e8c96a;--c-warn-fg:#6b5200;--c-incident-fg:#6b5200;--c-composer-bg:var(--th-box-bg);--c-switch-knob:var(--th-box-bg);
   /* ══ 六个主题轴（GUI 的 `theme.js` 只改这六行）══
      它们被下面那六个令牌引用（`--c-*: var(--th-*)`），所以改这里
        那六个落点跟着变；默认值与原有观感逐字相等，不动就一个像素都不变。
@@ -378,7 +378,14 @@
   --c-misc-line-01: #e2d6d2;
   /* 信息 · 字 */
   --c-info-fg-01: #6a7c8c;
-}*{box-sizing:border-box}html,body,#root{width:100%;height:100%;margin:0}body{min-width:780px;min-height:620px;overflow:hidden}button,textarea{font:inherit}button{color:inherit;cursor:pointer}button:disabled{cursor:not-allowed}button:focus-visible,textarea:focus-visible{outline:2px solid var(--c-accent-line-02);outline-offset:2px}.shell{height:100%;display:grid;grid-template-columns:286px minmax(0,1fr);background:var(--c-app-bg-48)}.sidebar{height:100%;display:flex;flex-direction:column;padding:16px 14px 13px;background:var(--side);border-right:1px solid var(--c-side-line-03)}.brand{height:48px;display:flex;align-items:center;gap:10px;padding:0 8px 13px;border-bottom:2px solid var(--clay)}.brand img{width:30px;height:30px;object-fit:contain}.brand b{flex:1;font-size:21px;font-weight:650}.round{width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:8px;background:transparent;color:var(--c-accent-fg-36)}.round:hover:not(:disabled){background:var(--c-app-bg-08);color:var(--c-accent-fg-06)}.brand .round{border-radius:50%;background:var(--c-accent-bg-25)}.sidebar nav{display:grid;gap:4px;padding:18px 0 16px;border-bottom:1px solid var(--c-accent-line-05)}.nav{min-height:39px;display:flex;align-items:center;gap:11px;padding:0 11px;border:0;border-radius:8px;background:transparent;text-align:left;font-size:14px;font-weight:550;color:var(--c-side-fg-04)}.nav:hover,.nav.active{background:var(--c-accent-bg-17);color:var(--c-accent-fg-05)}.nav span{flex:1}.nav small{font-size:9px;color:var(--c-accent-fg-54)}.side-section{padding:14px 0 10px;border-bottom:1px solid var(--c-accent-line-05)}.side-section h3{display:flex;align-items:center;justify-content:space-between;margin:0;padding:0 7px 8px;font-size:15px}.tasks{min-height:160px}.empty{display:grid;place-items:center;gap:8px;height:100px;color:var(--c-side-fg-05);font-size:12px}.empty button{border:0;background:transparent;color:var(--c-accent-fg-49);font-size:11px}.spaces{flex:1;min-height:70px;overflow:auto;border-bottom:0}.space{width:100%;min-height:34px;display:flex;align-items:center;gap:9px;border:0;border-radius:6px;padding:0 8px;background:transparent;text-align:left;font-size:13px}.space:hover,.space.selected{background:var(--c-side-bg-02)}.space i{width:7px;height:7px;border-radius:50%;background:var(--c-accent-bg-08)}.muted{color:var(--c-side-fg-05);font-size:12px;padding:5px 8px}.sidebar footer{padding-top:9px;border-top:1px solid var(--c-accent-line-05)}.profile{display:flex;align-items:center;gap:9px;min-height:42px;padding:0 6px;font-size:12px;font-weight:600}.profile span{width:29px;height:29px;display:grid;place-items:center;border-radius:50%;background:var(--c-accent-bg-20);color:var(--c-accent-fg-47)}.profile svg:last-child{margin-left:auto}.settings-link{width:100%;height:34px;display:flex;align-items:center;justify-content:center;gap:7px;border:1px solid var(--c-side-line-01);border-radius:7px;background:var(--c-side-bg-04);color:var(--c-accent-fg-15);font-size:12px}.main{height:100%;min-width:0;display:flex;flex-direction:column;position:relative}.main header{height:57px;flex:0 0 57px;display:flex;align-items:center;justify-content:space-between;padding:0 25px;border-bottom:1px solid var(--c-app-line-18);background:var(--c-app-bg-52)}.header-right{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:11px}.header-right span{display:flex;align-items:center;gap:7px}.header-right span i{width:7px;height:7px;border-radius:50%;background:var(--c-app-bg-04)}.header-right span.online i{background:var(--c-accent-bg-09)}.header-right span.offline i{background:var(--c-warn-bg-01)}.header-right em{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 9px;border-radius:13px;background:var(--c-app-bg-21);font-style:normal;font-size:10px}.welcome{flex:1;min-height:0;display:grid;place-items:center;overflow:auto;padding:26px 32px 12px}.welcome-inner{width:min(860px,100%);margin-top:-20px}.welcome h1{text-align:center;margin:0 0 22px;font-size:27px;color:var(--c-app-fg-06)}.intent{width:max-content;max-width:100%;display:flex;gap:3px;margin:0 auto 29px;padding:4px;border-radius:20px;background:var(--c-app-bg-17)}.intent button{display:flex;align-items:center;gap:7px;border:0;border-radius:16px;padding:8px 13px;background:transparent;color:var(--c-accent-fg-30);font-size:12px}.intent button.selected{background:var(--c-accent-bg-05);color:var(--c-app-fg-41);font-weight:600}.quick{display:flex;flex-wrap:wrap;justify-content:center;gap:9px;margin-bottom:15px}.quick button{height:34px;display:flex;align-items:center;gap:7px;padding:0 12px;border:1px solid var(--c-app-line-09);border-radius:18px;background:var(--c-app-bg-57);color:var(--c-accent-fg-38);font-size:11px}.composer{border:1px solid var(--c-app-line-16);border-radius:22px;padding:15px 17px 8px;background:var(--c-app-bg-57);box-shadow:0 2px 8px var(--c-shadow-13)}.composer textarea{width:100%;min-height:88px;max-height:200px;resize:vertical;border:0;outline:0;background:transparent;color:var(--ink);font-size:14px;line-height:1.65}.composer textarea::placeholder{color:var(--c-app-fg-33)}.composer-row{display:flex;align-items:center;gap:9px;min-height:36px}.attach{color:var(--c-accent-fg-53)}.modes{display:inline-flex;gap:3px;padding:3px;border-radius:8px;background:var(--c-app-bg-30)}.modes button{min-width:50px;height:27px;border:0;border-radius:6px;background:transparent;color:var(--c-accent-fg-33);font-size:11px}.modes button.selected{background:var(--c-accent-bg-19);color:var(--c-accent-fg-14);font-weight:650}.effort{height:31px;display:flex;align-items:center;gap:5px;border:0;background:transparent;color:var(--c-app-fg-18);font-size:10px}.grow{flex:1}.start{height:30px;border:0;border-radius:6px;padding:0 11px;background:var(--c-app-bg-29);color:var(--c-accent-fg-34);font-size:11px}.send{width:34px;height:34px;display:grid;place-items:center;border:0;border-radius:50%;background:var(--c-accent-bg-21);color:var(--c-accent-fg-37)}.send:disabled{background:var(--c-app-bg-21);color:var(--c-app-fg-39)}.composer-meta{min-height:38px;display:flex;align-items:center;gap:14px;color:var(--c-app-fg-19);font-size:10px}.composer-meta button{display:flex;align-items:center;gap:6px;border:0;padding:4px 2px;background:transparent;color:var(--c-accent-fg-44);font-size:10px}.composer-meta span{flex:1}.note{text-align:center;margin:8px 0 0;color:var(--c-app-fg-30);font-size:10px}.conversation{flex:1;min-height:0;overflow:auto;padding:34px 5vw 20px}.message{display:flex;align-items:flex-start;gap:11px;max-width:980px;margin:0 auto 23px}.message.user{justify-content:flex-end}.message>img{width:30px;height:30px;object-fit:contain}.bubble{max-width:min(78%,760px);white-space:pre-wrap;overflow-wrap:anywhere;padding:7px 5px;font-size:13px;line-height:1.7}.message.user .bubble{padding:12px 16px;border-radius:16px 16px 5px 16px;background:var(--c-accent-bg-29)}.message .error{max-width:78%;color:var(--c-danger-fg-10);font-size:13px}.thinking{display:flex;align-items:center;gap:10px;max-width:980px;margin:0 auto 14px;color:var(--c-app-fg-24);font-size:11px}.thinking img{width:29px;height:29px}.dots{color:var(--c-accent-fg-61)}.bottom-composer{flex:0 0 auto;padding:12px 32px 15px;border-top:1px solid var(--c-app-line-18);background:var(--c-app-bg-48)}.page{flex:1;overflow:auto;padding:42px clamp(24px,6vw,92px)}.page-head{display:flex;align-items:center;justify-content:space-between;padding-bottom:22px;border-bottom:1px solid var(--line)}.page h1,.stub h1{margin:0;font-size:23px;color:var(--c-app-fg-04)}.page small,.settings small{color:var(--c-accent-fg-58);font-size:9px;font-weight:700;letter-spacing:.1em}.page-head button,.setting button,.settings footer button{display:flex;align-items:center;gap:7px;border:1px solid var(--c-app-line-04);border-radius:7px;padding:8px 12px;background:var(--c-app-bg-57);color:var(--c-accent-fg-27);font-size:11px}.skill-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px;padding-top:18px}.skill{min-height:69px;display:flex;align-items:center;gap:11px;border:1px solid var(--c-app-line-14);border-radius:8px;padding:10px 12px;background:var(--c-app-bg-57);color:var(--c-accent-fg-42)}.skill div{display:grid;gap:4px;color:var(--ink)}.skill span{color:var(--c-app-fg-23);font-size:10px}.stub{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:var(--c-accent-fg-48)}.backdrop{position:fixed;z-index:10;inset:0;display:grid;place-items:center;padding:24px;background:var(--c-app-bg-03);backdrop-filter:blur(2px)}.approval{position:relative;width:min(500px,92vw);border:1px solid var(--c-accent-line-10);border-radius:18px;padding:25px 28px;background:var(--c-app-bg-38);box-shadow:0 20px 65px var(--c-shadow-10)}.approval h2{margin:0 0 17px}.approval p{max-height:190px;overflow:auto;white-space:pre-wrap;line-height:1.6;color:var(--c-accent-fg-16);font-size:12px}.approval>button:not(.close){width:100%;min-height:41px;margin-top:8px;border:1px solid var(--c-accent-line-11);border-radius:7px;background:var(--c-accent-bg-35);text-align:left;padding:0 12px;font-size:12px;font-weight:600}.close{position:absolute;top:15px;right:14px;border:0;background:transparent;color:var(--c-app-fg-26)}.settings{width:min(920px,94vw);height:min(720px,88vh);display:grid;grid-template-columns:225px minmax(0,1fr);overflow:hidden;border:1px solid var(--c-app-line-09);border-radius:14px;background:var(--c-app-bg-44);box-shadow:0 20px 65px var(--c-shadow-09)}.settings aside{display:flex;flex-direction:column;gap:5px;padding:25px 15px;background:var(--c-accent-bg-34)}.settings aside h2{margin:0 0 14px 7px}.settings aside>*{padding:9px 10px;border-radius:6px;font-size:12px}.settings aside b{background:var(--c-accent-bg-18);color:var(--c-accent-fg-18)}.settings>div{display:flex;flex-direction:column;overflow:auto;padding:26px clamp(20px,4vw,44px)}.settings-head{display:flex;align-items:center;justify-content:space-between}.settings-head h2{margin:5px 0 0}.setting{min-height:95px;display:flex;align-items:center;justify-content:space-between;gap:14px;border-bottom:1px solid var(--c-app-line-14)}.setting>div{display:grid;gap:6px}.setting span{color:var(--c-app-fg-21);font-size:10px}.settings footer{display:flex;align-items:center;justify-content:space-between;margin-top:auto;padding-top:20px;color:var(--c-app-fg-21);font-size:10px}.settings footer button{background:var(--c-accent-bg-07);color:var(--c-app-fg-41)}.toast-stack{position:fixed;z-index:20;right:62px;top:66px;max-width:70vw;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none}
+}*{box-sizing:border-box}html,body,#root{width:100%;height:100%;margin:0}body{min-width:780px;min-height:620px;overflow:hidden}button,textarea{font:inherit}button{color:inherit;cursor:pointer}button:disabled{cursor:not-allowed}button:focus-visible,textarea:focus-visible{outline:2px solid var(--c-accent-line-02);outline-offset:2px}.shell{height:100%;display:grid;grid-template-columns:286px minmax(0,1fr);background:var(--c-app-bg-48)}.sidebar{height:100%;display:flex;flex-direction:column;padding:16px 14px 13px;background:var(--side);border-right:1px solid var(--c-side-line-03)}.brand{height:48px;display:flex;align-items:center;gap:10px;padding:0 8px 13px;border-bottom:2px solid var(--clay)}.brand img{width:30px;height:30px;object-fit:contain}.brand b{flex:1;font-size:21px;font-weight:650}.round{width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:8px;background:transparent;color:var(--c-accent-fg-36)}.round:hover:not(:disabled){background:var(--c-app-bg-08);color:var(--c-accent-fg-06)}.brand .round{border-radius:50%;background:var(--c-accent-bg-25)}.sidebar nav{display:grid;gap:4px;padding:18px 0 16px;border-bottom:1px solid var(--c-accent-line-05)}.nav{min-height:39px;display:flex;align-items:center;gap:11px;padding:0 11px;border:0;border-radius:8px;background:transparent;text-align:left;font-size:14px;font-weight:550;color:var(--c-side-fg-04)}.nav:hover,.nav.active{background:var(--c-accent-bg-17);color:var(--c-accent-fg-05)}.nav span{flex:1}.nav small{font-size:9px;color:var(--c-accent-fg-54)}.side-section{padding:14px 0 10px;border-bottom:1px solid var(--c-accent-line-05)}.side-section h3{display:flex;align-items:center;justify-content:space-between;margin:0;padding:0 7px 8px;font-size:15px}.tasks{min-height:160px}.empty{display:grid;place-items:center;gap:8px;height:100px;color:var(--c-side-fg-05);font-size:12px}.empty button{border:0;background:transparent;color:var(--c-accent-fg-49);font-size:11px}.spaces{flex:1;min-height:70px;overflow:auto;border-bottom:0}.space{width:100%;min-height:34px;display:flex;align-items:center;gap:9px;border:0;border-radius:6px;padding:0 8px;background:transparent;text-align:left;font-size:13px}.space:hover,.space.selected{background:var(--c-side-bg-02)}.space i{width:7px;height:7px;border-radius:50%;background:var(--c-accent-bg-08)}.muted{color:var(--c-side-fg-05);font-size:12px;padding:5px 8px}.sidebar footer{padding-top:9px;border-top:1px solid var(--c-accent-line-05)}.profile{display:flex;align-items:center;gap:9px;min-height:42px;padding:0 6px;font-size:12px;font-weight:600}.profile span{width:29px;height:29px;display:grid;place-items:center;border-radius:50%;background:var(--c-accent-bg-20);color:var(--c-accent-fg-47)}.profile svg:last-child{margin-left:auto}.settings-link{width:100%;height:34px;display:flex;align-items:center;justify-content:center;gap:7px;border:1px solid var(--c-side-line-01);border-radius:7px;background:var(--c-side-bg-04);color:var(--c-accent-fg-15);font-size:12px}.main{height:100%;min-width:0;display:flex;flex-direction:column;position:relative}.main header{height:57px;flex:0 0 57px;display:flex;align-items:center;justify-content:space-between;padding:0 25px;border-bottom:1px solid var(--c-app-line-18);background:var(--c-app-bg-48)}.header-right{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:11px}.header-right span{display:flex;align-items:center;gap:7px}.header-right span i{width:7px;height:7px;border-radius:50%;background:var(--c-app-bg-04)}.header-right span.online i{background:var(--c-accent-bg-09)}.header-right span.offline i{background:var(--c-warn-bg-01)}.header-right em{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 9px;border-radius:13px;background:var(--c-app-bg-21);font-style:normal;font-size:10px}.welcome{flex:1;min-height:0;display:grid;place-items:center;overflow:auto;padding:26px 32px 12px}.welcome-inner{width:min(860px,100%);margin-top:-20px}.welcome h1{text-align:center;margin:0 0 22px;font-size:27px;color:var(--c-app-fg-06)}.intent{width:max-content;max-width:100%;display:flex;gap:3px;margin:0 auto 29px;padding:4px;border-radius:20px;background:var(--c-app-bg-17)}.intent button{display:flex;align-items:center;gap:7px;border:0;border-radius:16px;padding:8px 13px;background:transparent;color:var(--c-accent-fg-30);font-size:12px}.intent button.selected{background:var(--c-accent-bg-05);color:var(--c-app-fg-41);font-weight:600}.quick{display:flex;flex-wrap:wrap;justify-content:center;gap:9px;margin-bottom:15px}.quick button{height:34px;display:flex;align-items:center;gap:7px;padding:0 12px;border:1px solid var(--c-app-line-09);border-radius:18px;background:var(--c-app-bg-57);color:var(--c-accent-fg-38);font-size:11px}.composer{border:1px solid var(--c-app-line-16);border-radius:22px;padding:15px 17px 8px;background:var(--c-composer-bg);box-shadow:0 2px 8px var(--c-shadow-13)}.composer textarea{width:100%;min-height:88px;max-height:200px;resize:vertical;border:0;outline:0;background:transparent;color:var(--ink);font-size:14px;line-height:1.65}.composer textarea::placeholder{color:var(--c-app-fg-33)}.composer-row{display:flex;align-items:center;gap:9px;min-height:36px}.attach{color:var(--c-accent-fg-53)}.modes{display:inline-flex;gap:3px;padding:3px;border-radius:8px;background:var(--c-app-bg-30)}.modes button{min-width:50px;height:27px;border:0;border-radius:6px;background:transparent;color:var(--c-accent-fg-33);font-size:11px}.modes button.selected{background:var(--c-accent-bg-19);color:var(--c-accent-fg-14);font-weight:650}.effort{height:31px;display:flex;align-items:center;gap:5px;border:0;background:transparent;color:var(--c-app-fg-18);font-size:10px}.grow{flex:1}.start{height:30px;border:0;border-radius:6px;padding:0 11px;background:var(--c-app-bg-29);color:var(--c-accent-fg-34);font-size:11px}.send{width:34px;height:34px;display:grid;place-items:center;border:0;border-radius:50%;background:var(--c-accent-bg-21);color:var(--c-accent-fg-37)}.send:disabled{background:var(--c-app-bg-21);color:var(--c-app-fg-39)}.composer-meta{min-height:38px;display:flex;align-items:center;gap:14px;color:var(--c-app-fg-19);font-size:10px}.composer-meta button{display:flex;align-items:center;gap:6px;border:0;padding:4px 2px;background:transparent;color:var(--c-accent-fg-44);font-size:10px}.composer-meta span{flex:1}.note{text-align:center;margin:8px 0 0;color:var(--c-app-fg-30);font-size:10px}.conversation{flex:1;min-height:0;overflow:auto;padding:34px 5vw 20px}.message{display:flex;align-items:flex-start;gap:11px;max-width:980px;margin:0 auto 23px}.message.user{justify-content:flex-end}.message>img{width:30px;height:30px;object-fit:contain}.bubble{max-width:min(78%,760px);white-space:pre-wrap;overflow-wrap:anywhere;padding:7px 5px;font-size:13px;line-height:1.7}.message.user .bubble{padding:12px 16px;border-radius:16px 16px 5px 16px;background:var(--c-accent-bg-29)}.message .error{max-width:78%;color:var(--c-danger-fg-10);font-size:13px}.thinking{display:flex;align-items:center;gap:10px;max-width:980px;margin:0 auto 14px;color:var(--c-app-fg-24);font-size:11px}.thinking img{width:29px;height:29px}.dots{color:var(--c-accent-fg-61)}.bottom-composer{flex:0 0 auto;padding:12px 32px 15px;border-top:1px solid var(--c-app-line-18);background:var(--c-app-bg-48)}.page{flex:1;overflow:auto;padding:42px clamp(24px,6vw,92px)}.page-head{display:flex;align-items:center;justify-content:space-between;padding-bottom:22px;border-bottom:1px solid var(--line)}.page h1,.stub h1{margin:0;font-size:23px;color:var(--c-app-fg-04)}.page small,.settings small{color:var(--c-accent-fg-58);font-size:9px;font-weight:700;letter-spacing:.1em}.page-head button,.setting button,.settings footer button{display:flex;align-items:center;gap:7px;border:1px solid var(--c-app-line-04);border-radius:7px;padding:8px 12px;background:var(--c-app-bg-57);color:var(--c-accent-fg-27);font-size:11px}.skill-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px;padding-top:18px}.skill{min-height:69px;display:flex;align-items:center;gap:11px;border:1px solid var(--c-app-line-14);border-radius:8px;padding:10px 12px;background:var(--c-app-bg-57);color:var(--c-accent-fg-42)}.skill div{display:grid;gap:4px;color:var(--ink)}.skill span{color:var(--c-app-fg-23);font-size:10px}.stub{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:var(--c-accent-fg-48)}.backdrop{position:fixed;z-index:10;inset:0;display:grid;place-items:center;padding:24px;background:var(--c-app-bg-03);backdrop-filter:blur(2px)}.approval{position:relative;width:min(500px,92vw);border:1px solid var(--c-accent-line-10);border-radius:18px;padding:25px 28px;background:var(--c-app-bg-38);box-shadow:0 20px 65px var(--c-shadow-10)}.approval h2{margin:0 0 17px}.approval p{max-height:190px;overflow:auto;white-space:pre-wrap;line-height:1.6;color:var(--c-accent-fg-16);font-size:12px}.approval>button:not(.close){width:100%;min-height:41px;margin-top:8px;border:1px solid var(--c-accent-line-11);border-radius:7px;background:var(--c-accent-bg-35);text-align:left;padding:0 12px;font-size:12px;font-weight:600}.close{position:absolute;top:15px;right:14px;border:0;background:transparent;color:var(--c-app-fg-26)}.settings{width:min(920px,94vw);height:min(720px,88vh);display:grid;grid-template-columns:225px minmax(0,1fr);overflow:hidden;border:1px solid var(--c-app-line-09);border-radius:14px;background:var(--c-app-bg-44);box-shadow:0 20px 65px var(--c-shadow-09)}/*: 设置页两栏 —— 与主界面两栏同一对颜色、位置对调：
+    左边栏拿走主界面的大背景（`--c-app-bg-48`），右内容拿走左边栏的底色（`--side`）。
+    用 `:has(>aside)` 限定在「带左导航的两栏页」上 —— 记忆库 / 日志这类单栏子页
+    仍用 `.settings` 原来的底色，不跟着翻。 */
+.settings:has(>aside){background:var(--side)}
+.settings aside{display:flex;flex-direction:column;gap:5px;padding:25px 15px;background:var(--c-app-bg-48)}/*:左栏顶部那个「设置」—— 比四个栏目名（13.5px）大一档，
+    它是这一栏的标题，不该和导航项同号。 */
+.settings aside h2{margin:0 0 14px 7px;font-size:15px}.settings aside>*{padding:9px 10px;border-radius:6px;font-size:12px}.settings aside b{background:var(--c-accent-bg-18);color:var(--c-accent-fg-18)}.settings>div{display:flex;flex-direction:column;overflow:auto;padding:26px clamp(20px,4vw,44px)}.settings-head{display:flex;align-items:center;justify-content:space-between}.settings-head h2{margin:5px 0 0}.setting{min-height:95px;display:flex;align-items:center;justify-content:space-between;gap:14px;border-bottom:1px solid var(--c-app-line-14)}.setting>div{display:grid;gap:6px}.setting span{color:var(--c-app-fg-21);font-size:10px}.settings footer{display:flex;align-items:center;justify-content:space-between;margin-top:auto;padding-top:20px;color:var(--c-app-fg-21);font-size:10px}.settings footer button{background:var(--c-accent-bg-07);color:var(--c-app-fg-41)}.toast-stack{position:fixed;z-index:20;right:62px;top:66px;max-width:70vw;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none}
 .toast{max-width:100%;padding:11px 15px;border:1px solid var(--c-app-line-03);border-radius:7px;background:var(--c-app-bg-57);color:var(--c-accent-fg-08);box-shadow:0 8px 25px var(--c-shadow-03);font-size:11px}@media(max-width:1000px){.shell{grid-template-columns:240px minmax(0,1fr)}.sidebar{padding-inline:10px}.welcome{padding-inline:20px}.welcome h1{font-size:24px}}
 
 /* ════════════════════════════════════════════════════════════════
@@ -531,10 +538,13 @@
 /* ── 活动块：详细事件流（命令原文 + 每步用时 + 模型中途说的话）── */
 .activity{border:1px solid var(--c-app-line-09);background:var(--c-app-bg-49);border-radius:12px;margin:10px 0 14px;overflow:hidden}
 .activity-head{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--c-app-bg-24);font-size:13px;color:var(--c-app-fg-02)}
+/*: 横幅那句字每次换内容都从下往上淡入 —— `key` 在 JSX 里跟着内容换，
+    重挂载才重播动画（`ui-pop` = 6px 上移 + 渐显）。 */
+.activity-head b{animation:ui-pop .3s cubic-bezier(.2,.7,.3,1)}
 .activity-spin svg{animation:ui-spin 1.1s linear infinite;color:var(--c-accent-fg-45)}
 .activity-elapsed{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--c-accent-fg-40)}
 .activity-cancel{display:flex;align-items:center;gap:3px;background:transparent;border:0;
-  color:var(--c-danger-fg-09);cursor:pointer;font-size:12px}
+  color:var(--c-danger-fg-11);cursor:pointer;font-size:12px}
 .activity-body{padding:6px 12px 10px;display:flex;flex-direction:column;gap:4px}
 .activity-step{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:var(--c-app-fg-08)}
 .activity-step > i{width:8px;height:8px;border-radius:50%;margin-top:5px;flex:0 0 auto;background:var(--c-app-bg-05)}
@@ -669,6 +679,15 @@
    ════════════════════════════════════════════════════════════════ */
 .main{min-height:0}
 .sidebar{min-height:0;position:relative}
+/*:侧栏 / 顶栏那枚「收起-展开」按钮。尺寸跟 `.round` 一档；
+    颜色用所在那一栏自己的令牌（`brand` 里是侧栏色，顶栏那枚走 `.round`）。 */
+.side-toggle{width:30px;height:30px;display:grid;place-items:center;flex:0 0 auto;
+  border:0;border-radius:7px;padding:0;background:transparent;
+  color:var(--c-side-fg-05);cursor:pointer}
+.side-toggle:hover{background:var(--c-side-bg-02);color:var(--c-accent-fg-05)}
+/*:顶栏左边那一组（收起态那枚展开按钮 + 页面标题）。
+    `min-width:0` 让长标题按 ellipsis 收，别把右边的读数挤走。 */
+.header-left{display:flex;align-items:center;gap:10px;min-width:0}
 /* 拖动条 —— 细一点、好看一点。
    两条判据分开：摸得到的区域要宽（好抓），看得见的线要细（好看）。
    所以9px 的透明命中带 + 里面 1px 的线（平时透明，划过/拖动时才亮）。
@@ -856,7 +875,40 @@
    所以不拖的时候逐字等于改之前。
    [!] 变量设在 `.shell` 自己身上（不是 `:root`）：它只属于这一格，
        而 `:root` 会被别的地方读到、也更容易被别处覆盖。 */
-.shell{--side-w:240px;grid-template-columns:var(--side-w) minmax(0,1fr) 46px}
+.shell{--side-w:240px;--term-w:420px;grid-template-columns:var(--side-w) minmax(0,1fr) 46px}
+
+/* ════════════════════════════════════════════════════════════════
+   两侧栏收起 —— 左、右各自独立（两个状态、两个类、两套规则）
+   左：`brand` 行右端那枚收起，顶栏左侧那枚展开。
+   右：竖排栏最下面那枚收起，顶栏右侧那枚展开。
+   收起只把对应那一列变 0，`--side-w` 原样留着（再展开还是拖出来的宽度）。
+   栏本身 `display:none`，所以 `main` 要显式占第 2 列 ——
+   否则它会依次落到第 1 列，主区被压成 0 宽。
+   ════════════════════════════════════════════════════════════════ */
+.shell.side-collapsed{grid-template-columns:0 minmax(0,1fr) 46px}
+.shell.side-collapsed .sidebar{display:none}
+.shell.side-collapsed .main{grid-column:2}
+.shell.side-collapsed .rail{grid-column:3}
+.shell.rail-collapsed{grid-template-columns:var(--side-w) minmax(0,1fr) 0}
+.shell.rail-collapsed .rail{display:none}
+.shell.rail-collapsed .main{grid-column:2}
+/* 两边都收起时，上面两条各管一半，合起来要落到「0 / 1fr / 0」。 */
+.shell.side-collapsed.rail-collapsed{grid-template-columns:0 minmax(0,1fr) 0}
+
+/* ════════════════════════════════════════════════════════════════
+   终端打开（`term-open`）—— 它是 `.shell` 的一列，不是浮层
+   列序：左边栏 / 主区 / 终端 / 右缘栏。主区因此变窄，
+   这正是"挤占对话页面的位置、和对话页一个层"（用户指定）。
+   收起左栏 / 右栏时，这一列还在（终端不跟着右边栏一起收）。
+   ════════════════════════════════════════════════════════════════ */
+.shell.term-open{grid-template-columns:var(--side-w) minmax(0,1fr) var(--term-w) 46px}
+.shell.term-open .main{grid-column:2}
+.shell.term-open .terminal-pane{grid-column:3}
+.shell.term-open .rail{grid-column:4}
+.shell.side-collapsed.term-open{grid-template-columns:0 minmax(0,1fr) var(--term-w) 46px}
+.shell.side-collapsed.term-open .rail{grid-column:4}
+.shell.rail-collapsed.term-open{grid-template-columns:var(--side-w) minmax(0,1fr) var(--term-w) 0}
+.shell.side-collapsed.rail-collapsed.term-open{grid-template-columns:0 minmax(0,1fr) var(--term-w) 0}
 
 /* ════════════════════════════════════════════════════════════════
    右侧竖排栏 + 抽屉
@@ -871,6 +923,9 @@
   background:transparent;color:var(--c-accent-fg-36);cursor:pointer}
 .rail-btn:hover{background:var(--c-app-bg-08);color:var(--c-accent-fg-06)}
 .rail-btn.on{background:var(--c-accent-bg-17);color:var(--c-accent-fg-05)}
+/*:竖排栏最上面那枚「收起右边栏」（用户 2026-12-08 从底部挪到顶部）。
+    与下面那排面板按钮多空一格 —— 它不是"又一个面板"。 */
+.rail-collapse{margin-bottom:6px}
 /* 收起时的位移是 `calc(100% + 46px)`，不是 `100%` ——
    它的 `right` 就在那条 46px 的栏上，只推自身宽度的话它会停在对话区上方
    （看着像"关不上"），而不是推出屏幕。 */
@@ -910,6 +965,36 @@
    判据见 `HistoryPanel.jsx` 抬头（端点不是工具 · 全量读 · 模型不知道你看过）。 */
 /* 这一格去掉内边距：面板自己是一整块（里面有滚动区），不去掉会套出两个滚动条 */
 .drawer-body.flush{padding:0;overflow:hidden;display:flex;flex-direction:column}
+
+/*:右栏「终端」—— `.shell` 的一列（占位），不是抽屉。
+    左缘那根拖动条与 `.side-resizer` 同一套：9px 命中带 + 1px 线。 */
+.terminal-pane{position:relative;min-width:0;min-height:0;display:flex;flex-direction:column;
+  background:var(--c-app-bg-45);border-left:1px solid var(--c-app-line-11)}
+.terminal-head{height:52px;flex:0 0 52px;display:flex;align-items:center;justify-content:space-between;
+  padding:0 14px 0 18px;border-bottom:1px solid var(--c-app-line-18)}
+.terminal-head b{font-size:13px;font-weight:600}
+.term-resizer{position:absolute;top:0;left:-4px;bottom:0;width:9px;z-index:6;
+  cursor:col-resize;touch-action:none;background:transparent}
+.term-resizer::after{content:"";position:absolute;top:0;bottom:0;left:50%;width:1px;
+  margin-left:-.5px;background:transparent;transition:background .12s ease}
+.term-resizer:hover::after{background:var(--c-accent-bg-15)}
+.term-resizer.on::after{background:var(--c-accent-bg-11);width:2px;margin-left:-1px}
+.terminal{flex:1;min-height:0;display:flex;flex-direction:column;
+  background:var(--c-app-bg-45)}
+/*:浅色下终端与输入框同色（白，跟着「框底色」轴）；深色保持深一档。
+    用户 2026-12-08：浅色里原来那层暖粉底色和整页不像一家的。 */
+:root:not([data-theme="dark"]) .terminal-pane,
+:root:not([data-theme="dark"]) .terminal{background:var(--c-composer-bg)}
+.terminal-out{flex:1;min-height:0;overflow:auto;padding:12px 16px;
+  font-family:ui-monospace,Consolas,"Courier New",monospace;
+  font-size:12.5px;line-height:1.6;color:var(--c-app-fg-08)}
+.terminal-text{margin:0;white-space:pre-wrap;word-break:break-word;font:inherit}
+/* 输入是终端里的一行（提示符 + 无边框输入）—— 看起来和 PowerShell 一样。 */
+.terminal-line{display:flex;align-items:baseline;gap:6px}
+.terminal-prompt{flex:0 0 auto;color:var(--c-accent-fg-40);font:inherit;white-space:pre}
+.terminal-input{flex:1;min-width:0;border:0;outline:0;padding:0;background:transparent;
+  color:inherit;font:inherit;caret-color:var(--c-app-fg-02)}
+.terminal-err{margin:10px 16px 0;color:var(--c-danger-fg-01);font-size:12px}
 
 /* ── 🧭 轨迹面板 ────────────────────────────────────────
    判据见 `TracePanel.jsx` 抬头（默认关 · 按需拉 · 不回灌模型）。 */
@@ -1042,9 +1127,16 @@
   padding:6px 8px;background:transparent;text-align:left;cursor:pointer}
 .thread-row:hover{background:var(--c-side-bg-02)}
 .thread-row.on{background:var(--c-accent-bg-17)}
-.thread-row b{font-size:12px;font-weight:600;color:var(--c-side-fg-02);
+/* 标题那一行：置顶钉 / 未读红点 / 标题 /「当前」横向排。
+   标题吃掉剩余宽度并省略；两头的标都 `flex:0 0 auto` ——
+   侧栏拉窄时它们不参与压缩，不会被标题压过去、也不会消失。 */
+.thread-row-head{display:flex;align-items:center;gap:6px;min-width:0}
+.thread-row b{flex:1 1 auto;min-width:0;font-size:13px;font-weight:600;color:var(--c-side-fg-02);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .thread-row small{font-size:10px;color:var(--c-side-fg-05)}
+/* 「当前」那条会话的尾标 —— 橙色，与置顶钉同一个色族。 */
+.row-current{flex:0 0 auto;font-style:normal;color:var(--c-warn-fg-05);
+  font-size:11px;font-weight:600;white-space:nowrap}
 
 /* 右键菜单 —— `position:fixed`，坐标是屏幕坐标（夹在视口里）。
    它盖在内容上面，关它的三条路（点外面 / Esc / 滚一下）一条都不能少。 */
@@ -1052,7 +1144,7 @@
   border-radius:9px;background:var(--c-app-bg-57);box-shadow:0 10px 30px var(--c-shadow-04);
   /* 菜单里会列出「跟随默认 + N 条配置」，要能滚。
      夹高度而不是夹条目数 —— 12 张卡 × 10 条是用户能建出来的量。 */
-  max-height:72vh;overflow-y:auto}
+  max-height:72vh;overflow-y:auto;overscroll-behavior:contain}
 .ctx-title{padding:5px 9px 6px;color:var(--c-app-fg-25);font-size:10px;overflow:hidden;
   text-overflow:ellipsis;white-space:nowrap}
 .ctx-item{display:flex;align-items:center;gap:7px;width:100%;border:0;border-radius:6px;
@@ -1066,6 +1158,13 @@
    ③ 说明那一段换行（`white-space` 继承的是上面 `.ctx-title` 的 nowrap）。 */
 .ctx-item.on{background:var(--c-app-bg-16);color:var(--c-accent-fg-03);font-weight:600}
 .ctx-item .muted{margin-left:auto;font-size:10px;color:var(--c-side-fg-05);font-weight:400}
+/* 模型那一层的配置列表：只露 6 条，多的在这里面滚 ——
+   用户口径是「不要长长一个」。6 × 34px（`.ctx-item` 实测行高）。 */
+.ctx-model-list{max-height:204px;overflow-y:auto;overscroll-behavior:contain}
+/* 右键菜单里的输入行（「重命名这段对话」）—— 菜单本体 `position:fixed`，
+   不该被窗口边缘夹掉的那套逻辑管；宽度铺满、点它不关菜单（容器已 stopPropagation）。 */
+.ctx-input{width:100%;margin:1px 0 4px;padding:6px 8px;border:1px solid var(--c-app-line-09);
+  border-radius:6px;background:var(--c-app-bg-57);color:var(--c-app-fg-12);font-size:12px}
 .ctx-menu-note{padding:4px 9px 7px;font-size:10.5px;line-height:1.55;color:var(--c-app-fg-25);
   white-space:normal}
 
@@ -1242,6 +1341,15 @@
    ══════════════════════════════════════════════════════════════════ */
 .head-actions{display:flex;align-items:center;gap:8px}
 .cron-list{display:grid;gap:9px;padding-top:18px}
+/* 空态：一张枯树 + 一句话，靠上居中。
+   笔画用 `mask` 取主题的次要前景色 —— 素材只有透明度，明暗跟着主题走。 */
+.cron-empty{display:flex;flex-direction:column;align-items:center;gap:12px;
+  padding:30px 0 10px;text-align:center}
+.cron-empty-art{display:block;width:min(240px,62vw);aspect-ratio:635/640;
+  background:var(--c-app-fg-32);opacity:.62;
+  -webkit-mask:url("./assets/cron-empty-tree.png") center/contain no-repeat;
+  mask:url("./assets/cron-empty-tree.png") center/contain no-repeat}
+.cron-empty p{margin:0}
 .cron-row{display:flex;align-items:flex-start;gap:12px;border:1px solid var(--c-app-line-14);
   border-radius:9px;padding:13px 15px;background:var(--c-app-bg-57);color:var(--c-accent-fg-41)}
 /* 暂停的那条整行压暗 —— 判据：界面上必须一眼看出"它现在不会跑"，
@@ -1331,6 +1439,9 @@ h4.md-h,h5.md-h,h6.md-h{font-size:13.5px}
 .md-copying{font-size:10.5px;color:var(--c-app-fg-31)}
 .md-pre{margin:0;padding:9px 11px;border:1px solid var(--c-app-line-14);border-radius:8px;
   background:var(--c-app-bg-47);overflow:auto}
+/*:浅色下代码框与输入框同色（跟随「框底色」轴）；深色保持深一档。
+    用户 2026-12-08：原来那层淡绿灰与发送框/页面不是一家。 */
+:root:not([data-theme="dark"]) .md-pre{background:var(--c-composer-bg)}
 .md-pre code{font-family:ui-monospace,Consolas,"Cascadia Mono",monospace;
   font-size:12px;line-height:1.55;white-space:pre;color:var(--c-app-fg-07)}
 .md-quote{margin:8px 0;padding:2px 0 2px 11px;border-left:3px solid var(--c-accent-line-13);color:var(--c-accent-fg-26)}
@@ -1408,6 +1519,12 @@ h4.md-h,h5.md-h,h6.md-h{font-size:13.5px}
   background:var(--c-accent-bg-13);border:2px solid transparent;border-radius:999px;background-clip:content-box}
 *::-webkit-scrollbar-thumb:hover{background:var(--c-accent-bg-10);background-clip:content-box}
 *::-webkit-scrollbar-corner{background:transparent}
+/*:深色下的滑块与输入框同色（`--c-composer-bg` = #303030）—— 用户指定，
+    所有会滚的地方（会话区 / 抽屉 / 历史 / 设置右栏）一起生效。
+    hover 亮一档：`--c-accent-bg-10` 在深色下是 #282828，比常态还暗，
+    直接沿用会让"悬停"看起来像"按下去了"。 */
+:root[data-theme="dark"] *::-webkit-scrollbar-thumb{background:var(--c-composer-bg)}
+:root[data-theme="dark"] *::-webkit-scrollbar-thumb:hover{background:var(--c-accent-line-03)}
 
 /* ── 上下文读数 ──────────────────────────────────────
    顶栏那一行 + 点开的面板。判据见 `packages/ui/src/context.js` 顶上那三条，
@@ -1471,7 +1588,12 @@ h4.md-h,h5.md-h,h6.md-h{font-size:13.5px}
    只在真有可转的前台任务时出现（判据在 `ActivityBlock.jsx`）。 */
 .activity-tip{
   margin:0;padding:5px 12px;font-size:11px;color:var(--c-accent-fg-51);
-  background:var(--c-accent-bg-33);border-bottom:1px solid var(--c-app-line-22)}
+  background:var(--c-accent-bg-33);border-bottom:1px solid var(--c-app-line-22);
+  animation:ui-pop .3s cubic-bezier(.2,.7,.3,1)}
+/* 「少动」的用户：横幅只换字，不做进场动画（内容照样更新）。 */
+@media (prefers-reduced-motion:reduce){
+  .activity-head b,.activity-tip{animation:none}
+}
 
 /* ── 审批盘：两步确认 · 键盘 · 升级项 · 停靠 ──────────
    判据在 `approval-model.js`；这里只管看得出区别：
@@ -1709,8 +1831,10 @@ h4.md-h,h5.md-h,h6.md-h{font-size:13.5px}
 .side-chats{display:flex;flex-direction:column;gap:2px;padding:10px 0 8px;
   border-bottom:1px solid var(--c-side-line-02);max-height:190px;overflow:auto;
   flex:0 0 auto}
-.side-chats-title{margin:0 0 4px;padding:0 7px;font-size:12px;font-weight:600;
-  color:var(--c-side-fg-05)}
+/*:与「任务」那一栏的标题同一档：15px / 700 / 正文色。
+    此前是 12px / 600 / 侧栏灰 —— 两个栏目名一个像标题、一个像副标签。 */
+.side-chats-title{margin:0 0 4px;padding:0 7px;font-size:15px;font-weight:700;
+  color:var(--c-app-fg-02)}
 .side-chat{display:flex;align-items:center;gap:8px;min-height:30px;padding:0 9px;
   border:0;border-radius:7px;background:transparent;color:var(--c-side-fg-04);
   font:inherit;font-size:12.5px;text-align:left;cursor:pointer}
@@ -1894,9 +2018,12 @@ h4.md-h,h5.md-h,h6.md-h{font-size:13.5px}
       与表单（`.skill-btn` / `.muted`）全部沿用现成的 —— 只加这里这几样。
     两处如实标的状态色：`.set-flag.elsewhere`（在别处）与
       `.set-flag.todo`（尚未实现）—— 它们不是错误，所以都不是红的。 */
-.set-tab{display:block;width:100%;text-align:left;border:0;background:transparent;
-  padding:8px 10px;border-radius:8px;font:inherit;font-size:12.5px;color:var(--c-accent-fg-08);
-  cursor:pointer}
+/*: 图标 + 文字横排（图标拿 `currentColor`，选中/深浅色都跟着字色走）。
+    `svg` 不参与挤压：窄栏里被压扁的图标比没有更难看。 */
+.set-tab{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;
+  background:transparent;padding:8px 10px;border-radius:8px;font:inherit;font-size:13.5px;
+  color:var(--c-accent-fg-08);cursor:pointer}
+.set-tab>svg{flex:0 0 auto}
 /*:高亮与内容标题必须自洽 —— 侧栏高亮的那一项与内容标题
     不能各说各的（只有一项是 `<b>`、标题却写死另一屏）。 */
 .set-tab:hover{background:var(--c-app-bg-27)}
@@ -1995,8 +2122,10 @@ h4.md-h,h5.md-h,h6.md-h{font-size:13.5px}
     （组件里两处都取自同一个 `v`）—— 分两处就会漂。 */
 .switch{flex:0 0 auto;width:38px;height:22px;border:0;border-radius:999px;padding:0;
   background:var(--c-app-bg-06);position:relative;cursor:pointer;transition:background .15s}
+/*:圆钮用专用令牌：浅色跟「框底色」（白），深色固定亮灰 ——
+    否则深色下它与轨道同色，关着时整颗开关看不见（用户 2026-12-08）。 */
 .switch i{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;
-  background:var(--c-app-bg-57);box-shadow:0 1px 2px var(--c-shadow-05);transition:left .15s}
+  background:var(--c-switch-knob);box-shadow:0 1px 2px var(--c-shadow-05);transition:left .15s}
 .switch.on{background:var(--c-accent-bg-06)}
 .switch.on i{left:19px}
 .switch:disabled{opacity:.5;cursor:not-allowed}
@@ -2071,6 +2200,22 @@ h4.md-h,h5.md-h,h6.md-h{font-size:13.5px}
 .ep-form{display:flex;flex-direction:column;gap:9px;border-top:1px solid var(--c-app-line-19);
   padding-top:12px}
 .ep-form h3{margin:0 0 2px;font-size:13px;color:var(--c-app-fg-02)}
+/*: 「新建配置」那一行 + 右边的供货方式切换。没有第二条通道的卡不显示切换。 */
+.ep-form-head{display:flex;align-items:center;justify-content:space-between;
+  gap:10px;flex-wrap:wrap}
+.ep-form-head h3{margin:0}
+.ep-modes{display:inline-flex;border:1px solid var(--c-app-line-19);
+  border-radius:999px;overflow:hidden}
+.ep-mode{border:0;background:transparent;color:var(--c-accent-fg-43);font:inherit;
+  font-size:11.5px;padding:3px 12px;cursor:pointer}
+.ep-mode:hover{color:var(--c-app-fg-02)}
+.ep-mode.on{background:var(--c-accent-bg-31);color:var(--c-accent-fg-17)}
+/*: 自定义请求头（高级区）。两列输入 + 删除。 */
+.ep-headers{display:flex;flex-direction:column;gap:7px;margin-top:2px}
+.ep-headers-head{display:flex;align-items:center;justify-content:space-between;
+  font-size:12px;color:var(--c-app-fg-12)}
+.ep-header-row{display:grid;grid-template-columns:1fr 1fr auto;gap:6px;align-items:center}
+.ep-header-row input{min-width:0}
 .ep-check{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--c-app-fg-12)}
 .ep-check input{accent-color:var(--c-accent-bg-03)}
 /*:容量输入框上方的警示文案。
@@ -2118,11 +2263,18 @@ h4.md-h,h5.md-h,h6.md-h{font-size:13.5px}
   padding-right:max(28px,calc((100% - 780px)/2));
   border-top:1px solid var(--c-app-line-18);background:var(--c-app-bg-48);
   /*: 「回到底部」—— 只在用户自己往上翻（不再贴底）时出现。
-    用户往上翻时不要被强行拽回底部；这一颗是他自己回去的路。 */
-.scroll-bottom{position:absolute;right:18px;top:-40px;z-index:7;display:flex;align-items:center;gap:6px;
-  padding:6px 12px;border-radius:999px;border:1px solid var(--c-app-line-14);background:var(--c-app-bg-57);
-  color:var(--c-accent-fg-08);font-size:11px;box-shadow:0 2px 8px var(--c-shadow-03);cursor:pointer}
-.scroll-bottom:hover{background:var(--c-app-bg-28)}
+    用户往上翻时不要被强行拽回底部；这一颗是他自己回去的路。
+    用户 2026-12-08：图标版（`bg-down.svg`）悬浮在输入框正上方居中；
+    显隐是渐隐（`opacity` + 6px 上移），不是 DOM 挂载/卸载的闪现。 */
+.scroll-bottom{position:absolute;left:50%;top:-42px;z-index:7;
+  display:grid;place-items:center;width:38px;height:38px;padding:0;
+  border:0;border-radius:50%;background:transparent;color:var(--c-accent-fg-08);
+  cursor:pointer;filter:drop-shadow(0 2px 6px var(--c-shadow-03));
+  opacity:0;transform:translate(-50%,6px);pointer-events:none;
+  transition:opacity .18s ease, transform .18s ease}
+.scroll-bottom.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+.scroll-bottom:hover{color:var(--c-accent-fg-03)}
+@media (prefers-reduced-motion:reduce){.scroll-bottom{transition:none}}
 
 /* "掉回下面"是一条真会播的过渡 —— 见下面草稿态那条 `padding-bottom`。
      `padding` 可插值（不像 `justify-content`），整个下移是连续的，不是瞬移。
@@ -2197,7 +2349,7 @@ h4.md-h,h5.md-h,h6.md-h{font-size:13.5px}
 .thread-group{display:grid;gap:2px;min-width:0;grid-template-columns:minmax(0,1fr);
   align-content:start}
 .group-row{display:flex;align-items:center;gap:6px;padding:5px 7px;border:0;border-radius:6px;
-  background:transparent;color:var(--c-accent-fg-13);font-size:12px;text-align:left}
+  background:transparent;color:var(--c-accent-fg-13);font-size:13px;text-align:left}
 .group-row:hover{background:var(--c-side-bg-01)}
 .group-row b{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .group-row small{color:var(--c-side-fg-05);font-size:10px;font-weight:600}
@@ -2228,12 +2380,9 @@ h4.md-h,h5.md-h,h6.md-h{font-size:13.5px}
 .thread-notice button:hover{background:var(--c-warn-bg-06)}
 
 /* ── 置顶 ──────────────────────────────────────────────────────
-   置顶区在最上面、平铺；组头 `置顶` 用一个比文件夹更小的标。 */
-.pinned-block{margin-bottom:5px;padding-bottom:5px;border-bottom:1px dashed var(--c-accent-line-12)}
-.pin-head{display:flex;align-items:center;gap:5px;padding:3px 7px;color:var(--c-accent-fg-49);
-  font-size:10px;font-weight:700;letter-spacing:.06em}
-/* 标题那一行里的置顶标（`<b>` 内联，不占新行） */
-.pin-mark{vertical-align:-1px;margin-right:4px;color:var(--c-accent-fg-51)}
+   置顶的对话直接铺在最上面，不再单独画「置顶」集合 ——
+   区别只在标题前面那颗橙色钉子（`<b>` 外面、标题行最左）。 */
+.pin-mark{flex:0 0 auto;vertical-align:-1px;color:var(--c-warn-fg-09)}
 .group-row.pinned b{color:var(--c-accent-fg-18)}
 .group-row.pinned b::after{content:" · 置顶";color:var(--c-accent-fg-56);font-size:10px;font-weight:400}
 
@@ -2243,9 +2392,26 @@ h4.md-h,h5.md-h,h6.md-h{font-size:13.5px}
       这里只管摆位；一个颜色字面量都不许有（`test_every_color_is_a_token`）。
    ════════════════════════════════════════════════════════════════ */
 /* 主题模式（浅色 / 深色 / 跟随系统）—— 一个上拉框，与「工作模式」那一排同款。 */
-.theme-mode{display:flex;align-items:center;gap:9px;justify-content:flex-end;margin:0 0 10px;
+.theme-mode{display:flex;align-items:center;gap:9px;justify-content:flex-start;margin:0 0 10px;
   font-size:11px;color:var(--c-app-fg-21)}
-.theme-grid{display:flex;flex-wrap:wrap;gap:9px 16px;justify-content:flex-end;max-width:430px}
+/*: 一行：`主题` + 三颗模式按钮。⚠️ 必须带 `.set-row >` —— `.set-row > div`
+    把它设成了 `flex-direction:column`（原来标签和控件上下两行就是这么来的）。 */
+.set-row > .theme-mode{flex-direction:row;align-items:center;justify-content:flex-start}
+.theme-modes{display:inline-flex;gap:3px;padding:3px;border-radius:8px;
+  background:var(--c-app-bg-30)}
+.theme-mode-btn{width:30px;height:26px;display:grid;place-items:center;border:0;
+  border-radius:6px;background:transparent;color:var(--c-accent-fg-33);cursor:pointer}
+.theme-mode-btn:hover:not(:disabled){background:var(--c-app-bg-08);color:var(--c-app-fg-06)}
+.theme-mode-btn.on{background:var(--c-accent-bg-19);color:var(--c-accent-fg-14)}
+.theme-mode-btn:disabled{opacity:.5;cursor:not-allowed}
+/*: 六个色块两列排（用户 2026-12-08：原来一列拉得太长）。
+    ⚠️ 选择器必须带 `.set-row >` —— `.set-row > div` 把这些子 div 设成了
+    `flex-direction:column`，裸 `.theme-grid` 的特异性压不过它，
+    写成 flex 也还是一列。`grid` 不受 flex-direction 影响，两列才立得住。
+    「恢复默认」占满一行（`1 / -1`），不跟色块挤在半格。 */
+.set-row > .theme-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:9px 16px;max-width:430px;width:100%;justify-items:start}
+.set-row > .theme-grid > .skill-btn{grid-column:1 / -1;justify-self:start}
 .theme-cell{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--c-app-fg-21);
   white-space:nowrap}
 .theme-cell input[type=color]{width:30px;height:24px;padding:0;border:1px solid var(--c-app-line-14);
@@ -2309,8 +2475,40 @@ h4.md-h,h5.md-h,h6.md-h{font-size:13.5px}
 .att-img-missing{display:grid;place-items:center;width:100%;height:100%;padding:4px;
   font-size:9px;line-height:1.2;color:var(--c-app-fg-21);white-space:normal}
 
+/* ── 卡片弹窗的进场 / 退场 ──────────────────────────────
+   进场：遮罩淡入 + 面板从下方 8px 弹起。
+   退场：由 `use-modal-close.js` 先挂 `closing` 播 ~160ms 再卸载
+        （父组件是条件渲染的，不延迟就永远只剩"闪现"）。
+   面板统一取 `.backdrop` 的第一个子元素；`.img-viewer` 除外 ——
+   它自己那套放大 / 缩小在下面（晚于本块的规则会覆盖掉这里的动画）。 */
+.backdrop:not(.img-viewer) > :first-child{animation:modal-pop-in .22s cubic-bezier(.2,.7,.3,1)}
+/*:关的那一帧立刻让出指针 —— 退场那 160ms 里它还是满屏的一层，
+    万一 `onClose` 没跑到（异常/卸载竞态），**不能让它把整个界面按住**
+    （用户 2026-12-08 报的"点两下冻住"里最坏的那种）。
+    淡出/缩小只做在面板上，不碰带 `backdrop-filter` 的整块背罩。 */
+.backdrop.closing{pointer-events:none}
+.backdrop.closing:not(.img-viewer) > :first-child{
+  opacity:0;transform:scale(.97);transition:transform .16s ease,opacity .16s ease}
+@keyframes modal-pop-in{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){
+  .backdrop:not(.img-viewer) > :first-child{animation:none}
+  .backdrop.closing:not(.img-viewer) > :first-child{transition:none}
+}
+
 /* ── 全屏看大图（`image-viewer.jsx`，产物与用户附件共用一份）── */
-.img-viewer{padding:0}
+/*:开关是"放大 / 缩小"，不是闪现：进场整块淡入 + 大图 0.92 → 1；
+    退场由组件自己等 170ms 播完再卸载（`requestClose`），这里只负责画。
+    `prefers-reduced-motion` 那档两边都关掉。 */
+.img-viewer{padding:0;animation:img-viewer-in .18s ease}
+.img-viewer .artifact-large{animation:img-viewer-zoom .22s cubic-bezier(.2,.7,.3,1)}
+.img-viewer.closing{opacity:0;transition:opacity .16s ease}
+.img-viewer.closing .artifact-large{transform:scale(.94);transition:transform .16s ease}
+@keyframes img-viewer-in{from{opacity:0}to{opacity:1}}
+@keyframes img-viewer-zoom{from{transform:scale(.92)}to{transform:none}}
+@media (prefers-reduced-motion:reduce){
+  .img-viewer,.img-viewer .artifact-large{animation:none}
+  .img-viewer.closing,.img-viewer.closing .artifact-large{transition:none}
+}
 .img-nav{position:fixed;top:50%;transform:translateY(-50%);display:grid;place-items:center;
   width:42px;height:42px;border-radius:50%;cursor:pointer;z-index:12;
   border:1px solid var(--c-app-line-14);background:var(--c-app-bg-57);color:var(--c-app-fg-21)}
@@ -2594,12 +2792,14 @@ code.le-val{font-size:12.5px}
 /* @generated dark-palette:start */
 /* 本块由 scripts/derive_dark_palette.py 生成 —— 别手改，改浅色那一侧后重跑。 */
 :root[data-theme="dark"]{
-  --th-side-bg: #17181a;
+  --th-side-bg: #1f1f1f;
   --th-side-fg: #cfd2d4;
-  --th-app-bg: #0f1011;
+  --th-app-bg: #191919;
   --th-box-bg: #191a1c;
   --th-box-fg: #e6e7e8;
   --th-select: #2e3238;
+  --c-composer-bg: #303030;
+  --c-switch-knob: #e6e7e8;
   --muted: #bebebe;
   --line: #333333;
   --mint: #171717;
@@ -2610,6 +2810,7 @@ code.le-val{font-size:12.5px}
   --c-warn-bg: #201b09;
   --c-warn-line: #47402a;
   --c-warn-fg: #eec22f;
+  --c-incident-fg: #ecb913;
   --c-danger-solid: #d3524b;
   --c-on-danger: #ebebeb;
   --c-on-danger-line: rgba(255,255,255,.55);
@@ -2659,7 +2860,7 @@ code.le-val{font-size:12.5px}
   --c-app-bg-03: rgba(61,61,61,0.30);
   --c-app-bg-04: #222222;
   --c-app-bg-05: #1b1b1b;
-  --c-app-bg-06: #191919;
+  --c-app-bg-06: #3b3b3b;
   --c-app-bg-07: #181818;
   --c-app-bg-08: #181818;
   --c-app-bg-09: #171717;
@@ -2811,7 +3012,7 @@ code.le-val{font-size:12.5px}
   --c-accent-bg-03: #2f2f2f;
   --c-accent-bg-04: #2c2c2c;
   --c-accent-bg-05: #2e2e2e;
-  --c-accent-bg-06: #2e2e2e;
+  --c-accent-bg-06: #28853c;
   --c-accent-bg-07: #2d2d2d;
   --c-accent-bg-08: #2b2b2b;
   --c-accent-bg-09: #2b2b2b;
@@ -3098,7 +3299,7 @@ code.le-val{font-size:12.5px}
 .incidents-banner{
   margin:14px auto 0;max-width:560px;padding:10px 16px;border-radius:10px;
   background:var(--c-warn-bg);border:1px solid var(--c-warn-line);
-  color:var(--c-warn-fg);font-size:13px;line-height:1.55;text-align:center;
+  color:var(--c-incident-fg);font-size:13px;line-height:1.55;text-align:center;
 }
 .incidents-list{
   margin:8px 0 0;padding:0;list-style:none;
@@ -3140,3 +3341,22 @@ code.le-val{font-size:12.5px}
   background:var(--c-app-bg-48);color:inherit;font:inherit}
 .netcreds-actions{display:flex;gap:8px}
 @media (max-width: 720px){.netcreds-body{grid-template-columns:1fr}}
+
+/* 端配置页很长：滚到一头之后，另一头留一个回跳入口。 */
+.page-jump{
+  position:fixed;right:26px;z-index:8;
+  display:flex;align-items:center;gap:6px;
+  height:34px;padding:0 13px;
+  border:1px solid var(--c-app-line-04);border-radius:18px;
+  background:var(--c-app-bg-57);color:var(--c-accent-fg-27);
+  box-shadow:0 4px 16px var(--c-shadow-13);
+  font-size:11px;font-weight:600;
+}
+.page-jump.down{bottom:24px}
+.page-jump.up{bottom:66px}
+.page-jump:hover{color:var(--c-app-fg-04)}
+
+/*:深色下用户气泡与输入框同色 —— 两者都取 `--c-composer-bg`（#303030）。
+    浅色不动：那边气泡仍是强调底色（`--c-accent-bg-29` 的淡绿），
+    与白色输入框本来就分得开。 */
+:root[data-theme="dark"] .message.user .bubble{background:var(--c-composer-bg)}

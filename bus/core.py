@@ -253,6 +253,16 @@ def init_bus(config: dict, **channel_deps) -> SecurityGuard:
             settings = _json.loads(settings_path.read_text(encoding="utf-8"))
         except Exception:
             pass
+    #: 旧版本存下来的默认规避清单，清一次（用户 2026-11-30 拍板）。
+    #: 失败不拦启动 —— 下一次启动会再试。
+    try:
+        from core.workspace import reset_legacy_forbidden_dirs
+        if reset_legacy_forbidden_dirs(
+                settings_path, Path("data/runtime/forbidden_dirs_reset.json")):
+            settings = _json.loads(settings_path.read_text(encoding="utf-8"))
+            print("[bus] legacy default forbidden directories cleared (user-configured list only)")
+    except Exception as exc:                                    # noqa: BLE001
+        print(f"[bus] WARNING: forbidden-directory reset skipped ({type(exc).__name__}: {exc})")
 
     # -- Security guard (v2) --
     sec_cfg = config.get("security", {})
@@ -328,6 +338,20 @@ def init_bus(config: dict, **channel_deps) -> SecurityGuard:
     from bus.registry import register_file_tools
     register_file_tools()
     print("[bus] file tools registered (read_file/write_file/edit_file/glob/grep)")
+
+    # -- 本地 git 读 / 写 --
+    from bus.registry import register_git_tools
+    register_git_tools()
+    print("[bus] git tools registered (git_read/git_write)")
+
+    # -- 外部 MCP 的资源读取 --
+    from bus.registry import register_mcp_resource_tool
+    register_mcp_resource_tool()
+    print("[bus] MCP resource tool registered (mcp_resource)")
+
+    # -- 会话级结构化输出（按需发给模型）--
+    from bus.registry import register_final_output_tool
+    register_final_output_tool()
 
     # -- 带自定义头的 HTTP 请求（出网权限重构 P2）--
     # 每角色：出网审批 + 头白名单 + 审计。没配凭据条目也能用（只是没有注入）。

@@ -322,10 +322,10 @@ export function Channels({ client, notify, connected }) {
         <div><small>CHANNELS</small><h2>{t("通道")}</h2></div>
         <button onClick={load} disabled={!connected}><RefreshCw size={15} />{t("刷新")}</button>
       </div>
-      <p className="ch-note">{t("把 Agent 接到微信、飞书、钉钉或 Telegram。")}</p>
+      <p className="ch-note">{t("将 Crannia 连接至您的其它渠道")}</p>
       {/* 多个通道可以同时运行（各自一条线程，共用一套管线）；
           这一行是为了让"两张卡都是运行中"看起来是正常的，而不是以为界面错了。 */}
-      <p className="ch-note">{t("可以同时运行多个通道（运行中的有绿框）；「默认通道」是下次启动时自动拉起的那一个。")}</p>
+      <p className="ch-note">{t("允许同时运行多个通道，运行中的通道会有绿框标记；选择一个通道设为默认，它会在 Crannia 启动时自动拉起")}</p>
 
       {cfg === null && <p className="ch-note">{t("读取中…")}</p>}
       {err && <p className="ch-error">{err}</p>}

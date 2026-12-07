@@ -1,6 +1,9 @@
 """
-Tests for the file_parser PDF operations (pdf_info, merge_pdfs,
-split_pdf, extract_pages).
+Tests for the file_parser PDF operations (pdf_info, pdf_edit, image_edit).
+
+The per-action implementations (merge_pdfs / split_pdf / extract_pages / …)
+stay in the handler and are exercised both directly and through the
+`pdf_edit` / `image_edit` dispatch entries.
 
 Usage:
     cd <仓库根>
@@ -667,6 +670,125 @@ def test_new_tools_strip_path_traversal_from_output_name():
         assert Path(r2["output_path"]).parent.name == "workspace", r2["output_path"]
 
 
+# ------------------------------------------------------------------
+# 合并入口：pdf_edit / image_edit
+# ------------------------------------------------------------------
+
+def test_pdf_edit_routes_every_op():
+    """每个 op 派到原来那件实现；op 不认识时拒，不静默选一个默认动作。"""
+    with sandbox():
+        _setup_security()
+        from skills.file_parser.handler import pdf_edit
+        from pypdf import PdfReader
+        _mk_pdf(Path("workspace/a.pdf"), 2, label="A")
+        _mk_pdf(Path("workspace/b.pdf"), 1, label="B")
+        _mk_img(Path("workspace/i1.png"), size=(40, 30))
+        _mk_img(Path("workspace/i2.png"), size=(40, 30))
+
+        merged = pdf_edit("merge", file_paths=["workspace/a.pdf", "workspace/b.pdf"],
+                          output_name="m.pdf")
+        assert merged["success"] and merged["total_pages"] == 3, merged
+
+        split = pdf_edit("split", file_path="workspace/a.pdf", pages_per_file=1,
+                         output_pattern="a_part{n}.pdf")
+        assert split["success"] and split["file_count"] == 2, split
+
+        ext = pdf_edit("extract", file_path="workspace/a.pdf", pages=[2])
+        assert ext["success"] and ext["extracted_page_count"] == 1, ext
+
+        reo = pdf_edit("reorder", file_path="workspace/a.pdf", pages=[2, 1, 1])
+        assert reo["success"] and reo["page_count"] == 3, reo
+
+        rot = pdf_edit("rotate", file_path="workspace/a.pdf", angle=90, pages=[1])
+        assert rot["success"] and rot["rotated_pages"] == 1, rot
+        assert [p.rotation for p in PdfReader(rot["output_path"]).pages] == [90, 0]
+
+        comp = pdf_edit("compress", file_path="workspace/a.pdf")
+        assert comp["success"], comp
+
+        img2pdf = pdf_edit("images_to_pdf",
+                           file_paths=["workspace/i1.png", "workspace/i2.png"])
+        assert img2pdf["success"] and img2pdf["page_count"] == 2, img2pdf
+
+        bad = pdf_edit("nope", file_path="workspace/a.pdf")
+        assert not bad["success"] and "op" in bad["error"], bad
+
+
+def test_image_edit_routes_every_op():
+    with sandbox():
+        _setup_security()
+        from skills.file_parser.handler import image_edit
+        _mk_img(Path("workspace/i.png"), size=(200, 100))
+
+        c = image_edit("compress", file_path="workspace/i.png",
+                       quality=60, max_width=50)
+        assert c["success"] and c["output_size"] == [50, 25], c
+
+        r = image_edit("resize", file_path="workspace/i.png", width=40)
+        assert r["success"] and r["output_size"] == [40, 20], r
+
+        v = image_edit("convert", file_path="workspace/i.png", target_format="jpg")
+        assert v["success"] and v["target_format"] == "jpg", v
+
+        t = image_edit("rotate", file_path="workspace/i.png", angle=90)
+        assert t["success"] and t["angle"] == 90, t
+
+        assert not image_edit("nope", file_path="workspace/i.png")["success"]
+
+
+def test_edit_entries_refuse_missing_params_naming_the_op():
+    """缺参数时错误里要有 op 名 —— 否则模型不知道是哪一步缺了东西。"""
+    with sandbox():
+        _setup_security()
+        from skills.file_parser.handler import pdf_edit, image_edit
+        assert "merge" in pdf_edit("merge")["error"]
+        assert "split" in pdf_edit("split")["error"]
+        assert "extract" in pdf_edit("extract", file_path="workspace/x.pdf")["error"]
+        assert "compress" in image_edit("compress")["error"]
+        # 参数齐了、由实现自己拒的那一类照旧
+        _mk_img(Path("workspace/x.png"))
+        assert not image_edit("resize", file_path="workspace/x.png")["success"]
+
+
+def test_extract_archive_really_extracts_a_zip():
+    """回归：`extract_archive` 从 office_parser 搬过来时漏了两个 import。
+
+    现场是 v0.11.1154 的搬迁：函数里用 `os.walk` 与 `except WriteNeedsApproval`，
+    而本模块既没 `import os`、也没导入那个异常，所以解压成功那一步也会
+    NameError。`ast.parse` 看不出来（它不是语法错误），只能真跑一次。
+    """
+    import zipfile
+    with sandbox():
+        _setup_security()
+        from skills.file_parser.handler import extract_archive
+        src = Path("workspace/t.zip")
+        with zipfile.ZipFile(str(src), "w") as zf:
+            zf.writestr("a.txt", "hello")
+            zf.writestr("sub/b.txt", "world")
+        r = extract_archive(str(src))
+        assert r.get("success"), r
+        assert r.get("file_count") == 2, r
+        assert Path(r["extracted_to"]).is_dir(), r
+
+
+def test_manifest_exposes_merged_entries_not_old_names():
+    """工具面是靶子：旧名必须摘干净，新入口必须有实现函数。"""
+    import yaml
+    import skills.file_parser.handler as H
+    m = yaml.safe_load(
+        (_PROJECT_ROOT / "skills" / "file_parser" / "manifest.yaml")
+        .read_text(encoding="utf-8"))
+    names = {t["name"] for t in m["tools"]}
+    assert {"pdf_edit", "image_edit", "pdf_info"} <= names, names
+    old = {"merge_pdfs", "split_pdf", "extract_pages", "reorder_pdf_pages",
+           "rotate_pdf_pages", "images_to_pdf", "compress_pdf",
+           "compress_image", "resize_image", "convert_image_format",
+           "rotate_image"}
+    assert not (old & names), f"旧工具面没摘干净: {sorted(old & names)}"
+    missing = [n for n in names if not hasattr(H, n)]
+    assert not missing, f"manifest 声明了却没有实现: {missing}"
+
+
 if __name__ == "__main__":
     tests = [
         # pdf_info
@@ -724,6 +846,15 @@ if __name__ == "__main__":
         ("test_rotate_image_expands_canvas", test_rotate_image_expands_canvas),
         ("test_new_tools_strip_path_traversal_from_output_name",
          test_new_tools_strip_path_traversal_from_output_name),
+        # 合并入口（pdf_edit / image_edit）
+        ("test_pdf_edit_routes_every_op", test_pdf_edit_routes_every_op),
+        ("test_image_edit_routes_every_op", test_image_edit_routes_every_op),
+        ("test_edit_entries_refuse_missing_params_naming_the_op",
+         test_edit_entries_refuse_missing_params_naming_the_op),
+        ("test_manifest_exposes_merged_entries_not_old_names",
+         test_manifest_exposes_merged_entries_not_old_names),
+        ("test_extract_archive_really_extracts_a_zip",
+         test_extract_archive_really_extracts_a_zip),
     ]
 
     passed = 0

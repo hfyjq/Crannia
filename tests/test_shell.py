@@ -522,9 +522,9 @@ def test_grant_then_execute() -> None:
 def test_timeout_is_clamped() -> None:
     print("\n-- 5d. 超时额度 --")
     from core.shell import DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS, _run
-    # 默认 30s 是有意定的值（实测中位 39ms、只有 1/163 撞满过 120s），
+    # 默认 45s 是有意定的值（实测中位 39ms；45s 给安装/构建这类慢活留余量），
     #   改这个常量要同时改这里的期望值 —— 别把不一致读成"漂了"。
-    check("默认 30s", DEFAULT_TIMEOUT_MS == 30_000, str(DEFAULT_TIMEOUT_MS))
+    check("默认 45s", DEFAULT_TIMEOUT_MS == 45_000, str(DEFAULT_TIMEOUT_MS))
     check("上限 600s", MAX_TIMEOUT_MS == 600_000, str(MAX_TIMEOUT_MS))
     r = _run("sleep 10", Path.cwd(), 1200)   # 1.2s，远小于 sleep
     check("★ 超时会被真的掐断", r.get("timed_out") is True, repr(r)[:200])

@@ -198,6 +198,12 @@ BLOCKS: dict[str, dict] = {
             {"js": "packages/ui/src/Endpoint.jsx"},
             {"js": "packages/ui/src/endpoint-form.js"},
             {"js": "packages/ui/src/provider-icons.js"},
+            #: 计费方式的标签、地址提示与注意事项 —— 这几句由后端铸
+            #:   （`CARD_MODES` / `CARDS`），前端只负责 `t(…)` 显示。
+            #:   产者不登记，它们就永远进不了表：英文界面回落中文，而
+            #:   `i18n_apply` 会把手加进 `en.json` 的那几条当孤儿删掉
+            #:   （`按量` / `套餐` 就这样丢过一次；同 AutoRulesPanel / NetCreds）。
+            {"file": "core/model_configs.py", "names": ["CARDS", "CARD_MODES"]},
         ],
     },
     "06-schedules": {

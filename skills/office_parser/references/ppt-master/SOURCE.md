@@ -69,7 +69,7 @@
 
 | 词 | 上游的意思 | 我们的意思 |
 |---|---|---|
-| beautify / 美化 | 重新排版 —— 内容逐字不动、继承原视觉身份、产出一份新的 pptx | 我们那 5 件工具（`set_ppt_background` / `crop_ppt_picture` / `add_ppt_audio` / `set_ppt_master_text_style` / `set_ppt_background_graphics`）是就地改属性 |
+| beautify / 美化 | 重新排版 —— 内容逐字不动、继承原视觉身份、产出一份新的 pptx | 我们那 4 件工具（`set_ppt_background` / `crop_ppt_picture` / `add_ppt_audio` / `set_ppt_master_text_style`）是就地改属性 |
 
 上游那份文档里逐字写着 beautify "is not a patch over the original"，
 而我们那 5 件恰恰就是 patch。两件事撞名了，读的时候别混。

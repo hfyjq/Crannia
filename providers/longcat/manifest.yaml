@@ -1,0 +1,16 @@
+kind: provider
+name: longcat
+version: 0.2.0
+description: LongCat — 美团 LongCat 系列
+api_mode: openai_compat
+config:
+  base_url: https://api.longcat.chat/openai/v1
+  default_model: LongCat-2.5
+  context_window: 1048576
+  supports_function_calling: true
+  supports_streaming: true
+  tokenizer_encoding: cl100k_base
+  creator: longcat
+  website: https://longcat.chat/
+env_keys:
+- LONGCAT_API_KEY

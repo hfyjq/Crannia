@@ -148,9 +148,8 @@ _ISOLATED_EXTERNAL_TOOLS: frozenset[str] = frozenset({
     "web_fetch", "web_search",
     # 邮件（发件人可控）
     "get_email", "search_emails", "summarize_emails",
-    # 他人可写的文档正文与批注
+    # 他人可写的文档正文
     "get_document_text", "read_excel_data",
-    "get_all_comments", "get_comments_by_author", "get_comments_for_paragraph",
 })
 
 #: 结果要包 `<user_document>` 隔离标签的工具（OWASP ASI01）。
@@ -194,6 +193,12 @@ _ISOLATED_DOC_TOOLS: frozenset[str] = (
         # 符号查询回的是源码片段与文档注释（语言服务器从工作区里取出来的），
         # 与 `read_file` 同一个注入面，同样隔离。
         "code_intel",
+        # git 的读回执里有 diff / 提交信息 / blame 出来的源码行 ——
+        # 与 `read_file` 同一个注入面（仓库内容可能是从别处 clone 来的）。
+        "git_read",
+        # 外部 MCP 服务器返回的资源正文，来源不受本机控制；名字不在读家族里，
+        # 手动登记。
+        "mcp_resource",
         # 接管：回执里是窗口标题 / 无障碍树的名字 —— 那是第三人写进那个应用的
         # 文字（网页标题、按钮名、文档正文）。它不能当授权，所以要过隔离。
         # 名字不在读家族里，手动登记（同 `run_command`）。
@@ -215,9 +220,7 @@ _ISOLATED_DOC_TOOLS: frozenset[str] = (
 _TRUSTED_OUTPUT_TOOLS: frozenset[str] = frozenset({
     # 路径 / 计数 / 页数 / 类型 —— 结构化，无散文
     "list_workspace_files", "list_folders", "list_schedules",
-    "list_available_documents",
-    "get_document_info", "get_document_outline", "get_workbook_metadata",
-    "get_merged_cells", "get_design_context",
+    "get_design_context",
     # 数值 + 短语（天气）；歌名 / 平台名（结构化短串）
     "get_weather", "get_forecast", "search_song",
     # 用户自己写的笔记 —— 来源是本会话的用户，不是第三人
@@ -226,6 +229,8 @@ _TRUSTED_OUTPUT_TOOLS: frozenset[str] = frozenset({
     "search_tools",
     # 产出类：返回的是自己的回执 / 确认，不是读来的内容
     "search_and_replace_text",
+    # git 的写回执：提交哈希 / 分支名 / 状态码 —— 短串，装不下一条指令
+    "git_write",
     # 记忆的两件读工具 —— 刻意豁免。名字不落在 `_READ_FAMILIES` 前缀里
     # （`memory_` 不在那张表里），反查读者不会替它们报警，手动登记。
     # 判据：记忆是背景事实，不是不可信数据 —— 给它加
@@ -2793,6 +2798,16 @@ OUTPUT_RECOVERY_MSG = (
     "如果断在句子中间，就从那半句接着写完。剩下的事**拆小一点**做。）"
 )
 
+#: 只思考、没正文、也没有工具调用 —— 让模型接着说完，最多几次。
+#: 与截断恢复分开计数：两种失败的原因不同，共用计数会互相挤占。
+MAX_THINKING_RECOVERY = 3
+THINKING_RECOVERY_KIND = "thinking_recovery"
+
+THINKING_RECOVERY_MSG = (
+    "（系统提示：你刚才完成了思考，但没有给出回答。"
+    "请直接回答用户，或者接着把话说完。）"
+)
+
 #: 框架自己那句话（不是模型说的）—— 与自动刹车收尾同一形状。
 #: 它不进 `messages` —— 那是渲染，不是历史。
 _TRUNCATED_NOTE = (
@@ -2975,12 +2990,20 @@ def _brake_wrap_up(provider, messages, system_prompt, why, fallback,
 
 def _workflow_step(step: dict, dep_outputs: dict, *, snapshot, assistant_msg,
                    provider, session_id: str, spec, slots) -> dict:
-    """跑一步（含重试）—— 永不抛（失败要进报告，不是炸整张图）。"""
+    """跑一步（含重试）—— 永不抛（失败要进报告，不是炸整张图）。
+
+    `output_schema`：子 agent 只回 JSON；解析/校验失败算"没做成"，走同一条重试路
+    （重试时 directive 里带着校验错误）。
+    `isolate`：每次尝试一个独立 worktree；成功提交到 `crannia/<slug>` 分支，
+    失败（含 JSON 不合格）就丢掉那棵树 —— 不让半成品进分支。
+    """
     from core import subagent as SA
     from core import workflow as WF
 
     attempts = 0
     last_error = ""
+    schema = step.get("output_schema") or None
+    isolate = bool(step.get("isolate"))
     for attempt in range(1, int(step.get("retries", 0)) + 2):
         if is_cancelled(session_id):
             return {"id": step["id"], "status": "cancelled", "attempts": attempts,
@@ -2989,20 +3012,67 @@ def _workflow_step(step: dict, dep_outputs: dict, *, snapshot, assistant_msg,
             return {"id": step["id"], "status": "skipped", "attempts": attempts,
                     "skipped_reason": "这一轮的子 agent 位子用完了（32）"}
         attempts = attempt
+
+        wt = None
+        if isolate:
+            from core.workspace import primary_output_dir
+            from core import worktree as _wt
+            try:
+                wt = _wt.create(primary_output_dir())
+            except Exception as exc:                     # noqa: BLE001
+                wt = {"success": False,
+                      "error": "开隔离工作树失败（%s: %s）"
+                               % (type(exc).__name__, exc)}
+            if not wt.get("success"):
+                return {"id": step["id"], "status": "failed", "attempts": attempt,
+                        "error": wt.get("error") or "开隔离工作树失败"}
+
         directive = WF.build_step_directive(
             step, dep_outputs, attempt=attempt, previous_error=last_error)
         try:
             res = SA.run_child(
                 snapshot=snapshot, assistant_msg=assistant_msg,
                 task=step["task"], provider=provider, readonly_mode=False,
-                max_turns=spec.subagent_turns, directive=directive)
+                max_turns=spec.subagent_turns, directive=directive,
+                workspace=(wt["path"] if wt else None))
         except Exception as exc:                         # noqa: BLE001
             res = {"success": False,
                    "error": "子 agent 失败：%s: %s" % (type(exc).__name__, exc)}
+
+        # 结构化输出：先解析/校验，再决定这棵树是收下还是丢掉。
+        data = None
+        if res.get("success") and schema:
+            data, schema_error = WF.parse_step_output(
+                str(res.get("output") or ""), schema)
+            if schema_error:
+                res = {"success": False, "error": schema_error}
+
+        fin: dict = {}
+        if wt:
+            from core import worktree as _wt
+            try:
+                if res.get("success"):
+                    fin = _wt.finish(wt["repo"], wt["path"],
+                                     wt["branch"], wt["slug"])
+                else:
+                    _wt.discard(wt["repo"], wt["path"], wt["branch"])
+                    fin = {"success": True, "changed": [], "branch": "",
+                           "discarded": True}
+            except Exception as exc:                     # noqa: BLE001
+                fin = {"success": False, "branch": wt.get("branch"),
+                       "path": wt.get("path"),
+                       "error": "收口失败（%s: %s）" % (type(exc).__name__, exc)}
+
         if res.get("success"):
+            text = str(res.get("output") or "")
+            row = {"id": step["id"], "status": "completed", "attempts": attempt,
+                   "output": text + (_worktree_receipt(fin) if wt else "")}
+            if data is not None:
+                row["data"] = data
+            if wt:
+                row["worktree"] = fin
             print(f"[workflow] {step['id']} done (attempt {attempt})")
-            return {"id": step["id"], "status": "completed", "attempts": attempt,
-                    "output": str(res.get("output") or "")}
+            return row
         last_error = str(res.get("error") or "子 agent 没做成")
         if is_cancelled(session_id):
             return {"id": step["id"], "status": "cancelled", "attempts": attempts,
@@ -3110,7 +3180,8 @@ def _dispatch_workflow(tool_name: str, tool_args: dict, provider,
                            "error": "%s: %s" % (type(exc).__name__, exc)}
                 results[step["id"]] = row
                 if row["status"] == "completed":
-                    outputs[step["id"]] = row.get("output") or ""
+                    # 整行交给下游：有 data 的步骤，下游要看到解析后的 JSON
+                    outputs[step["id"]] = row
         if plan["on_failure"] == "abort" and any(
                 results.get(s["id"], {}).get("status") != "completed"
                 for s in runnable):
@@ -3268,7 +3339,11 @@ def _dispatch_subagent(tool_name: str, tool_args: dict, provider,
     # 装不上（条目删了 / 配置写坏了 / 缺 key），拒并带路线，
     #    不许静默退回会话模型 —— 那是"设置页写着 A、实际跑 B"（标签不许说谎）。
     from core.subagent_model import configured_model as _sub_model
-    _wanted = _sub_model()
+    _def_model = _agent_def.model if _agent_def is not None else ""
+    _def_name = _agent_def.name if _agent_def is not None else ""
+    _def_path = str(_agent_def.path) if _agent_def is not None else ""
+    _from_def = bool(_def_model)
+    _wanted = _def_model or _sub_model()
     if _wanted:
         from core import model_configs as _mc
         #: `fallback=None` 是承重的：拿一个 fallback 回来就分不出
@@ -3277,13 +3352,18 @@ def _dispatch_subagent(tool_name: str, tool_args: dict, provider,
         if _inst is None:
             _e = _mc.get(_wanted) or {}
             _why = _mc.preflight(_wanted) or "这条配置今天装不上"
-            print(f"[subagent] refused: subagent config from settings unusable ({_why})")
+            print(f"[subagent] refused: subagent config unusable ({_why})")
+            if _from_def:
+                _head = "**子 agent 定义 %s 里写的模型用不了**：" % _def_name
+                _route = "改 %s 的 `model`，或者删掉这一行" % _def_path
+            else:
+                _head = "**设置里给子 agent 指定的模型用不了**："
+                _route = ("去「设置 → 对话设置」改一个，或者清空它"
+                          "（清空 = 沿用当前会话的模型）")
             return json.dumps({
                 "success": False,
-                "error": (f"**设置里给子 agent 指定的模型用不了**："
-                          f"{_e.get('name') or _wanted} —— {_why}\n"
-                          f"去「设置 → 对话设置」改一个，或者清空它"
-                          f"（清空 = 沿用当前会话的模型）。"),
+                "error": (_head + f"{_e.get('name') or _wanted} —— {_why}\n"
+                          + _route + "。"),
             }, ensure_ascii=False)
         provider = _inst
 
@@ -3896,6 +3976,7 @@ def agent_loop(
     #   落法：额度多给 `MAX_OUTPUT_RECOVERY` 个，而没真用掉就不许花 ——
     #   `max_turns` 那一档仍然保证拿得到（`max_turns` 语义一个字节不变）。
     _recovery_left = MAX_OUTPUT_RECOVERY
+    _thinking_left = MAX_THINKING_RECOVERY
     # 收尾钩子
     # 上限 3 次：钩子自己也可能配错，不能让它把一轮无限续下去。
     # `stop_hook_active` 随第二次起为真（下游据此避免重复拦）。
@@ -3946,7 +4027,8 @@ def agent_loop(
     while True:
         turn += 1
         if (max_turns is not None
-                and turn >= max_turns + (MAX_OUTPUT_RECOVERY - _recovery_left)):
+                and turn >= max_turns + (MAX_OUTPUT_RECOVERY - _recovery_left)
+                + (MAX_THINKING_RECOVERY - _thinking_left)):
             break
         _turn_no = turn + 1 + _turn_offset
         _t_turn = time.monotonic()
@@ -4354,13 +4436,50 @@ def agent_loop(
             _end_turn(_turn_no, _t_turn, _tool_count)
             continue
 
+        # 只思考、没正文、也没有工具调用 —— 让它接着说。
+        # 与截断恢复分开：那条的判据是 finish_reason，这条是"想了但没说"。
+        if (not tool_calls and not str(content or "").strip()
+                and str(reasoning or "").strip() and _thinking_left > 0):
+            _thinking_left -= 1
+            _think_msg: dict = {"role": "assistant", "content": "",
+                                "reasoning_content": reasoning}
+            messages.append(_think_msg)
+            messages.append({"role": "user", "content": THINKING_RECOVERY_MSG,
+                             "kind": THINKING_RECOVERY_KIND})
+            print("[thinking] no content after thinking - asking the model to continue"
+                  " (%d left)" % _thinking_left)
+            _end_turn(_turn_no, _t_turn, _tool_count)
+            continue
+
+        # 这一轮要求了结构化输出 —— 没交付就再给一次机会。
+        if not tool_calls:
+            from core import final_output as _fo
+            _fo_status, _fo_payload = _fo.check(session_id)
+            if _fo_status == "nudge":
+                messages.append({"role": "user", "content": str(_fo_payload),
+                                 "kind": "final_output"})
+                print("[final_output] not delivered yet - asking again")
+                _end_turn(_turn_no, _t_turn, _tool_count)
+                continue
+            if _fo_status == "ok":
+                if not str(content or "").strip():
+                    import json as _json
+                    content = _json.dumps(_fo_payload, ensure_ascii=False,
+                                          indent=2)
+                    response.content = content
+            elif _fo_status == "missing":
+                content = str(_fo_payload)
+                response.content = content
+                _fo.clear(session_id)
+
         # 编程纪律：本回合改过代码、却一条命令都没跑过，收工前提醒一次。
         # 只提醒一次；提醒要占一轮，所以先确认还有轮次余量。
         # 位置在所有收工分支之前 —— 有正文那条就在下面，
         # 插晚了永远不会触发。
         if not tool_calls and (max_turns is None
                                or turn + 1 < max_turns
-                               + (MAX_OUTPUT_RECOVERY - _recovery_left)):
+                               + (MAX_OUTPUT_RECOVERY - _recovery_left)
+                               + (MAX_THINKING_RECOVERY - _thinking_left)):
             _nudge = _prog.take_verify_nudge()
             if _nudge:
                 _end_turn(_turn_no, _t_turn, _tool_count)
@@ -5343,6 +5462,7 @@ async def agent_loop_stream(
         _stop_active = True
         return res.get("reason") or "钩子要求继续"
     _recovery_left = MAX_OUTPUT_RECOVERY
+    _thinking_left = MAX_THINKING_RECOVERY
     # 被截断掉的那半截留在这里。
     #   为什么需要它：续写那次返回的是接着写的那一半，若拿它当最终回复，
     #   用户就丢了前半句 —— 而前半句正是那一轮里唯一做出来的东西。
@@ -5369,7 +5489,8 @@ async def agent_loop_stream(
     while True:
         turn += 1
         if (max_turns is not None
-                and turn >= max_turns + (MAX_OUTPUT_RECOVERY - _recovery_left)):
+                and turn >= max_turns + (MAX_OUTPUT_RECOVERY - _recovery_left)
+                + (MAX_THINKING_RECOVERY - _thinking_left)):
             break
         _turn_no = turn + 1 + _turn_offset
         _t_turn = time.monotonic()
@@ -6277,6 +6398,41 @@ async def agent_loop_stream(
             #    每一次迭代都会重置它们，而 `continue` 就是去那里。
             continue
 
+        # 只思考、没正文、也没有工具调用 —— 与 sync 逐字同一条（锁步）。
+        if (not str(accumulated_content or "").strip()
+                and str(accumulated_reasoning or "").strip()
+                and _thinking_left > 0):
+            _thinking_left -= 1
+            _think: dict = {"role": "assistant", "content": "",
+                            "reasoning_content": accumulated_reasoning}
+            messages.append(_think)
+            messages.append({"role": "user", "content": THINKING_RECOVERY_MSG,
+                             "kind": THINKING_RECOVERY_KIND})
+            print("[thinking] no content after thinking - asking the model to continue"
+                  " (%d left)" % _thinking_left)
+            _end_turn(_turn_no, _t_turn, _tool_count)
+            yield ("", messages, session_chunks, tokens_used)
+            continue
+
+        # 结构化最终输出 —— 与 sync 逐字同一条（锁步）。
+        from core import final_output as _fo
+        _fo_status, _fo_payload = _fo.check(session_id)
+        if _fo_status == "nudge":
+            messages.append({"role": "user", "content": str(_fo_payload),
+                             "kind": "final_output"})
+            print("[final_output] not delivered yet - asking again")
+            _end_turn(_turn_no, _t_turn, _tool_count)
+            yield ("", messages, session_chunks, tokens_used)
+            continue
+        if _fo_status == "ok":
+            if not str(accumulated_content or "").strip():
+                import json as _json
+                accumulated_content = _json.dumps(_fo_payload,
+                                                  ensure_ascii=False, indent=2)
+        elif _fo_status == "missing":
+            accumulated_content = str(_fo_payload)
+            _fo.clear(session_id)
+
         # No tool calls — terminal response
         # Append the assistant message so reasoning_content is preserved.
         # 与 sync 那条同一条（锁步）—— 只出产物、没有正文时
@@ -6301,7 +6457,8 @@ async def agent_loop_stream(
         # 编程纪律（与 sync 锁步）：改过代码却没跑过命令，收工前提醒一次。
         # 提醒要占一轮，所以先确认还有轮次余量（`_end_turn` 上面已经发过）。
         if (max_turns is None
-                or turn + 1 < max_turns + (MAX_OUTPUT_RECOVERY - _recovery_left)):
+                or turn + 1 < max_turns + (MAX_OUTPUT_RECOVERY - _recovery_left)
+                + (MAX_THINKING_RECOVERY - _thinking_left)):
             _nudge = _prog.take_verify_nudge()
             if _nudge:
                 messages.append({"role": "user", "content": _nudge,

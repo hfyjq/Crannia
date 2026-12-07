@@ -70,7 +70,7 @@
 | `subagent_turns` | 180 | 本文件的常量（`SUBAGENT_TURNS`）—— 只当兜底上限，不按旧值掐活 |
 | `max_turns` | `None` = 不设限 | 转圈由重复/循环断路器管，不该由轮数上限兼职管"任务多大" |
 | `tool_result_max_chars` | 50000 | 唯一源就是本文件的常量（`config.yaml:162` 那个值已不生效，阶段会打一行出声）。对齐常见的 50k |
-| `command_timeout_ms` | 30000 | `core/shell.py::DEFAULT_TIMEOUT_MS` —— 实际中位 39ms，120 秒的默认值从没派上用场，撞上就是白等两分钟 |
+| `command_timeout_ms` | 45000 | `core/shell.py::DEFAULT_TIMEOUT_MS` —— 实际中位 39ms；45 秒给安装/构建这类慢活留余量 |
 | `thinking` | 六档全开，`effort` = 档名 | 见 :class:`ThinkingSpec` |
 
 读一个配置项时，先问"这个值生产从哪儿取"，别读它的默认参数 ——
@@ -221,7 +221,7 @@ class TierSpec:
 #: | `subagent_turns` | 180 | 本文件的常量（`SUBAGENT_TURNS`）—— 只当兜底上限，不按旧值掐活 |
 #: | `max_turns` | `None` = 不设限 | 见下面 `TIERS` 之前那一段 |
 #: | `tool_result_max_chars` | 50000 | 唯一源是本文件的常量 —— `config.yaml:162` 那个值已不生效（阶段会打一行出声）。对齐常见的 50k |
-#: | `command_timeout_ms` | 30000 | `core/shell.py::DEFAULT_TIMEOUT_MS` —— 实际中位 39ms，120 秒的默认值从没派上用场 |
+#: | `command_timeout_ms` | 45000 | `core/shell.py::DEFAULT_TIMEOUT_MS` —— 实际中位 39ms；45 秒给安装/构建这类慢活留余量 |
 TOOL_CONCURRENCY = 10
 #: 子 agent 的轮次上限 —— 只当兜底：正常任务不该撞上它。
 #:
@@ -271,12 +271,13 @@ SUBAGENT_TURNS = 180
 #: 仍然缺一层：「单条消息内 tool_result 总量」那道闸本框架没有。
 #: 抬了单条不补总量，一轮 4 个调用最多能带 200k 字符进上下文。
 TOOL_RESULT_MAX_CHARS = 50_000
-#: `command_timeout_ms = 30000`（`core/shell.py::DEFAULT_TIMEOUT_MS`
+#: `command_timeout_ms = 45000`（`core/shell.py::DEFAULT_TIMEOUT_MS`
 #: 是同一个数的另一个名字，两处一起改）。
-#: 一句话：中位 39ms 的活儿不该有一个 120 秒的默认值。
+#: 一句话：中位 39ms 的活儿不该有一个 120 秒的默认值；45 秒是给
+#: 安装/构建这类已知慢活留的余量，不是为了让所有命令都等更久。
 #: 六档仍然全部相同（"六档该相同"那条判据照旧成立）——
 #: 它现在比的是"每一档都等于本文件的这个常量"，不是某个写死的数。
-COMMAND_TIMEOUT_MS = 30_000
+COMMAND_TIMEOUT_MS = 45_000
 
 #: 第 6 档那个"∞"的落法 = 35 的硬顶。
 #:

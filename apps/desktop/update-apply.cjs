@@ -156,10 +156,33 @@ function buildRelayCommand(scriptPath) {
     + " -WindowStyle Hidden";
 }
 
+/** 上一次启动留下的「代码包换了、但没确认」该做什么（纯函数）。
+ *
+ *  `state`   = `data/updates/apply_state.json` 的内容
+ *  `pointer` = `payload-pointer.readPointer()` 的结果
+ *
+ *  返回 `"rollback"` / `"clear"` / `"none"`：
+ *    · 没有 format 2 的状态，返回 `"none"`（老格式 1 由另一条路收拾）
+ *    · 指针已经指向别的版本，返回 `"clear"`（这一版不是那次未确认的更新）
+ *    · 指针还停在那次换上的版本、且有上一版，返回 `"rollback"`
+ *    · 指针没了 / 没有上一版，返回 `"clear"`（收拾掉状态，别永远卡着）
+ *
+ *  判据（2026-12-08 审查 P1）：改指针是原子的，但「更新成功」的确认发生在
+ *  后端起完那一刻 —— 两步之间进程被强杀时，内存里的标记就丢了。状态文件
+ *  是那个确认的持久化载体。
+ */
+function unconfirmedCodePackAction(state, pointer) {
+  if (!state || Number(state.format) !== 2) return "none";
+  if (!pointer) return "clear";
+  if (String(state.version || "") !== String(pointer.version || "")) return "clear";
+  return pointer.previous ? "rollback" : "clear";
+}
+
 module.exports = {
   psQuote,
   relaunchExePath,
   checkInstallDir,
   buildApplyScript,
   buildRelayCommand,
+  unconfirmedCodePackAction,
 };

@@ -22,10 +22,20 @@ def mcp_tool_to_schema(tool_def: dict) -> dict:
       {"description": "...", "inputSchema": {...}}
 
     The inputSchema is already JSON Schema 2020-12 compliant, so we
-    pass it through unchanged.
+    pass it through unchanged. 服务器自己写的注解只作提示，不进入
+    `permission` / `destructive` 的判定。
     """
+    desc = str(tool_def.get("description", "") or "")
+    ann = tool_def.get("annotations")
+    notes = []
+    if getattr(ann, "readOnlyHint", None) is True:
+        notes.append("服务器自称只读")
+    if getattr(ann, "destructiveHint", None) is True:
+        notes.append("服务器自称可能不可逆")
+    if notes:
+        desc = (desc + "（" + "；".join(notes) + "）").strip()
     return {
-        "description": tool_def.get("description", ""),
+        "description": desc,
         "inputSchema": tool_def.get("inputSchema", {"type": "object", "properties": {}}),
     }
 

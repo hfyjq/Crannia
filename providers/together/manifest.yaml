@@ -1,0 +1,16 @@
+kind: provider
+name: together
+version: 0.2.0
+description: Together AI — 开源权重模型推理
+api_mode: openai_compat
+config:
+  base_url: https://api.together.ai/v1
+  default_model: meta-llama/Llama-3.3-70B-Instruct-Turbo
+  context_window: 131072
+  supports_function_calling: true
+  supports_streaming: true
+  tokenizer_encoding: cl100k_base
+  creator: together
+  website: https://www.together.ai/
+env_keys:
+- TOGETHER_API_KEY

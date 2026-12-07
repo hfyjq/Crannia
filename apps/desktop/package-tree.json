@@ -18,7 +18,6 @@
     "locales/en.json",
     "data/settings.example.json",
     "config.yaml",
-    "apps/desktop/quotes.txt",
     "main.py",
     "crannia_tray.py",
     "requirements.txt",

@@ -53,7 +53,7 @@ _LOG_FILE = _UPDATES_DIR / "update.log"
 #:   无界日志会长成用户盘上第二份没人清理的东西。
 _MAX_LOG_BYTES = 256 * 1024
 
-#: 两级更新里的代码包：下好、解到 `<resources>/app.new`，等下次启动由壳换目录。
+#: 两级更新里的代码包：下好、解到 `<resources>/payload/<版本>/app`，等下次启动由壳改指针。
 #:   与 `pending.json`（全量安装包）分开两个文件 —— 壳在启动最前面按 kind 分派，
 #:   而两种的落地动作完全不同（一个是跑安装器，一个是 rename 目录）。
 _PENDING_CODEPACK_FILE = _UPDATES_DIR / "pending_codepack.json"
@@ -77,6 +77,51 @@ _update_state: dict = {
 }
 
 _UPDATING = False  # set to True before triggering install; health-check daemon respects this
+
+#: 均速判定的时钟 —— 测试替换它，真机就是 `time.monotonic`。模块级而不是类属性：
+#:   挂在类上会被描述符协议绑成方法，测试里替换起来两头都错（`functools` 那一族）。
+_speed_clock = time.monotonic
+
+
+class SourceTooSlow(requests.RequestException):
+    """一个源在窗口期内均速低于地板，换下一候选。
+
+    它继承 `RequestException`，所以下载循环现有的 `except` 会把它当"这一次
+    URL 失败"处理：保留 `.part`，换下一条候选。不是把整次下载判死。
+    """
+
+
+class _SpeedGuard:
+    """按窗口统计均速；低于地板就报一次（tumbling window，窗口满才判）。
+
+    判据：10 秒均速 ≤ 500 KB/s 就切源。
+    实测背景：同一网络 GitHub 直连 24 KB/s，GitCode CDN 6.16 MB/s。
+    只判窗口内的本次尝试字节数 —— 续传的偏移不算进速度。
+    """
+
+    def __init__(self, min_bps: float, window_s: float, clock=None):
+        self._min_bps = float(min_bps)
+        self._window_s = float(window_s)
+        self._clock = clock or _speed_clock
+        self._start = None
+        self._bytes = 0
+
+    def note(self, nbytes: int):
+        """记一段；返回 `(tripped, bps, elapsed)`。未满窗口 -> `(False, 0.0, 0.0)`。"""
+        self._bytes += int(nbytes)
+        now = self._clock()
+        if self._start is None:
+            self._start = now
+            return (False, 0.0, 0.0)
+        elapsed = now - self._start
+        if elapsed < self._window_s:
+            return (False, 0.0, 0.0)
+        bps = (self._bytes / elapsed) if elapsed > 0 else 0.0
+        if bps <= self._min_bps:
+            return (True, bps, elapsed)
+        self._start = now
+        self._bytes = 0
+        return (False, bps, elapsed)
 
 
 # Data classes
@@ -585,12 +630,14 @@ def install_resources_dir() -> Path | None:
 
     判据只用 `paths.is_installed()` —— 与数据根、`.env` 读取是同一个判据，
       不另造一个"看起来像安装版"的推断。
+    目录用 `paths.resources_root()` 往上找：新版布局是
+      `resources/payload/<版本>/app`，`app_root().parent` 只是 `<版本>`。
     """
     try:
         from core import paths as _paths
         if not _paths.is_installed():
             return None
-        return _paths.app_root().parent
+        return _paths.resources_root() or _paths.app_root().parent
     except Exception:                                     # noqa: BLE001
         return None
 
@@ -746,16 +793,20 @@ def codepack_applicable(manifest) -> bool:
     return shell == local_shell_sha256()
 
 
-def mark_pending_code_pack(manifest, new_dir, app_dir, backup_dir) -> None:
-    """记下"下次启动把 `app` 换成 `app.new`"（壳在起后端之前读它）。"""
+def mark_pending_code_pack(manifest, payload_dir) -> None:
+    """记下"下次启动把指针指到 `payload/<版本>/app`"（壳在起后端之前读它）。
+
+    格式 2（2026-11-29，版本化 payload + 指针）：只记一个目录，不再有
+      `app.new` / `app.old` 那一对 rename —— 换版本 = 改 `current.json` 一行，
+      回滚 = 改回去；旧 payload 留着，下次启动再按"当前 + 上一个"清理。
+    """
     try:
         _UPDATES_DIR.mkdir(parents=True, exist_ok=True)
         _PENDING_CODEPACK_FILE.write_text(json.dumps({
             "kind": "codepack",
+            "format": 2,
             "version": str(manifest.version),
-            "new_dir": str(Path(new_dir).resolve()),
-            "app_dir": str(Path(app_dir).resolve()),
-            "backup_dir": str(Path(backup_dir).resolve()),
+            "payload_dir": str(Path(payload_dir).resolve()),
             "sha256": str(getattr(manifest, "codepack", {}).get("sha256") or ""),
             "at": time.time(),
         }, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -775,9 +826,28 @@ def pending_code_pack() -> dict | None:
     if not isinstance(raw, dict) or raw.get("kind") != "codepack":
         return None
     version = str(raw.get("version") or "").strip()
+    if not version:
+        return None
+    #: 格式 2：版本化 payload（`<resources>/payload/<版本>/app`）。
+    if int(raw.get("format") or 0) >= 2:
+        payload_dir = str(raw.get("payload_dir") or "").strip()
+        if not payload_dir or not (Path(payload_dir) / "app" / "core" / "version.py").is_file():
+            return None
+        try:
+            from core.version import __version__
+            if _parse_version(version) <= _parse_version(__version__):
+                return None
+        except Exception:                                 # noqa: BLE001
+            return None
+        return {
+            "kind": "codepack", "format": 2, "version": version,
+            "payload_dir": str(Path(payload_dir).resolve()),
+            "sha256": str(raw.get("sha256") or ""),
+        }
+    #: 格式 1（< 1.2.1 客户端留下的标记）：`app.new` 那一套。
     new_dir = str(raw.get("new_dir") or "").strip()
     app_dir = str(raw.get("app_dir") or "").strip()
-    if not version or not new_dir or not app_dir:
+    if not new_dir or not app_dir:
         return None
     if not (Path(new_dir) / "core" / "version.py").is_file():
         return None
@@ -788,8 +858,7 @@ def pending_code_pack() -> dict | None:
     except Exception:                                     # noqa: BLE001
         return None
     return {
-        "kind": "codepack",
-        "version": version,
+        "kind": "codepack", "format": 1, "version": version,
         "new_dir": str(Path(new_dir).resolve()),
         "app_dir": str(Path(app_dir).resolve()),
         "backup_dir": str(raw.get("backup_dir") or "").strip(),
@@ -798,7 +867,7 @@ def pending_code_pack() -> dict | None:
 
 
 def clear_pending_code_pack(remove_dirs: bool = False) -> None:
-    """清掉代码包标记；`remove_dirs` 时把 `app.new` / `app.old` 一并删掉。"""
+    """清掉代码包标记；`remove_dirs` 时把 payload / `app.new` / `app.old` 一并删掉。"""
     raw: dict = {}
     try:
         raw = json.loads(_PENDING_CODEPACK_FILE.read_text(encoding="utf-8")) or {}
@@ -809,7 +878,7 @@ def clear_pending_code_pack(remove_dirs: bool = False) -> None:
     except OSError:
         pass
     if remove_dirs:
-        for key in ("new_dir", "backup_dir"):
+        for key in ("payload_dir", "new_dir", "backup_dir"):
             p = str(raw.get(key) or "").strip()
             if not p:
                 continue
@@ -817,18 +886,6 @@ def clear_pending_code_pack(remove_dirs: bool = False) -> None:
                 shutil.rmtree(p, ignore_errors=True)
             except OSError:
                 pass
-
-
-def _finish_codepack(tmp: Path, resources_dir: Path) -> Path:
-    """解完之后的共同收口：验代码树、改名成 `app.new`。"""
-    new_dir = resources_dir / "app.new"
-    if not (tmp / "core" / "version.py").is_file():
-        shutil.rmtree(tmp, ignore_errors=True)
-        raise ValueError("code pack has no core/version.py")
-    if new_dir.exists():
-        shutil.rmtree(new_dir, ignore_errors=True)
-    tmp.rename(new_dir)
-    return new_dir
 
 
 def _extract_zip_codepack(zip_path: Path, tmp: Path) -> None:
@@ -876,13 +933,17 @@ def _extract_tar_codepack(tar_path: Path, tmp: Path) -> None:
                 shutil.copyfileobj(fobj, out)
 
 
-def _extract_codepack(pack_path: Path, resources_dir: Path) -> Path:
-    """把代码包解到 `<resources>/app.new`（先解到 `.tmp`，验过再改名）。
+def _extract_codepack(pack_path: Path, resources_dir: Path,
+                      version: str) -> Path:
+    """把代码包解到 `<resources>/payload/<版本>/app`，回 payload 目录。
 
+    先解到 `.tmp-<版本>`，验过 `core/version.py` 再落位 —— 半截包不落进
+    payload 目录（壳按 `current.json` 找它，落进去就等于把坏树扶正）。
     两档：`.zip`（自建源）与 `.tar.gz` / `.tgz`（npm tarball），按文件名分派。
-    两条拒绝：`..` / 绝对路径条目 · 解完找不到 `core/version.py`。
+    拒绝：`..` / 绝对路径条目 · 解完找不到 `core/version.py`。
     """
-    tmp = resources_dir / "app.new.tmp"
+    root = resources_dir / "payload"
+    tmp = root / ("tmp-" + str(version))
     if tmp.exists():
         shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
@@ -891,7 +952,15 @@ def _extract_codepack(pack_path: Path, resources_dir: Path) -> Path:
         _extract_tar_codepack(pack_path, tmp)
     else:
         _extract_zip_codepack(pack_path, tmp)
-    return _finish_codepack(tmp, resources_dir)
+    if not (tmp / "core" / "version.py").is_file():
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise ValueError("code pack has no core/version.py")
+    target = root / str(version)
+    if target.exists():
+        shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(parents=True)
+    shutil.move(str(tmp), str(target / "app"))
+    return target
 
 
 class UpdateChecker:
@@ -1084,6 +1153,11 @@ class UpdateChecker:
     #: 读者把它改成 `(0, 0, 0)`：一条"断了会重试"的用例不该真睡 65 秒。
     DOWNLOAD_RETRY_DELAYS: tuple[int, ...] = (5, 15, 45)
 
+    #: 低速切源：一个候选在 10 秒窗口里的均速 ≤ 500 KB/s 就换下一条。
+    #:   只换源、不判死；`.part` 保留，下一条从断点续。
+    MIN_SOURCE_SPEED_BPS: float = 500 * 1024
+    SPEED_WINDOW_SECONDS: float = 10.0
+
     def download(
         self, manifest: UpdateManifest, progress_callback: Callable[[float], None] | None = None
     ) -> Path:
@@ -1210,9 +1284,9 @@ class UpdateChecker:
 
     def download_code_pack(self, manifest: UpdateManifest,
                            progress_callback: Callable[[float], None] | None = None):
-        """下载代码包（几 MB），验 sha256，解到 `<resources>/app.new`。
+        """下载代码包（几 MB），验 sha256，解到 `<resources>/payload/<版本>/app`。
 
-        返回 `app.new` 的路径；任何一格失败返回 `None`（调用方回退全量）。
+        返回 payload 目录的路径；任何一格失败返回 `None`（调用方回退全量）。
         判据与全量那份逐条对齐：Range 续传 · 三次重试 · sha256 不符就丢 ·
           失败留 `.part` 给下次续传。
         """
@@ -1305,7 +1379,7 @@ class UpdateChecker:
             return None
 
         try:
-            new_dir = _extract_codepack(dest_final, res)
+            new_dir = _extract_codepack(dest_final, res, manifest.version)
         except (OSError, ValueError, zipfile.BadZipFile, tarfile.TarError) as exc:
             try:
                 dest_final.unlink(missing_ok=True)
@@ -1316,7 +1390,7 @@ class UpdateChecker:
             log_update("code pack unpack failed: %s" % exc)
             return None
 
-        mark_pending_code_pack(manifest, new_dir, res / "app", res / "app.old")
+        mark_pending_code_pack(manifest, new_dir)
         _update_state["status"] = "ready"
         _update_state["progress"] = 1.0
         _update_state["downloaded_path"] = str(new_dir)
@@ -1364,6 +1438,8 @@ class UpdateChecker:
         downloaded = start
         if total:
             _update_state["progress"] = downloaded / total
+        #: 慢源判定只看本次尝试的窗口；连接建立/首字节不计入速度。
+        guard = _SpeedGuard(self.MIN_SOURCE_SPEED_BPS, self.SPEED_WINDOW_SECONDS)
         with open(dest_part, mode) as f:
             for chunk in resp.iter_content(chunk_size=65536):
                 if not chunk:
@@ -1374,6 +1450,13 @@ class UpdateChecker:
                 _update_state["progress"] = progress
                 if progress_callback:
                     progress_callback(progress)
+                tripped, bps, elapsed = guard.note(len(chunk))
+                if tripped:
+                    raise SourceTooSlow(
+                        "source too slow: %.0f KB/s over %.0fs "
+                        "(threshold %d KB/s)"
+                        % (bps / 1024, elapsed,
+                           int(self.MIN_SOURCE_SPEED_BPS / 1024)))
         if total and downloaded < total:
             #: 断在半路：`iter_content` 正常结束也可能只是连接关了。
             #:   抛出去交给重试 / 续传；不抛就会拿一个半成品去校验。
@@ -1424,10 +1507,11 @@ class UpdateInstaller:
       （`sys.exe` 指的是它，不是 app 的 exe），原来那套"备份旧 exe、覆盖、再启动"
       在桌面版上根本不成立（`sys.frozen` 也不成立）。改成：
       下载 → 等后端退出 → `安装包 /S` → 结束。
-    `/S` 全程无界面：没有进度条、没有目录选择、没有结束页 ——
-      界面必须事前说清"应用会自己关闭，装完请重新打开"（那一句在设置页）。
-    装完不自动拉起：安装路径由 NSIS 决定，我们猜不准；让用户自己点开
-      （猜错 = 启动一个不存在的路径，而症状是"更新之后打不开了"）。
+    `/S` 全程无界面：没有进度条、没有目录选择、没有结束页。
+    装完自动拉起新版本（2026-11-29）：安装目录由 `install_resources_dir()`
+      反推（`<安装>/resources` 的父目录），不是猜的；拉起前等旧壳退出
+      （最多 30 秒，否则单实例锁会把新进程挡回去）。拉起失败只写日志、
+      不改变安装结果 —— 「装上了但没起来」比「装作没发生」诚实。
     """
 
     @staticmethod
@@ -1460,9 +1544,13 @@ class UpdateInstaller:
             return
 
         old_pid = os.getpid()
+        res = install_resources_dir()
+        install_dir = str(res.parent) if res is not None else ""
         ps_script = tempfile.gettempdir() / "crannia_update.ps1"
-        ps_script.write_text(_build_powershell_script(old_pid, str(installer)),
-                             encoding="utf-8")
+        ps_script.write_text(
+            _build_powershell_script(old_pid, str(installer),
+                                     install_dir=install_dir),
+            encoding="utf-8")
 
         try:
             subprocess.Popen(
@@ -1473,6 +1561,7 @@ class UpdateInstaller:
                     "-File", str(ps_script),
                     "-OldPid", str(old_pid),
                     "-Installer", str(installer),
+                    "-InstallDir", install_dir,
                 ],
                 creationflags=(
                     subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
@@ -1488,13 +1577,15 @@ class UpdateInstaller:
         os._exit(0)
 
 
-def _build_powershell_script(old_pid: int, installer: str) -> str:
+def _build_powershell_script(old_pid: int, installer: str,
+                             install_dir: str = "") -> str:
     """后台脚本：等我们退出（装安装包时那些文件是被占着的），再 `/S` 静默装。
 
     只有 120 秒：超过就放弃并留一句日志 —— 不无限等（用户可能把窗口挂在那儿）。
     不杀进程树：先把我们自己的 PID 等掉；壳（Electron）看到后端退出会自己关。
+    装成功且给了 `$InstallDir`，自动拉起新版本（用户关掉就回来的那条路）。
     """
-    return f'''param($OldPid, $Installer)
+    return f'''param($OldPid, $Installer, $InstallDir = "")
 
 $ErrorActionPreference = "Continue"
 $log = Join-Path $env:TEMP "crannia_update.log"
@@ -1517,6 +1608,26 @@ if ($p) {{
 try {{
     $proc = Start-Process -FilePath $Installer -ArgumentList "/S" -Wait -PassThru
     Add-Content -Path $log -Value "$(Get-Date -Format o) 安装包退出码 $($proc.ExitCode)"
+    #: 装成功就拉起新版本（用户只需关掉就回来）。先等旧壳退出，最多 30 秒 ——
+    #:   单实例锁会把新进程挡回去，而症状是"更新后窗口没回来"。
+    if ($proc.ExitCode -eq 0 -and $InstallDir) {{
+        for ($i = 0; $i -lt 60; $i++) {{
+            $alive = Get-Process -Name "Crannia" -ErrorAction SilentlyContinue
+            if (-not $alive) {{ break }}
+            Start-Sleep -Milliseconds 500
+        }}
+        $exe = Join-Path $InstallDir "Crannia.exe"
+        if (Test-Path -LiteralPath $exe) {{
+            try {{
+                Start-Process -FilePath $exe
+                Add-Content -Path $log -Value "$(Get-Date -Format o) relaunched: $exe"
+            }} catch {{
+                Add-Content -Path $log -Value "$(Get-Date -Format o) relaunch failed: $($_.Exception.Message)"
+            }}
+        }} else {{
+            Add-Content -Path $log -Value "$(Get-Date -Format o) relaunch skipped: $exe not found"
+        }}
+    }}
     Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
     [Environment]::Exit(0)
 }} catch {{
@@ -1611,7 +1722,7 @@ def background_startup_check() -> None:
             if manifest is not None:
                 ignored = settings.get("update_ignored_version")
                 if ignored == manifest.version:
-                    #: 用户说过"这个版本不再提醒" —— 没有可重试的事，记下时间。
+                    #: 这个版本已被标成"不再提醒" —— 没有可重试的事，记下时间。
                     settings["update_last_check"] = time.time()
                     _write_settings(settings)
                     return
@@ -1619,7 +1730,7 @@ def background_startup_check() -> None:
                 #: 不覆写 `latest_manifest`：`check()` 已经放了原始 JSON，
                 #:   而 `manifest.__dict__` 是字段视图、没有 `artifacts` 那一截 ——
                 #:   写进去之后手动下载读它，会回 "Invalid manifest"（真机撞过）。
-                #: 自动下载（用户 2026-11-13 定的那一半）：
+                #: 自动下载（2026-11-13 起）：
                 #:   查到就下，下完在磁盘上留一个待安装标记；界面那条黄字与
                 #:   下次启动的「正在更新」都读它。失败不抛 —— 下次启动会再试。
                 #: 源码树里不下：那里装不了（安装包没有安装目录可覆盖），

@@ -1512,7 +1512,7 @@ def create_excel_table(
 
 # Sheet management
 
-def copy_worksheet(file_path: str, source_sheet: str, target_sheet: str) -> dict:
+def _copy_worksheet(file_path: str, source_sheet: str, target_sheet: str) -> dict:
     """Copy a worksheet within the same workbook."""
     path = _resolve_xlsx_path(file_path, "write")
     if not path.exists():
@@ -1535,7 +1535,7 @@ def copy_worksheet(file_path: str, source_sheet: str, target_sheet: str) -> dict
         return {"success": False, "error": f"复制工作表失败: {type(e).__name__}: {e}"}
 
 
-def delete_worksheet(file_path: str, sheet_name: str) -> dict:
+def _delete_worksheet(file_path: str, sheet_name: str) -> dict:
     """Delete a worksheet from the workbook."""
     path = _resolve_xlsx_path(file_path, "write")
     if not path.exists():
@@ -1556,7 +1556,7 @@ def delete_worksheet(file_path: str, sheet_name: str) -> dict:
         return {"success": False, "error": f"删除工作表失败: {type(e).__name__}: {e}"}
 
 
-def rename_worksheet(file_path: str, old_name: str, new_name: str) -> dict:
+def _rename_worksheet(file_path: str, old_name: str, new_name: str) -> dict:
     """Rename a worksheet and fix chart references in the ZIP archive."""
     path = _resolve_xlsx_path(file_path, "write")
     if not path.exists():
@@ -1599,10 +1599,38 @@ def rename_worksheet(file_path: str, old_name: str, new_name: str) -> dict:
         return {"success": False, "error": f"重命名工作表失败: {type(e).__name__}: {e}"}
 
 
+def manage_worksheet(file_path: str, op: str, sheet_name: str = "",
+                     new_name: str = "") -> dict:
+    """工作表管理：copy / rename。
+
+    copy: sheet_name 是源表，new_name 是副本名；
+    rename: sheet_name 是旧名，new_name 是新名。
+    删除工作表走 `delete_worksheet`。
+    """
+    op = str(op or "").strip().lower()
+    if op == "copy":
+        if not sheet_name or not new_name:
+            return {"success": False, "error": "op=copy 需要 sheet_name 与 new_name"}
+        return _copy_worksheet(file_path, sheet_name, new_name)
+    if op == "rename":
+        if not sheet_name or not new_name:
+            return {"success": False, "error": "op=rename 需要 sheet_name 与 new_name"}
+        return _rename_worksheet(file_path, sheet_name, new_name)
+    return {"success": False, "error": f"op 只认 copy / rename（收到 {op!r}）"}
+
+
+def delete_worksheet(file_path: str, sheet_name: str) -> dict:
+    """删除 Excel 工作表（不能删唯一一张；不可逆）。"""
+    return _delete_worksheet(file_path, sheet_name)
+
+
 # Merge / Unmerge
 
-def merge_excel_cells(file_path: str, sheet_name: str, start_cell: str, end_cell: str) -> dict:
-    """Merge a range of cells."""
+def merge_excel_cells(file_path: str, sheet_name: str, start_cell: str, end_cell: str,
+                      merge: bool = True) -> dict:
+    """Merge or unmerge a range of cells (`merge=False` = unmerge)."""
+    if not merge:
+        return _unmerge_excel_cells(file_path, sheet_name, start_cell, end_cell)
     path = _resolve_xlsx_path(file_path, "write")
     if not path.exists():
         return {"success": False, "error": f"文件不存在: {file_path}"}
@@ -1621,7 +1649,7 @@ def merge_excel_cells(file_path: str, sheet_name: str, start_cell: str, end_cell
         return {"success": False, "error": f"合并单元格失败: {type(e).__name__}: {e}"}
 
 
-def unmerge_excel_cells(file_path: str, sheet_name: str, start_cell: str, end_cell: str) -> dict:
+def _unmerge_excel_cells(file_path: str, sheet_name: str, start_cell: str, end_cell: str) -> dict:
     """Unmerge a range of cells."""
     path = _resolve_xlsx_path(file_path, "write")
     if not path.exists():
@@ -1639,6 +1667,26 @@ def unmerge_excel_cells(file_path: str, sheet_name: str, start_cell: str, end_ce
         return {"success": True, "message": f"已取消合并 {start_cell}:{end_cell}"}
     except Exception as e:
         return {"success": False, "error": f"取消合并失败: {type(e).__name__}: {e}"}
+
+
+def insert_excel_cells(file_path: str, sheet_name: str, axis: str = "row",
+                       index: int = 0, count: int = 1) -> dict:
+    """在 Excel 工作表插入行或列（axis=row / column）。"""
+    if axis == "row":
+        return _insert_excel_rows(file_path, sheet_name, index, count)
+    if axis == "column":
+        return _insert_excel_columns(file_path, sheet_name, index, count)
+    return {"success": False, "error": f"axis 只认 row / column（收到 {axis!r}）"}
+
+
+def delete_excel_cells(file_path: str, sheet_name: str, axis: str = "row",
+                       index: int = 0, count: int = 1) -> dict:
+    """删除 Excel 工作表的行或列（axis=row / column）。"""
+    if axis == "row":
+        return _delete_excel_rows(file_path, sheet_name, index, count)
+    if axis == "column":
+        return _delete_excel_columns(file_path, sheet_name, index, count)
+    return {"success": False, "error": f"axis 只认 row / column（收到 {axis!r}）"}
 
 
 def get_merged_cells(file_path: str, sheet_name: str) -> dict:
@@ -1741,7 +1789,7 @@ def delete_excel_range(
 
 # Row / Column insert / delete
 
-def insert_excel_rows(
+def _insert_excel_rows(
     file_path: str,
     sheet_name: str,
     start_row: int,
@@ -1770,7 +1818,7 @@ def insert_excel_rows(
         return {"success": False, "error": f"插入行失败: {type(e).__name__}: {e}"}
 
 
-def insert_excel_columns(
+def _insert_excel_columns(
     file_path: str,
     sheet_name: str,
     start_col: int,
@@ -1799,7 +1847,7 @@ def insert_excel_columns(
         return {"success": False, "error": f"插入列失败: {type(e).__name__}: {e}"}
 
 
-def delete_excel_rows(
+def _delete_excel_rows(
     file_path: str,
     sheet_name: str,
     start_row: int,
@@ -1830,7 +1878,7 @@ def delete_excel_rows(
         return {"success": False, "error": f"删除行失败: {type(e).__name__}: {e}"}
 
 
-def delete_excel_columns(
+def _delete_excel_columns(
     file_path: str,
     sheet_name: str,
     start_col: int,

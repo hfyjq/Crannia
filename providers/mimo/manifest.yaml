@@ -1,0 +1,16 @@
+kind: provider
+name: mimo
+version: 0.1.0
+description: 小米 MiMo — MiMo 系列
+api_mode: openai_compat
+config:
+  base_url: https://api.xiaomimimo.com/v1
+  default_model: mimo-v2.6-pro
+  context_window: 262144
+  supports_function_calling: true
+  supports_streaming: true
+  tokenizer_encoding: cl100k_base
+  creator: xiaomi
+  website: https://mimo.mi.com/
+env_keys:
+- MIMO_API_KEY

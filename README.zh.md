@@ -190,7 +190,7 @@ Apache-2.0。见 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE)。
 
 第三方组件与义务：
 
-- [`THIRD-PARTY.md`](THIRD-PARTY.md) —— 人读的声明、LGPL/MPL 履约、素材出处
+- [`THIRD-PARTY.md`](THIRD-PARTY.md) —— 声明、LGPL/MPL 履约、素材出处
 - [`THIRD-PARTY-PYTHON.md`](THIRD-PARTY-PYTHON.md) —— 随包的全部 Python 发行包
 - [`sbom.json`](sbom.json) —— CycloneDX SBOM
 - [`licenses/`](licenses/) —— LGPL-3.0、LGPL-2.1、GPL-3.0、MPL-2.0 全文

@@ -36,10 +36,12 @@ from core.pipeline.stage import Stage, StageContext, register_stage
 
 
 def _stream_enabled() -> bool:
-    """逐字输出（流式）开不开？读设置，默认关。
+    """逐字输出（流式）开不开？读设置，自 1.2.1 起默认开。
 
-    默认关不是保守：对逐字输出的评价本来就两派 —— 有人想看着活在进行，
-    有人嫌闪烁分心，做成开关，不替用户决定。
+    默认开是 1.2.1 的有意变更：长思考/长回答在非流式下整段憋住，
+    网关按「多久没字节」判超时，命中后重试会把任务的时限吃光。流式
+    持续吐字，既避免这种假超时，也让用户看见在干活；嫌闪烁的人仍可在
+    设置页关掉。
 
     读取遵循通用的设置读取形状（每次现读、坏文件不崩）：文件不存在 /
     内容损坏 / 键缺失，返回默认值；一段对话绝不能因此失败。
@@ -49,10 +51,10 @@ def _stream_enabled() -> bool:
     try:
         p = Path("data/settings.json")
         if p.exists():
-            return bool(json.loads(p.read_text(encoding="utf-8")).get("stream_output", False))
+            return bool(json.loads(p.read_text(encoding="utf-8")).get("stream_output", True))
     except Exception:
         pass
-    return False
+    return True
 
 
 @register_stage
@@ -127,7 +129,7 @@ class AgentLoopStage(Stage):
         # 像挂住）。累积器已修并有测试覆盖，刹车也已镜像到流式路径（同一组
         # 场景在两条路上各跑一遍再比较）。
         #
-        # 开关本身读设置（`data/settings.json` → `stream_output`，默认关）。
+        # 开关本身读设置（`data/settings.json` → `stream_output`，1.2.1 起默认开）。
         supports_streaming = (
             _stream_enabled()
             and hasattr(ctx.provider, "chat_stream")
@@ -359,6 +361,17 @@ class AgentLoopStage(Stage):
             ctx.response = response
             ctx.messages = updated_messages
             ctx.tokens_used = tokens_used
+
+        # 结构化输出：循环只保证交上来了；结果从会话态取出来给下游（cron /
+        # 界面 / 落库）。取走即清，下一轮不会读到上一轮的结果。
+        try:
+            from core import final_output as _fo
+            _data = _fo.take(ctx.session_id)
+            if _data is not None:
+                ctx.metadata["final_output"] = _data
+        except Exception as exc:                                # noqa: BLE001
+            print("[final_output] take failed: %s: %s"
+                  % (type(exc).__name__, exc))
 
         # 这一轮是不是"用户打断"收尾的？（两条路共用这一处判据）
         #

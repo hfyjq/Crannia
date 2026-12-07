@@ -43,16 +43,16 @@ class WorkspacePerm(IntFlag):
     FULL = 31  # all flags
 
 
-# System-critical paths, classified Level 0: never accessible.
-DEFAULT_FORBIDDEN_DIRS: list[str] = [
-    "C:/Windows",
-    "C:/Program Files",
-    "C:/Program Files (x86)",
-    "C:/ProgramData",
-    "C:/$Recycle.Bin",
-    "C:/System Volume Information",
-    "C:/Recovery",
-]
+#: 系统目录的默认规避清单 —— 现在是空的。
+#:
+#: 判据（用户 2026-11-30 拍板）：新机不预置任何规避目录；修系统 / 清磁盘
+#: 被默认表挡住是用户反馈的原问题。生产里这张表本来也会被
+#: `WorkspaceManager.load_from_settings` 整张替换（见 `forbidden_dirs` 的
+#: setter），所以这里清空之后，构造期与运行期是同一个答案。
+#:
+#: 仍然保留的只有 `DEFAULT_FORBIDDEN_PATHS`（框架自己的密钥与账本）——
+#: 清掉它们等于把 API key 的位置交给模型。
+DEFAULT_FORBIDDEN_DIRS: list[str] = []
 
 #: 框架自己的敏感路径。
 #:
@@ -120,14 +120,13 @@ _ENV_FILE_NAME = ".env"
 #: 而且这里给的是 READ_ONLY：框架写、agent 只读，方向与职责都一致。
 DEFAULT_FRAMEWORK_READABLE_DIRS: list[str] = ["data/workdata"]
 
-# Substrings that, if present anywhere in a path, mark it as forbidden
-_FORBIDDEN_SUBSTRINGS: list[str] = [
-    "System32",
-    "SysWOW64",
-    "WinSxS",
-    "Windows Defender",
-    "Microsoft SDKs",
-]
+#: 路径子串规避 —— 现在是空的。
+#:
+#: 这些是用户看不见的第二张表（`System32` / `SysWOW64` / `WinSxS` /
+#: `Windows Defender` / `Microsoft SDKs`）。用户 2026-11-30 拍板一起放开：
+#: 修系统 / 清磁盘是真实使用场景，而这里只放开了读——写仍然必须落在
+#: 工作区，命令仍然逐条过审批。
+_FORBIDDEN_SUBSTRINGS: list[str] = []
 
 
 class SecurityError(Exception):

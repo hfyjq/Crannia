@@ -306,50 +306,17 @@ TEMP_IGNORE_FILENAMES: set[str] = {
     "ehthumbs.db", "~$",  # prefix match for Office temp files
 }
 
-# Default user directories to exclude from cross-zone search
-# These are high-noise / low-value areas that slow down searches and
-# risk exposing sensitive or irrelevant data.
-# Templates: `{home}` = user profile, absolute paths used for system dirs.
-DEFAULT_CROSS_ZONE_EXCLUDE: list[str] = [
-    # Windows system directories
-    "C:/Windows",
-    "C:/Program Files",
-    "C:/Program Files (x86)",
-    "C:/ProgramData",
-    "C:/$Recycle.Bin",
-    "C:/System Volume Information",
-    "C:/Recovery",
-    # POSIX system directories (Linux / macOS)。判据与上面那组相同：
-    #   系统目录又大又噪、且不属于用户自己的资料。
-    "/etc",
-    "/usr",
-    "/var",
-    "/boot",
-    "/proc",
-    "/sys",
-    "/dev",
-    "/run",
-    "/snap",
-    "/System",
-    "/Library",
-    # App data — massive, noisy, potentially sensitive
-    "{home}/AppData",
-    # Dev dependency caches — millions of tiny files
-    "{home}/node_modules",
-    "{home}/.npm",
-    "{home}/.cache",
-    "{home}/.cargo",
-    "{home}/.rustup",
-    "{home}/.gradle",
-    "{home}/.m2",         # Maven
-    "{home}/.ivy2",       # SBT / Scala
-    # Python virtualenvs / caches (if inside home)
-    "{home}/.virtualenvs",
-    "{home}/.pyenv",
-    "{home}/__pycache__",
-    # Git objects — huge, binary, useless to search
-    "{home}/.git",
-]
+#: 跨区搜索/默认规避目录 —— 现在是空的。
+#:
+#: 判据（用户 2026-11-30 拍板）：新机安装时没有任何默认规避目录，
+#: 由用户自己加。旧版这里有一批系统目录与开发缓存（20 条），用户反馈
+#: 「修系统、清磁盘时被它碍住」。表留在这里而不是删掉符号：设置页的
+#: 「还原默认」与测试都还认这个名字，它今天就是"没有默认"。
+#:
+#: 仍然保留的（不在这一条范围）：框架自己的密钥与账本
+#: （`core/security.py::DEFAULT_FORBIDDEN_PATHS`）—— 清掉它们等于把
+#: API key 的位置交给模型。
+DEFAULT_CROSS_ZONE_EXCLUDE: list[str] = []
 
 
 # PathIndex — lightweight in-memory file index
@@ -491,7 +458,7 @@ class PathIndex:
         """`path` 相对某个索引根的写法（正斜杠）。找不到根，返回原名。
 
         它让模式能表达目录（`表格1/*`）。相对根、不是绝对路径
-        —— 拿绝对路径匹配的话，`*laefvain*` 这类模式会把整个工作区一次捞光。
+        —— 拿绝对路径匹配的话，`*项目名*` 这类模式会把整个工作区一次捞光。
         """
         low = path.lower()
         for r in self._roots:
@@ -2013,10 +1980,11 @@ class WorkspaceManager:
         #: （那个 hint 在用户桌面上有 426 个候选，所以这个上限不是假想。）
         _candidate_cap = max_results * 20 if max_results else 0
         candidates: list[tuple[int, int, str, str, str, os.stat_result]] = []
-        # 漫游时跳过的目录名。前两个是兜底，其余来自规避清单。
-        _skip_dirs: set[str] = {
-            "AppData", "Application Data",
-        }
+        # 漫游时跳过的目录名 —— 只来自规避清单（用户自己划的）。
+        #: 这里原来硬编码 `AppData` / `Application Data`；2026-11-30 的
+        #:   决定是默认不跳任何目录，所以兜底也去掉了。代价是搜到这两个
+        #:   目录时更慢、更容易撞 20 秒超时；回执本来就会把"没搜完"说出来。
+        _skip_dirs: set[str] = set()
         # 只认 SecurityGuard 上那一份 —— 它现在就是"用户在设置里看到的那张表"
         #   （`load_from_settings` 读不到键时才用默认填）。这里不再无条件并一遍
         #   默认：界面上删掉的目录如果还在被跳过，那张表就是一句假话。
@@ -3032,14 +3000,10 @@ def _resolve_search_path(hint: str) -> Path | None:
 
 
 def resolve_default_excludes() -> list[str]:
-    """Expand `{home}` placeholders in DEFAULT_CROSS_ZONE_EXCLUDE to
-    real filesystem paths for the current user.  Only returns paths
-    that actually exist on disk (non-existent entries are harmless
-    noise in the forbidden list).
+    """默认规避目录（今天恒为空 —— 见常量处的判据）。
 
-    Called by the settings API when populating default forbidden dirs,
-    and by `_search_user_home()` to skip these directories during
-    cross-zone walks.
+    表还在，函数还在：设置页「还原默认」与 `load_from_settings` 都走它。
+      今天它返回空表，所以"没配过"与"删空了"是同一个结果。
     """
     home = str(Path.home())
     resolved: list[str] = []
@@ -3051,6 +3015,52 @@ def resolve_default_excludes() -> list[str]:
         if Path(expanded).exists():
             resolved.append(expanded)
     return resolved
+
+
+#: 一次性迁移的节流戳（与 `attachment_gc` 同一形状）。
+#:
+#: 放 `data/runtime/` 而不是 settings.json：它是框架自己的记账，不是用户设置；
+#:   写进 settings 会污染导出包、模板与设置页。
+FORBIDDEN_RESET_STAMP = Path("data/runtime/forbidden_dirs_reset.json")
+
+
+def reset_legacy_forbidden_dirs(settings_path, stamp_path=None) -> bool:
+    """把旧版本存下来的默认规避清单清空一次（用户 2026-11-30 拍板）。
+
+    为什么要有它：只改默认表只影响"从没配过"的人；老用户的
+    `settings.json` 里已经存了一份旧默认，不迁的话他们一个字节都不会变。
+    用户拍的是"一并清空"，包括自己加过的条目（选项里写明了）。
+
+    只做一次：做完写一个节流戳，之后用户再加的条目照常保留。
+    读不到 settings / 写不进去都不抛 —— 这只是启动时的整理，
+      失败不该拦住框架起来（下一次启动会再试）。
+    """
+    p = Path(settings_path)
+    stamp = Path(stamp_path) if stamp_path else FORBIDDEN_RESET_STAMP
+    try:
+        if stamp.exists():
+            return False
+    except OSError:
+        pass
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    cleared = bool(data.get("forbidden_directories"))
+    data["forbidden_directories"] = []
+    try:
+        p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                     encoding="utf-8")
+    except OSError:
+        return False
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.write_text(json.dumps({"at": time.time()}), encoding="utf-8")
+    except OSError:
+        pass  # 戳写不进去：下次再跑一遍（无害）
+    return cleared
 
 
 # "文件写哪儿"只许有一个口径

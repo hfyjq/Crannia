@@ -119,6 +119,10 @@ SESSION_SCOPED: Tuple[SessionState, ...] = (
         _lazy("core.todos", "forget"),
         "不清：下一段对话一开口就看见上一段任务的清单"),
     SessionState(
+        "final_output", "core/final_output.py::_STATE", "purge_session",
+        _lazy("core.final_output", "clear"),
+        "不清：上一段任务的输出 schema 会挂到下一段，模型被要求交一份不属于它的 JSON"),
+    SessionState(
         # 「凭据会进历史」只提醒一次。不清的话，下一段对话第一次写配置
         #   时不再提醒（用户换了一段对话，理应重新被告知一次）。
         "secret_fill_noted", "core/config_requirements.py::_fill_noted",

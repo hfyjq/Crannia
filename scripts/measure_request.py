@@ -57,8 +57,13 @@ def boot_registry() -> tuple[int, int]:
     R.register_compaction_tool()
     # 权限表里有的名字如果没被注册，注册表幂等测试会当场红。
     R.register_ice_reveal_tool()
-    # 文件原语五件套、skill 工厂同理：都是框架级工具，漏一个就少算一个。
+    # 文件原语五件套、元工具同理：都是框架级工具，漏一个就少算一个。
     R.register_file_tools()
+    # 本地 git 两件：`activity` 的检索 hint 按注册表反查，
+    #   不在这里注册就会把两条 hint 报成死条目。
+    R.register_git_tools()
+    R.register_mcp_resource_tool()
+    R.register_final_output_tool()
     R.register_skill_factory_tool()
     R.register_memory_tools()
     R.register_history_tool()

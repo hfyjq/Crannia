@@ -16,6 +16,7 @@
 - `tools`：工具白名单。按执行侧生效，不改变发给模型的工具表，因此不影响
   父子同前缀的缓存。省略表示不限制。
 - `maxTurns`：轮次上限。只能低于当前档位给出的预算，高于档位的值会被压低。
+- `model`：端配置页里的配置条目 id。省略时沿用全局子 agent 模型设置。
 - `description`：写入 `run_subagent` 的工具描述，供模型选择。
 
 扫描根按顺序为 `agents/`、`.agents/agents/`、`~/.agents/agents/`、
@@ -53,6 +54,7 @@ class SubagentDef:
     body: str
     tools: Optional[frozenset]
     max_turns: Optional[int]
+    model: Optional[str]
     path: Path
 
     def directive(self, task: str) -> str:
@@ -127,12 +129,15 @@ def _parse(path: Path) -> Optional[SubagentDef]:
     if isinstance(turns, bool) or not isinstance(turns, int) or turns < 1:
         turns = None
 
+    model = str(meta.get("model") or "").strip() or None
+
     return SubagentDef(
         name=name,
         description=description,
         body=m.group(2).strip(),
         tools=_normalise_tools(meta.get("tools")),
         max_turns=turns,
+        model=model,
         path=path,
     )
 

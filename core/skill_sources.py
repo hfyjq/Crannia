@@ -143,8 +143,8 @@ def _workspace_plugins_ok() -> bool:
 #: 只列随框架发布的那些。测试夹具（draft、从不装载、不进安装包）不在这张表里 ——
 #: 登记一个包里没有的名字，会让用户自己装的同名技能被标成"内置"而藏起来。
 BUILTIN_SKILLS: frozenset[str] = frozenset({
-    "diagram", "entertainment", "file_parser", "github", "mail_parser",
-    "media_gen", "netops", "office_parser", "ppt-master", "ssh",
+    "diagram", "entertainment", "file_parser", "github", "html_preview",
+    "mail_parser", "media_gen", "netops", "office_parser", "ppt-master", "ssh",
 })
 
 

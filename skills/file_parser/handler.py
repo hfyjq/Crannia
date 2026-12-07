@@ -13,6 +13,7 @@ definitions live in manifest.yaml so the LLM sees them.
 
 import io
 import json
+import os
 import re
 from pathlib import Path
 from typing import Dict, Iterator, List, Tuple
@@ -28,7 +29,7 @@ from core.chunker import chunk_stream
 from core.pdf_text_repair import diagnose as _pdf_diagnose
 from core.pdf_text_repair import raw_char_text as _raw_char_text
 from core.pdf_text_repair import short_font_name as _short_font_name
-from core.security import SecurityGuard
+from core.security import SecurityGuard, WriteNeedsApproval
 # `modified` 的口径只有一处定义 —— 本地时间 `YYYY-MM-DD HH:MM`。
 # legacy 扫描与索引两条路都从 `core.workspace` 取，避免同字段不同量纲。
 from core.workspace import (
@@ -2340,6 +2341,96 @@ def rotate_image(file_path: str, angle: int = 90,
 
 
 # ------------------------------------------------------------------
+# 合并入口：pdf_edit / image_edit
+# ------------------------------------------------------------------
+#
+# 这十一件基础 PDF / 图片操作各自的核心是 pypdf 或 PIL 的一两行 API；
+# 分开占十一条工具面，换来的是索引行、检索竞争和维护面。
+# 这里按 `op` 派发到上面那些实现 —— 实现函数保留，它们同时被别的
+# 工具内部复用（`merge_pdfs` 的加密拒绝、`resize_image` 的尺寸口径等）。
+#
+# 权限按工具声明，不按 op 分（同 github 那三条的教训）：`pdf_edit`
+# 的每个 op 都写盘，所以整条是 `write`。`pdf_info` 是纯读，没有并进来
+# —— 并进来会让计划模式（只放行 `read` 档）读不了 PDF 信息。
+
+def pdf_edit(op: str = "", file_path: str = "", file_paths: list | None = None,
+             pages: list | None = None, angle: int = 90,
+             pages_per_file: int = 1, output_pattern: str = "",
+             output_name: str = "") -> dict:
+    """按 `op` 派发 PDF 编辑动作。
+
+    op = merge / split / extract / reorder / rotate / compress / images_to_pdf。
+    各 op 的参数与原来那件工具逐字一致；缺参数时返回带 op 名的错误，
+    不静默选一个默认动作。
+    """
+    o = str(op or "").strip().lower()
+    if o == "merge":
+        if not file_paths:
+            return {"success": False,
+                    "error": "op=merge 需要 file_paths（要合并的 PDF 列表，按页序）。"}
+        return merge_pdfs(list(file_paths), output_name or "merged.pdf")
+    if o == "split":
+        if not file_path:
+            return {"success": False, "error": "op=split 需要 file_path。"}
+        return split_pdf(file_path, pages_per_file or 1, output_pattern)
+    if o == "extract":
+        if not file_path or not pages:
+            return {"success": False,
+                    "error": "op=extract 需要 file_path 与 pages（1 基页码）。"}
+        return extract_pages(file_path, list(pages), output_name)
+    if o == "reorder":
+        if not file_path or not pages:
+            return {"success": False,
+                    "error": "op=reorder 需要 file_path 与 pages（新的页序，1 基）。"}
+        return reorder_pdf_pages(file_path, list(pages), output_name)
+    if o == "rotate":
+        if not file_path:
+            return {"success": False, "error": "op=rotate 需要 file_path。"}
+        return rotate_pdf_pages(file_path, angle, pages, output_name)
+    if o == "compress":
+        if not file_path:
+            return {"success": False, "error": "op=compress 需要 file_path。"}
+        return compress_pdf(file_path, output_name)
+    if o == "images_to_pdf":
+        if not file_paths:
+            return {"success": False,
+                    "error": "op=images_to_pdf 需要 file_paths（图片列表，按页序）。"}
+        return images_to_pdf(list(file_paths), output_name or "images.pdf")
+    return {"success": False,
+            "error": "op 不认识: %r。可选: merge / split / extract / reorder / "
+                     "rotate / compress / images_to_pdf" % op}
+
+
+def image_edit(op: str = "", file_path: str = "", quality: int = 80,
+               max_width: int = 0, width: int = 0, height: int = 0,
+               target_format: str = "png", angle: int = 90,
+               output_name: str = "") -> dict:
+    """按 `op` 派发图片编辑动作。
+
+    op = compress / resize / convert / rotate —— 参数与原来那四件一致。
+    """
+    o = str(op or "").strip().lower()
+    if o == "compress":
+        if not file_path:
+            return {"success": False, "error": "op=compress 需要 file_path。"}
+        return compress_image(file_path, output_name, quality, max_width)
+    if o == "resize":
+        if not file_path:
+            return {"success": False, "error": "op=resize 需要 file_path。"}
+        return resize_image(file_path, width, height, output_name)
+    if o == "convert":
+        if not file_path:
+            return {"success": False, "error": "op=convert 需要 file_path。"}
+        return convert_image_format(file_path, target_format, output_name)
+    if o == "rotate":
+        if not file_path:
+            return {"success": False, "error": "op=rotate 需要 file_path。"}
+        return rotate_image(file_path, angle, output_name)
+    return {"success": False,
+            "error": "op 不认识: %r。可选: compress / resize / convert / rotate" % op}
+
+
+# ------------------------------------------------------------------
 # Internal helpers
 # ------------------------------------------------------------------
 
@@ -2746,3 +2837,168 @@ def deliver_file(file_path: str, via: str = "auto") -> dict:
         "path": str(path),
         "message": "\n".join(results),
     }
+
+# Archive extraction
+
+def _resolve_archive_path(file_path: str) -> Path:
+    """压缩包路径：原样找；找不到再按文件名到工作区根里找。"""
+    p = Path(file_path)
+    if p.exists():
+        return p.resolve()
+    alt = find_in_roots(p.name)
+    if alt is None:
+        alt = lookup_roots()[0] / p.name
+    if alt.exists():
+        return alt.resolve()
+    return p.resolve()
+
+
+
+def extract_archive(file_path: str) -> dict:
+    """
+    Extract a compressed archive (.zip, .7z, .rar) into the workspace.
+
+    The archive is extracted to `workspace/<archive_name>/` so the
+    contents stay organised and don't scatter into the workspace root.
+
+    Only archives inside the workspace can be extracted (security
+    constraint — cross-zone archives must be copied to workspace first
+    via `copy_to_workspace`).
+
+    Args:
+        file_path: Path to the archive file.  Must be under workspace/.
+
+    Returns:
+        dict with `success`, `extracted_to`, `file_count`,
+        `files` (top 50 names), and any `errors`.
+    """
+    import shutil
+    import zipfile
+
+    if _security is None:
+        raise RuntimeError(
+            "SecurityGuard not initialized; skill_loader must call init()")
+    resolved_path = _resolve_archive_path(file_path)
+
+    # Security: validate the archive is under a workspace
+    try:
+        resolved = _security.validate_path(str(resolved_path), "read")
+    except WriteNeedsApproval:
+        # 这一处今天是 `read`，抛不出它（审批只长在写路径上）——
+        # 加这一支是防御性的：哪天有人把 op 改成 `write`，
+        # `except Exception` 会把审批吞成一行错误文本，
+        # 症状是"跨区写永远弹不出弹窗、只看到一串『安全限制:』"。
+        raise
+    except Exception as e:
+        return {"success": False, "error": f"安全限制: {e}"}
+
+    src = Path(str(resolved))
+    if not src.exists():
+        return {"success": False, "error": f"文件不存在: {file_path}"}
+
+    ext = src.suffix.lower()
+    if ext not in (".zip", ".7z", ".rar"):
+        return {"success": False,
+                "error": f"不支持的压缩格式: {ext}，仅支持 .zip / .7z / .rar"}
+
+    # Determine output: workspace/<archive_stem>/
+    stem = src.stem
+    out_dir = primary_output_dir() / stem
+    # If target already exists, append a suffix
+    if out_dir.exists():
+        import time as _time
+        ts = _time.strftime("%Y%m%d_%H%M%S")
+        out_dir = primary_output_dir() / f"{stem}_{ts}"
+
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        if ext == ".zip":
+            _extract_zip(src, out_dir)
+        elif ext == ".7z":
+            _extract_7z(src, out_dir)
+        elif ext == ".rar":
+            _extract_rar(src, out_dir)
+
+        # Collect results
+        all_files = []
+        for root, dirs, files in os.walk(out_dir):
+            for f in files:
+                all_files.append(os.path.relpath(os.path.join(root, f), out_dir))
+        all_files.sort()
+
+        return {
+            "success": True,
+            "extracted_to": str(out_dir),
+            "file_count": len(all_files),
+            "files": all_files[:50],
+            "hint": (
+                f"已解压 {len(all_files)} 个文件到 {out_dir}。"
+                + (f"（仅显示前50个）" if len(all_files) > 50 else "")
+            ),
+        }
+
+    except Exception as e:
+        # Clean up partial extraction
+        if out_dir.exists():
+            try:
+                shutil.rmtree(out_dir)
+            except Exception:
+                pass
+        return {"success": False,
+                "error": f"解压失败: {type(e).__name__}: {e}"}
+
+
+def _extract_zip(src: Path, out_dir: Path) -> None:
+    """Extract a .zip archive with zip-slip protection."""
+    import zipfile
+    with zipfile.ZipFile(src, "r") as zf:
+        for member in zf.infolist():
+            # Zip-slip: prevent path traversal
+            target = (out_dir / member.filename).resolve()
+            if not str(target).startswith(str(out_dir.resolve())):
+                raise ValueError(f"不安全的压缩包路径: {member.filename}")
+        zf.extractall(out_dir)
+
+
+def _extract_7z(src: Path, out_dir: Path) -> None:
+    """Extract a .7z archive via py7zr (optional dependency)."""
+    try:
+        import py7zr
+    except ImportError:
+        raise ImportError(
+            "需要安装 py7zr 库来解压 .7z 文件。请运行: pip install py7zr"
+        )
+    with py7zr.SevenZipFile(src, mode="r") as szf:
+        szf.extractall(out_dir)
+
+
+def _extract_rar(src: Path, out_dir: Path) -> None:
+    """Extract a .rar archive via rarfile (optional dependency).
+
+    RAR 需要一个外部工具（`unrar` / `bsdtar` / `7z` 之一）—— Python 侧
+    没有纯实现，`rarfile` 只是去调其中一个。而这些工具我们一个都没打包
+    （随包运行时里 `tool_setup()` 直接 `RarCannotExec`；开发机也一样，
+    所以这不是"装出来才坏的"，是这条路从来就没通）。
+找不到工具时给一句能兑现的路线，别把 `Cannot find working tool`
+       原样丢给模型 —— 它看不出该干什么。
+    """
+    try:
+        import rarfile
+    except ImportError:
+        raise ImportError(
+            "需要安装 rarfile 库来解压 .rar 文件。请运行: pip install rarfile"
+        )
+    try:
+        rarfile.tool_setup()
+    except Exception:                                           # noqa: BLE001
+        raise RuntimeError(
+            "这台机器上没有能解 RAR 的外部工具（unrar / bsdtar / 7z 都没有）。"
+            "RAR 解压需要它们之一，Python 库自己做不到。两条路："
+            "(1) 用系统里的 WinRAR / 7-Zip 手动解开；"
+            "(2) 让对方换 .zip 或 .7z 提供文件 —— 那两种我们自带能力，不需要外部工具。"
+        ) from None
+    with rarfile.RarFile(src) as rf:
+        rf.extractall(out_dir)
+
+

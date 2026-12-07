@@ -79,9 +79,9 @@ LEDGER: dict[str, tuple[bool, str]] = {
                                "删的是**同名的上一版产物**（agent 自己刚建的工作文件正被改名成"
                                "成品名），两个端点都过 `validate_path(..., \"write\")`。"
                                "按判定规则：目标路径是**调用者点名的** -> 损失是本意。"),
-    "rename_worksheet": (False, "**账本**：`shutil.move(tmp, path)` **原地重建覆盖** ——"
-                                "与 `export_document` **同一族**（★ 计划里点的六个候选**漏了它**，"
-                                "是这一轮扫出来的第七个）。按判定规则：同 `export_document`。"),
+    "manage_worksheet": (False, "**账本**：`op=rename` 走 `shutil.move(tmp, path)`"
+                                "**原地重建覆盖** —— 与 `export_document` 同一族；"
+                                "`op=copy` 只新增一张表。按判定规则：同 `export_document`。"),
     "extract_archive": (False, "**误报**：`shutil.rmtree` 删的是它**自己刚解出来的**临时目录"
                                "（`except` 清理，`handler.py:613`）—— 不是用户的文件，"
                                "也不是「没要求的损失」（那次解压就是调用者的要求）。"),

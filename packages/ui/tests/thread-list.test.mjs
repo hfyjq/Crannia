@@ -7,7 +7,7 @@
 //   ② 一轮在 A 里跑着，点开另一段，那一屏长出「正在处理」+ 没有框的步骤流。
 
 import assert from "node:assert/strict";
-import { liveEventBelongs, visibleThreads, viewKeyOf } from "../src/thread-list.js";
+import { liveEventBelongs, relativeSince, visibleThreads, viewKeyOf } from "../src/thread-list.js";
 
 let pass = 0;
 const failed = [];
@@ -73,6 +73,31 @@ function check(label, ok, note = "") {
                          viewKeyOf({ groupId: "a" })) === false);
   check("还在 A 群 -> 照旧画", liveEventBelongs(viewKeyOf({ groupId: "a" }),
                                                 viewKeyOf({ groupId: "a" })) === true);
+}
+
+// ── ④ 距上一次说话多久（条目第二行）─────────────────────────
+{
+  const base = "2026-11-30T12:00:00";
+  const at = Date.parse(base);
+  const eq = (got, unit, n) => got && got.unit === unit && got.n === n;
+  check("不到一分钟 -> now", eq(relativeSince(base, at + 30_000), "now", 0));
+  check("5 分钟 -> min/5", eq(relativeSince(base, at + 5 * 60_000), "min", 5));
+  check("59 分钟仍然是 min", eq(relativeSince(base, at + 59 * 60_000), "min", 59));
+  check("60 分钟进位成 hour/1",
+        eq(relativeSince(base, at + 60 * 60_000), "hour", 1));
+  check("3 小时 -> hour/3",
+        eq(relativeSince(base, at + 3 * 3600_000), "hour", 3));
+  check("23 小时仍然是 hour",
+        eq(relativeSince(base, at + 23 * 3600_000), "hour", 23));
+  check("2 天 -> day/2", eq(relativeSince(base, at + 2 * 86400_000), "day", 2));
+  check("★ 超过 30 天封顶为「30 天前」（不显示 45 天前这种越来越大的数）",
+        eq(relativeSince(base, at + 45 * 86400_000), "day", 30)
+        && eq(relativeSince(base, at + 400 * 86400_000), "day", 30));
+  check("空 / 认不出 -> null（不硬编一个 0）",
+        relativeSince("", at) === null && relativeSince("不是时间", at) === null
+        && relativeSince(null, at) === null);
+  check("未来时间（时钟偏了）-> now，不显示负数",
+        eq(relativeSince(base, at - 60_000), "now", 0));
 }
 
 // ── 结果 ─────────────────────────────────────────────────────

@@ -821,7 +821,7 @@ def test_excel_validation_unreadable_is_unknown_not_false():
 def test_add_table_rows_then_fill_by_coordinates():
     """加行 → 用 0 基坐标填内容（坐标体系与 `parse_docx` 打出的 `cN` 一致）。"""
     from docx import Document
-    from skills.office_parser.word_tools import add_table_rows, format_table_cell_text
+    from skills.office_parser.word_tools import add_table_cells, format_table_cell_text
     _init_handler()
     p = Path("workspace/_test_addrows.docx")
     d = Document()
@@ -830,7 +830,7 @@ def test_add_table_rows_then_fill_by_coordinates():
     t.cell(0, 1).text = "b"
     d.save(str(p))
     try:
-        r = add_table_rows(str(p), 0, count=2)
+        r = add_table_cells(str(p), 0, "row", count=2)
         assert r["success"] and r["row_count"] == 3, r
         fs = format_table_cell_text(str(p), 0, 2, 1, text_content="新值")
         assert fs["success"] and fs.get("verified"), fs
@@ -847,9 +847,7 @@ def test_table_columns_refused_when_horizontally_merged():
     加列要同时动 `w:tblGrid` 与每行的 `w:tc`，而合并区里的格子跨多列。
     """
     from docx import Document
-    from skills.office_parser.word_tools import (
-        add_table_columns, delete_table_columns,
-    )
+    from skills.office_parser.word_tools import delete_table_cells, add_table_cells
     _init_handler()
     p = Path("workspace/_test_mgcols.docx")
     d = Document()
@@ -857,15 +855,15 @@ def test_table_columns_refused_when_horizontally_merged():
     t.cell(0, 0).merge(t.cell(0, 1))
     d.save(str(p))
     try:
-        assert not add_table_columns(str(p), 0)["success"]
-        assert not delete_table_columns(str(p), 0, 0)["success"]
+        assert not add_table_cells(str(p), 0, "column")["success"]
+        assert not delete_table_cells(str(p), 0, "column", 0)["success"]
     finally:
         p.unlink(missing_ok=True)
 
 
 def test_delete_table_rows_refuses_vertical_merge():
     from docx import Document
-    from skills.office_parser.word_tools import delete_table_rows
+    from skills.office_parser.word_tools import delete_table_cells
     _init_handler()
     p = Path("workspace/_test_vmrow.docx")
     d = Document()
@@ -873,20 +871,18 @@ def test_delete_table_rows_refuses_vertical_merge():
     t.cell(0, 0).merge(t.cell(2, 0))          # 纵跨 r0-r2
     d.save(str(p))
     try:
-        r = delete_table_rows(str(p), 0, 1, 1)     # 中间那行属于纵跨区
+        r = delete_table_cells(str(p), 0, "row", 1, 1)     # 中间那行属于纵跨区
         assert not r["success"], r
         assert "纵跨" in r["error"], r["error"]
         # 右边那一列没合并，删它所在的行也要拒（整行都在合并区里）
-        assert not delete_table_rows(str(p), 0, 0, 1)["success"]
+        assert not delete_table_cells(str(p), 0, "row", 0, 1)["success"]
     finally:
         p.unlink(missing_ok=True)
 
 
 def test_add_and_delete_table_columns_roundtrip():
     from docx import Document
-    from skills.office_parser.word_tools import (
-        add_table_columns, delete_table_columns,
-    )
+    from skills.office_parser.word_tools import add_table_cells, delete_table_cells
     _init_handler()
     p = Path("workspace/_test_cols.docx")
     d = Document()
@@ -897,16 +893,16 @@ def test_add_and_delete_table_columns_roundtrip():
     t.cell(1, 1).text = "d"
     d.save(str(p))
     try:
-        r = add_table_columns(str(p), 0, count=2)
+        r = add_table_cells(str(p), 0, "column", count=2)
         assert r["success"] and r["column_count"] == 4, r
         doc = Document(str(p))
         assert len(doc.tables[0].columns) == 4
         assert doc.tables[0].cell(0, 1).text == "b", "加列不能动已有内容"
-        r2 = delete_table_columns(str(p), 0, 0, 1)
+        r2 = delete_table_cells(str(p), 0, "column", 0, 1)
         assert r2["success"] and r2["column_count"] == 3, r2
         doc = Document(str(p))
         assert doc.tables[0].cell(0, 0).text == "b", "删列后剩下的是原来的第二列"
-        assert not delete_table_columns(str(p), 0, 9)["success"], "越界应当拒"
+        assert not delete_table_cells(str(p), 0, "column", 9)["success"], "越界应当拒"
     finally:
         p.unlink(missing_ok=True)
 

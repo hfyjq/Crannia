@@ -429,6 +429,11 @@ class ShortTermMemory:
         self._conn.execute(
             "DELETE FROM sessions WHERE session_id = ?", (session_id,)
         )
+        # 用户起的名字跟着那一段一起走 —— 不删的话，将来同一个 id
+        #   （理论上）被复用时，新对话会顶着一个旧名字。
+        self._conn.execute(
+            "DELETE FROM thread_titles WHERE storage_id = ?", (session_id,)
+        )
         self._conn.commit()
 
     # ------------------------------------------------------------------
@@ -751,6 +756,45 @@ class ShortTermMemory:
             "SELECT channel_key FROM session_threads WHERE storage_id = ?", (sid,)
         ).fetchone()
         return row[0] if row else None
+
+    # ------------------------------------------------------------------
+    # 用户起的名字（覆盖"第一句"那个自动标题）
+    # ------------------------------------------------------------------
+    #
+    # 形状照 `stars` / `session_models`：一行、按存储 id 键、加性的表
+    #   （空表 == 默认行为：标题仍取第一句）。
+    # 键是存储 id：`/clear` 铸新 id，名字不跟过去；
+    #   `/resume` 回旧线程时，当年起的名字还在。
+
+    @_serialized
+    def set_thread_title(self, storage_id: str, title: str) -> bool:
+        """给一段对话起名 / 改名。空名不写，返回 `False`（不静默落一行）。"""
+        sid = str(storage_id or "")
+        name = " ".join(str(title or "").split())
+        if not sid or not name:
+            return False
+        self._conn.execute(
+            "INSERT INTO thread_titles (storage_id, title, set_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(storage_id) DO UPDATE SET title = excluded.title, "
+            "set_at = excluded.set_at",
+            (sid, name, _now()))
+        self._conn.commit()
+        return True
+
+    @_serialized
+    def thread_title(self, storage_id: str) -> str | None:
+        """用户起的名字；没起过，`None`（调用方回落自动标题）。
+
+        读不到 / 没有，都是 `None` —— 但这个 `None` 只表示"没有自定义名"，
+        不冒充"标题读不到"（自动标题由调用方自己取）。
+        """
+        sid = str(storage_id or "")
+        if not sid:
+            return None
+        row = self._conn.execute(
+            "SELECT title FROM thread_titles WHERE storage_id = ?", (sid,)
+        ).fetchone()
+        return (row[0] or None) if row else None
 
     # ------------------------------------------------------------------
     # 会话的模型配置冻结
@@ -1337,6 +1381,17 @@ class ShortTermMemory:
             "CREATE INDEX IF NOT EXISTS idx_threads_channel "
             "ON session_threads(channel_key, seq)"
         )
+        # 用户给对话起的名字 —— 覆盖自动标题（第一句）。
+        # 加性的表：空表 == 默认行为（标题仍取第一句）。
+        # 键是存储 id（同 `stars` / `session_models`）：`/clear` 铸新 id，
+        #   名字不跟过去；`/resume` 回旧线程时名字还在。
+        self._conn.execute("""
+            CREATE TABLE IF NOT EXISTS thread_titles (
+                storage_id TEXT PRIMARY KEY,
+                title      TEXT NOT NULL,
+                set_at     TEXT NOT NULL
+            )
+        """)
         # 收藏夹（ ）。
         #
         # 一条星标 = 一轮（不是一条消息）—— `message_id` 是那一轮的起点，

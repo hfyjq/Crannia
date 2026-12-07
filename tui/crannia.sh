@@ -5,8 +5,10 @@
 # "换到 Windows Terminal 重开"那一段 —— Linux 的终端都解释 ANSI。
 #
 # 四种布局共用这一份：
-#   A0) 装在 PATH 里的软链：<install>/bin/crannia -> ../resources/app/tui
-#   A)  GUI 安装包内：本文件旁边有 resources/
+#   A0) 装在 PATH 里的软链：<install>/bin/crannia -> ../resources/...
+#   A)  GUI 安装包内：本文件旁边（或上一级）有 resources/
+#       旧布局：resources/app/tui
+#       1.2.1+：resources/payload/<ver>/app/tui（版本看 resources/current.json）
 #   B)  开发树：本文件在 <repo>/tui/ 下，解释器是同目录 .venv/bin/python
 #   C)  独立包：<pkg>/crannia.sh + <pkg>/runtime/python/bin/python3，
 #       代码在 <pkg>/releases/<current>/crannia_tui
@@ -36,17 +38,35 @@ export CRANNIA_LAUNCH_ROOT=$HERE
 PY=
 RUN=
 
-# A0) PATH 里的软链：<install>/bin/crannia -> ../resources/...
-if [ -d "$HERE/../resources/app/tui/crannia_tui" ]; then
-    PY="$HERE/../resources/primary-runtime/python/bin/python3"
-    RUN="$HERE/../resources/app/tui"
-fi
-
-# A) GUI 安装包内
-if [ -z "$PY" ] && [ -d "$HERE/resources/app/tui/crannia_tui" ]; then
-    PY="$HERE/resources/primary-runtime/python/bin/python3"
-    RUN="$HERE/resources/app/tui"
-fi
+# A0/A) GUI 安装包：旧平铺布局，或 1.2.1 起的版本化 payload。
+#   PATH 里的软链在 <install>/bin，安装根是它的上一级；
+#   本文件本身就在 <install> 时，安装根就是 HERE。
+for _base in "$HERE/.." "$HERE"; do
+    [ -z "$PY" ] || break
+    [ -x "$_base/resources/primary-runtime/python/bin/python3" ] || continue
+    if [ -d "$_base/resources/app/tui/crannia_tui" ]; then
+        PY="$_base/resources/primary-runtime/python/bin/python3"
+        RUN="$_base/resources/app/tui"
+        break
+    fi
+    _apprel=""
+    if [ -f "$_base/resources/current.json" ]; then
+        _apprel=$(sed -n 's/.*"app"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+            "$_base/resources/current.json" | head -n 1)
+    fi
+    if [ -n "$_apprel" ] && [ -d "$_base/resources/$_apprel/tui/crannia_tui" ]; then
+        PY="$_base/resources/primary-runtime/python/bin/python3"
+        RUN="$_base/resources/$_apprel/tui"
+        break
+    fi
+    # 指针读不出来：挑一个真在的 payload。
+    for _d in "$_base"/resources/payload/*/app/tui/crannia_tui; do
+        [ -d "$_d" ] || continue
+        PY="$_base/resources/primary-runtime/python/bin/python3"
+        RUN=$(dirname "$_d")
+    done
+    [ -n "$PY" ] && break
+done
 
 # B) 开发树
 if [ -z "$PY" ] && [ -x "$HERE/.venv/bin/python" ]; then

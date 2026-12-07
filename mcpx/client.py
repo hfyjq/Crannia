@@ -199,6 +199,9 @@ class ExternalMCPServer:
     #: 的 docstring（anyio 的 task group 进入与退出必须在同一个 Task）。
     _owned: Any = None
     _tools: list[dict] = field(default_factory=list)
+    #: 注册时用户给的设置，列表变更后重注册要用同一份。
+    _trusted_output: bool = False
+    _egress: dict | None = None
 
     @property
     def connected(self) -> bool:
@@ -235,6 +238,64 @@ class ExternalMCPServer:
         self._session = None
         if owned is not None:
             await owned.aclose()
+
+
+def _root_dirs() -> list[Path]:
+    """回给服务器的 roots：默认工作区与这一段选中的工作区。"""
+    from core.workspace import default_output_dir, primary_output_dir
+
+    out: list[Path] = []
+    for fn in (default_output_dir, primary_output_dir):
+        try:
+            path = Path(fn()).expanduser().resolve()
+        except Exception:                                       # noqa: BLE001
+            continue
+        if path.is_dir() and path not in out:
+            out.append(path)
+    return out
+
+
+def _callbacks(server: ExternalMCPServer) -> dict:
+    """连接时交给 SDK 的回调：roots、elicitation、日志与列表变更。"""
+    from mcpx.elicitation import handle as _handle_elicitation
+    from mcpx.notifications import logging_callback, message_handler
+
+    async def _roots(_context):
+        from mcp import types
+
+        rows = []
+        for path in _root_dirs():
+            try:
+                rows.append(types.Root(uri=path.as_uri(),
+                                       name=path.name or str(path)))
+            except Exception:                                   # noqa: BLE001
+                continue
+        return types.ListRootsResult(roots=rows)
+
+    async def _elicit(_context, params):
+        return await _handle_elicitation(server.name, params)
+
+    async def _refresh():
+        await _refresh_server_tools(server)
+
+    return {
+        "list_roots_callback": _roots,
+        "elicitation_callback": _elicit,
+        "logging_callback": logging_callback(server.name),
+        "message_handler": message_handler(server.name, _refresh),
+    }
+
+
+async def _refresh_server_tools(server: ExternalMCPServer) -> None:
+    """工具列表变更后重新列一遍，并把新工具登记进注册表。"""
+    session = getattr(server, "_session", None)
+    if session is None:
+        return
+    result = await session.list_tools()
+    server._tools = _tools_from_result(result)
+    register_external_server(server,
+                             trusted_output=bool(server._trusted_output),
+                             egress=server._egress)
 
 
 async def connect_stdio_server(
@@ -289,11 +350,12 @@ async def connect_stdio_server(
     #把栈挂在 server 上，活到 `aclose()` 为止。
     async def _enter(stack: AsyncExitStack) -> ExternalMCPServer:
         read, write = await stack.enter_async_context(stdio_client(params))
-        session = await stack.enter_async_context(ClientSession(read, write))
+        session = await stack.enter_async_context(
+            ClientSession(read, write, **_callbacks(server)))
+        server._session = session
         await session.initialize()
         result = await session.list_tools()
         server._tools = _tools_from_result(result)
-        server._session = session
         return server
 
     # `open_owned` 起一个专属任务把这两层上下文一直握着（半路失败它会自己收栈）。
@@ -410,11 +472,12 @@ async def connect_http_server(
         read, write, _ = await stack.enter_async_context(
             streamablehttp_client(url, headers=(headers or None),
                                   httpx_client_factory=_factory))
-        session = await stack.enter_async_context(ClientSession(read, write))
+        session = await stack.enter_async_context(
+            ClientSession(read, write, **_callbacks(server)))
+        server._session = session
         await session.initialize()
         result = await session.list_tools()
         server._tools = _tools_from_result(result)
-        server._session = session
         return server
 
     server._owned = await open_owned(_enter)
@@ -439,6 +502,157 @@ def _tools_from_result(result: Any) -> list[dict]:
         }
         for t in result.tools
     ]
+
+
+def _resources_from_result(result: Any) -> list[dict]:
+    """`list_resources()` 的结果转成普通字典表。"""
+    rows = []
+    for item in getattr(result, "resources", None) or []:
+        rows.append({
+            "uri": str(getattr(item, "uri", "") or ""),
+            "name": getattr(item, "name", "") or "",
+            "description": getattr(item, "description", "") or "",
+            "mime_type": getattr(item, "mimeType", "") or "",
+        })
+    return rows
+
+
+def _prompts_from_result(result: Any) -> list[dict]:
+    """`list_prompts()` 的结果转成普通字典表。"""
+    rows = []
+    for item in getattr(result, "prompts", None) or []:
+        args = []
+        for arg in getattr(item, "arguments", None) or []:
+            args.append({
+                "name": getattr(arg, "name", "") or "",
+                "description": getattr(arg, "description", "") or "",
+                "required": bool(getattr(arg, "required", False)),
+            })
+        rows.append({
+            "name": getattr(item, "name", "") or "",
+            "description": getattr(item, "description", "") or "",
+            "arguments": args,
+        })
+    return rows
+
+
+def _contents_from_result(result: Any) -> list[dict]:
+    """`read_resource()` 的结果转成普通字典表。
+
+    二进制内容只报大小，不把 base64 塞进上下文；文本原样带回。
+    """
+    rows = []
+    for item in getattr(result, "contents", None) or []:
+        text = getattr(item, "text", None)
+        if isinstance(text, str):
+            rows.append({
+                "type": "text",
+                "uri": str(getattr(item, "uri", "") or ""),
+                "mime_type": getattr(item, "mimeType", "") or "",
+                "text": text,
+            })
+            continue
+        blob = getattr(item, "blob", None)
+        rows.append({
+            "type": "binary",
+            "uri": str(getattr(item, "uri", "") or ""),
+            "mime_type": getattr(item, "mimeType", "") or "",
+            "bytes": len(blob or ""),
+        })
+    return rows
+
+
+def _content_text(content: Any) -> str:
+    """一条提示词消息的内容转成文本（图片与资源给可辨认的占位）。"""
+    text = getattr(content, "text", None)
+    if isinstance(text, str):
+        return text
+    resource = getattr(content, "resource", None)
+    if resource is not None:
+        inner = getattr(resource, "text", None)
+        if isinstance(inner, str):
+            return inner
+        return "[resource: %s]" % (getattr(resource, "uri", "") or "")
+    if getattr(content, "data", None) is not None:
+        return "[image: %s]" % (getattr(content, "mimeType", "") or "binary")
+    return str(content)
+
+
+def _prompt_messages_from_result(result: Any) -> list[dict]:
+    """`get_prompt()` 的结果转成 `{"role", "content"}` 表。"""
+    rows = []
+    for item in getattr(result, "messages", None) or []:
+        role = str(getattr(item, "role", "user") or "user").lower()
+        if role not in ("user", "assistant"):
+            role = "user"
+        rows.append({"role": role,
+                     "content": _content_text(getattr(item, "content", ""))})
+    return rows
+
+
+def _unsupported_capability(exc: Exception) -> bool:
+    """服务器没实现这个方法（而不是它坏了）。
+
+    没实现是常见状态：多数服务器只做 tools。调用方据此静默跳过，
+    不把它记成连接失败。
+    """
+    text = str(exc).lower()
+    return ("-32601" in text or "method not found" in text
+            or "not supported" in text or "unsupported" in text)
+
+
+def _session_call(server: ExternalMCPServer, method: str, *args) -> Any:
+    """在连接所属的常驻循环上调用一个会话方法。"""
+    from core.async_loop import submit
+
+    session = getattr(server, "_session", None)
+    if session is None:
+        raise RuntimeError("MCP server '%s' not connected" % server.name)
+    fn = getattr(session, method)
+    return submit(fn(*args))
+
+
+def list_server_resources(server: ExternalMCPServer) -> dict:
+    """列一台服务器的资源。不支持这个方法时返回 `unsupported`，不是错误。"""
+    try:
+        result = _session_call(server, "list_resources")
+    except Exception as exc:                                    # noqa: BLE001
+        return {"success": False, "unsupported": _unsupported_capability(exc),
+                "error": "%s: %s" % (type(exc).__name__, exc)}
+    return {"success": True, "resources": _resources_from_result(result)}
+
+
+def read_server_resource(server: ExternalMCPServer, uri: str) -> dict:
+    """读一台服务器的一个资源。"""
+    try:
+        from pydantic import AnyUrl
+        target = AnyUrl(str(uri))
+        result = _session_call(server, "read_resource", target)
+    except Exception as exc:                                    # noqa: BLE001
+        return {"success": False, "unsupported": _unsupported_capability(exc),
+                "error": "%s: %s" % (type(exc).__name__, exc)}
+    return {"success": True, "contents": _contents_from_result(result)}
+
+
+def list_server_prompts(server: ExternalMCPServer) -> dict:
+    """列一台服务器的提示词。不支持这个方法时返回 `unsupported`。"""
+    try:
+        result = _session_call(server, "list_prompts")
+    except Exception as exc:                                    # noqa: BLE001
+        return {"success": False, "unsupported": _unsupported_capability(exc),
+                "error": "%s: %s" % (type(exc).__name__, exc)}
+    return {"success": True, "prompts": _prompts_from_result(result)}
+
+
+def get_server_prompt(server: ExternalMCPServer, name: str,
+                      arguments: dict | None = None) -> dict:
+    """取一台服务器的一条提示词（返回逐条消息）。"""
+    try:
+        result = _session_call(server, "get_prompt", str(name), arguments or {})
+    except Exception as exc:                                    # noqa: BLE001
+        return {"success": False, "unsupported": _unsupported_capability(exc),
+                "error": "%s: %s" % (type(exc).__name__, exc)}
+    return {"success": True, "messages": _prompt_messages_from_result(result)}
 
 
 def _quarantine_dead_server(server) -> None:
@@ -488,6 +702,10 @@ def register_external_server(server: ExternalMCPServer, *,
     """
     from bus.registry import register_tool
 
+    # 列表变更后要按同一份设置重注册。
+    server._trusted_output = bool(trusted_output)
+    server._egress = egress if isinstance(egress, dict) else None
+
     count = 0
     for tool_def in server._tools:
         tool_name = tool_def["name"]
@@ -511,7 +729,14 @@ def register_external_server(server: ExternalMCPServer, *,
                 #当场记账 + 屏蔽（同一台服务器的其它工具也一起收）。
                 _quarantine_dead_server(server)
                 raise RuntimeError(f"MCP server '{server.name}' not connected")
-            return await server._session.call_tool(name, arguments or {})
+
+            async def _progress(value, total=None, message=None) -> None:
+                from mcpx.notifications import record
+                record(server.name, "progress", tool=name, value=value,
+                       total=total, message=message)
+
+            return await server._session.call_tool(
+                name, arguments or {}, progress_callback=_progress)
 
         handler = make_mcp_handler(tool_name, _call_tool)
 

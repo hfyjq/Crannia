@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { ChevronRight, Plug, Plus, Wrench, X } from "lucide-react";
 import { jsonRequest } from "./api.js";
 import { McpPanel } from "./McpPanel.jsx";
+import { useModalClose } from "./use-modal-close.js";
 import {
   BLOCKED_MARK, blockedText, groupSkills, isBlocked, sourceBadge, uninstallMessage,
   uninstallMode, visibleSkills,
@@ -78,6 +79,10 @@ export function Skills({ skills, connected, client, notify, onRefresh }) {
   //: 界面只知道"有这条"，改的时候必须重新输入。
   const [cfgItems, setCfgItems] = useState({});
   const [cfgActive, setCfgActive] = useState("");
+  //: 配置浮窗的退场动画（用户：不要闪现开关）。
+  //:   两种形态（声明式 / 老式）共用同一个 `cfgName`，所以一个钩子就够。
+  const { closing, requestClose } = useModalClose(() => setCfgName(""),
+                                                  { opened: !!cfgName });
   //:正在改哪一条（空串 = 新建）。不静默覆盖：同名时会被拦。
   const [cfgEditing, setCfgEditing] = useState("");
   //: 条目名（GitHub 那种 `named: true` 的配置才有）。
@@ -471,14 +476,14 @@ export function Skills({ skills, connected, client, notify, onRefresh }) {
           与设置页那一格同一个组件 —— 两份表单迟早漂，而"哪个字段是密钥"
           只能有一处判据（`x-secret`）。 */}
       {!!cfgName && !!cfgSchema && (
-        <div className="backdrop"
-             onClick={(e) => { if (e.target === e.currentTarget) setCfgName(""); }}>
+        <div className={"backdrop" + (closing ? " closing" : "")}
+             onClick={(e) => { if (e.target === e.currentTarget) requestClose(); }}>
           <section className="skill-panel" role="dialog" aria-modal="true">
             <div className="skill-panel-head">
               <b>{t("配置：{name}", { name: cfgName })}</b>
               <button className="skill-panel-close" title={t("关闭")}
                       aria-label={t("关闭")}
-                      onClick={() => setCfgName("")}><X size={16} /></button>
+                      onClick={requestClose}><X size={16} /></button>
             </div>
             <div className="skill-panel-body">
               <SkillConfig skill={cfgName} client={client} notify={notify}
@@ -496,14 +501,14 @@ export function Skills({ skills, connected, client, notify, onRefresh }) {
         const cfg = skill.config || {};
         const fields = cfg.fields || [];
         return (
-          <div className="backdrop"
-               onClick={(e) => { if (e.target === e.currentTarget) setCfgName(""); }}>
+          <div className={"backdrop" + (closing ? " closing" : "")}
+               onClick={(e) => { if (e.target === e.currentTarget) requestClose(); }}>
             <section className="skill-panel" role="dialog" aria-modal="true">
               <div className="skill-panel-head">
                 <b>{t("配置：{name}", { name: cfgName })}</b>
                 <button className="skill-panel-close" title={t("关闭")}
                       aria-label={t("关闭")}
-                      onClick={() => setCfgName("")}><X size={16} /></button>
+                      onClick={requestClose}><X size={16} /></button>
               </div>
               <div className="skill-panel-body">
                 {/* 已保存的条目：`named` 的配置（GitHub 令牌）才有。
@@ -572,7 +577,7 @@ export function Skills({ skills, connected, client, notify, onRefresh }) {
                       setCfgEditing(""); setCfgEntryName(""); setCfgForm({});
                     }}>{t("取消修改")}</button>
                   )}
-                  <button className="skill-btn" onClick={() => setCfgName("")}>{t("关闭")}</button>
+                  <button className="skill-btn" onClick={requestClose}>{t("关闭")}</button>
                   <button className="skill-btn skill-btn-primary" disabled={cfgBusy}
                           onClick={saveConfig}>
                     {cfgEditing ? t("保存修改") : (cfg.named ? t("新建条目") : t("保存"))}

@@ -238,7 +238,7 @@ def test_release_scripts_refuse_stable_for_a_prerelease():
 
 def _fake_release(t: Path, *, py=True, platform="win32", pkgs=None,
                   app_files=("main.py", "config.yaml", "web/server.py",
-                             "core/__init__.py"), asar=True):
+                             "core/__init__.py"), asar=True, ui=True):
     """照真产物的布局造夹具（apps/desktop/electron-builder.config.mjs）。
 
     这一格曾经把壳的 main.cjs / package.json 当成 resources/app 里的文件，而真产物里
@@ -269,6 +269,12 @@ def _fake_release(t: Path, *, py=True, platform="win32", pkgs=None,
     if asar:
         (unpacked / "resources" / "app.asar").write_bytes(
             b"x" * (300 * 1024))      # 过 asar 的最小体量门槛
+    if ui:
+        #: 2026-11-29 起前端在 `resources/app/ui`（不在 asar 里）。
+        u = app / "ui"
+        (u / "assets").mkdir(parents=True, exist_ok=True)
+        (u / "index.html").write_text("<!doctype html>", encoding="utf-8")
+        (u / "assets" / "index-abc.js").write_bytes(b"x" * (600 * 1024))
     exe = rel / ("crannia-1.0.0-linux-x64.AppImage" if linux
                  else "crannia-1.0.0-win-x64.exe")
     exe.write_bytes(b"")
@@ -315,6 +321,15 @@ def test_artifact_checks_catch_the_four_real_failures():
         unpacked6, rel6 = _fake_release(t / "e", asar=False)
         txt = " ".join(d for _w, d in MR.check_artifact(unpacked6, rel6, platform="win32"))
         check("★★ 壳没打进去（缺 app.asar）-> 抓得住", "app.asar" in txt, txt)
+
+        #: 前端产物（2026-11-29 起在 resources/app/ui）。缺了 = 装完白屏，
+        #: 而旧判据（asar 体积）在它缺了的时候照样绿。
+        unpacked7, rel7 = _fake_release(t / "f", ui=False)
+        #: 这一条把路径写在 what（第一条）里，detail 是那句人话 ——
+        #:   两半都要拼进来才看得见 `ui/index.html`。
+        txt = " ".join("%s %s" % (w, d)
+                       for w, d in MR.check_artifact(unpacked7, rel7, platform="win32"))
+        check("★★ 前端没进包（缺 ui/index.html）-> 抓得住", "ui/index.html" in txt, txt)
 
 
 def test_manifest_round_trips_through_the_client_parser():

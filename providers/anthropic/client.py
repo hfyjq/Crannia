@@ -279,6 +279,9 @@ class AnthropicProvider(BaseProvider):
         # Anthropic 线没有音频部件 —— 这个形参收下但永远置 False，
         #   并在显式声明 `true` 时出声（静默忽略一个写过的声明比拒绝更坏）。
         supports_audio: bool = False,
+        # 自定义请求头（端配置页「高级选项」那一格）。
+        #   必须显式声明：落进 `**kwargs` 会被静默吞掉。
+        headers: Optional[dict] = None,
         **kwargs,  # 接受统一装载器传来的 rpm/tpm/api_keys
     ) -> None:
         self._api_key = api_key
@@ -318,16 +321,20 @@ class AnthropicProvider(BaseProvider):
         #: `url=` 让指向本机 / 内网中转站的自定义 `base_url` 直连
         #:   （判据在 `core/net_proxy.is_local_target`，与设置页探针共用）。
         _http = net_proxy.httpx_client(url=base_url or None)
+        _extra_headers = dict(headers) if isinstance(headers, dict) and headers else None
         # Anthropic SDK doesn't support custom base_url in the same way,
         # but we support it for proxies
         if base_url:
             self._client = Anthropic(
                 api_key=api_key,
                 base_url=base_url,
+                default_headers=_extra_headers,
                 http_client=_http,
             )
         else:
-            self._client = Anthropic(api_key=api_key, http_client=_http)
+            self._client = Anthropic(api_key=api_key,
+                                     default_headers=_extra_headers,
+                                     http_client=_http)
 
         # v1.1.0: Self-calibrating token estimator
         cal_name = model or "claude"

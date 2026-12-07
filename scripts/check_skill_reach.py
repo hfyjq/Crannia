@@ -49,7 +49,7 @@ CASES = [
     ("读：txt            ", "读一下这个文本文件",            {"parse_txt"}),
     ("读：PDF            ", "解析这个 PDF 文件",             {"parse_pdf"}),
     ("读：Excel          ", "读取 Excel 表格数据",           {"read_excel_data", "parse_xlsx"}),
-    ("读：文档结构       ", "看看这个文档的大纲结构",        {"get_document_outline", "extract_document_structure"}),
+    ("读：文档结构       ", "看看这个文档的大纲结构",        {"extract_document_structure"}),
     # 搜 / 摘要
     ("搜：文档内检索     ", "在这个文档里搜索关键词",        {"search_chunks"}),
     ("搜：工作区         ", "看看工作区里有哪些文件",        {"list_workspace_files"}),
@@ -70,37 +70,47 @@ CASES = [
     ("邮件：收信         ", "看看最近的邮件",                {"search_emails", "list_folders"}),
     ("联网：搜索         ", "上网搜索一下",                  {"web_search"}),
     ("联网：抓网页       ", "打开这个网页看看内容",          {"web_fetch"}),
-    ("PDF：合并          ", "把几个 PDF 合并成一个",         {"merge_pdfs"}),
+    # GitHub（原生集成，四个入口；读/写按 kind 派发）
+    ("GitHub：改了什么   ", "这个 PR 改了哪些行、看一下 diff", {"github_read"}),
+    ("GitHub：CI 过没过  ", "这个 PR 的检查过没过、为什么合不了", {"github_read"}),
+    ("GitHub：产物       ", "这次运行产出了哪些 artifact",   {"github_read"}),
+    ("GitHub：取消运行   ", "取消这次 CI 运行",              {"github_write"}),
+    ("GitHub：发资产     ", "给 Release 传一个文件附件",     {"github_write"}),
+    ("GitHub：删评论     ", "删掉这条 GitHub 评论",          {"github_comment_delete"}),
+    ("GitHub：行内评论   ", "看看这个 PR 哪一行被提了什么意见", {"github_read"}),
+    ("GitHub：搜提交     ", "搜一下包含 fix 的提交",           {"github_read"}),
+    ("GitHub：清缓存     ", "把 Actions 缓存删了",            {"github_write"}),
+    ("GitHub：标签       ", "给仓库建一个 bug 标签",          {"github_write"}),
+    ("PDF：合并          ", "把几个 PDF 合并成一个",         {"pdf_edit"}),
     ("转换：PDF -> Word  ", "把 PDF 转成 Word",              {"convert_from_pdf"}),
     ("定时任务           ", "设一个每天早上八点的定时任务",  {"cron_create"}),
     ("压缩包             ", "解开这个压缩包",                {"extract_archive"}),
     ("删除文件           ", "删掉这个文件",                  {"delete_files"}),
     ("歌曲               ", "放首歌",                        {"search_song"}),
-    # PDF 页面操作族 + 图片族（11 件，全部非常驻）
+    # PDF 页面操作族 + 图片族（基础操作已并成 pdf_edit / image_edit，非常驻）
     # 话术取用户/模型真会打的样子 —— 例如
     # 「把那 4 张扫描图合成一份 pdf」，那句话正是这一族存在的理由。
-    ("PDF：图片合成     ", "把那 4 张扫描图合成一份 pdf",     {"images_to_pdf"}),
+    ("PDF：图片合成     ", "把那 4 张扫描图合成一份 pdf",     {"pdf_edit"}),
     ("PDF：转图片       ", "把 pdf 拆成图片",                 {"pdf_to_images"}),
-    ("PDF：旋转         ", "旋转 pdf 的页面",                 {"rotate_pdf_pages"}),
-    ("PDF：页序         ", "调整 pdf 的页面顺序",             {"reorder_pdf_pages"}),
+    ("PDF：旋转         ", "旋转 pdf 的页面",                 {"pdf_edit"}),
+    ("PDF：页序         ", "调整 pdf 的页面顺序",             {"pdf_edit"}),
     ("PDF：水印         ", "给 pdf 加水印",                   {"pdf_watermark"}),
-    ("PDF：压缩         ", "压缩 pdf 文件",                   {"compress_pdf"}),
+    ("PDF：压缩         ", "压缩 pdf 文件",                   {"pdf_edit"}),
     ("PDF：加密         ", "给 pdf 设置密码",                 {"encrypt_pdf"}),
-    ("图片：压缩         ", "把图片压缩一下",                 {"compress_image"}),
-    ("图片：缩放         ", "图片太大缩小一点",               {"resize_image"}),
-    ("图片：转格式       ", "把图片转成 jpg",                 {"convert_image_format"}),
-    ("图片：旋转         ", "旋转这张图片",                   {"rotate_image"}),
+    ("图片：压缩         ", "把图片压缩一下",                 {"image_edit"}),
+    ("图片：缩放         ", "图片太大缩小一点",               {"image_edit"}),
+    ("图片：转格式       ", "把图片转成 jpg",                 {"image_edit"}),
+    ("图片：旋转         ", "旋转这张图片",                   {"image_edit"}),
     # Excel 收尾三件 + Word 表格行列四件
     # 条件格式那条尤其值得留：描述里只有 `greaterThan` 这种英文时，
     # 「分数大于60的标红」搜不到它 —— 补的是真实说法
     # （大于 / 标红），不是同义词表的发明。
-    ("Excel：冻结窗格    ", "冻结表头",                       {"freeze_excel_panes"}),
     ("Excel：条件格式    ", "分数大于60的标红",               {"set_excel_conditional_format"}),
     ("Excel：数据验证    ", "加个下拉列表",                   {"add_excel_data_validation"}),
-    ("Word：加行         ", "给表格加一行",                   {"add_table_rows"}),
-    ("Word：加列         ", "给表格加一列",                   {"add_table_columns"}),
-    ("Word：删行         ", "删掉表格里那两行",               {"delete_table_rows"}),
-    ("Word：删列         ", "删除表格的某一列",               {"delete_table_columns"}),
+    ("Word：加行         ", "给表格加一行",                   {"add_table_cells"}),
+    ("Word：加列         ", "给表格加一列",                   {"add_table_cells"}),
+    ("Word：删行         ", "删掉表格里那两行",               {"delete_table_cells"}),
+    ("Word：删列         ", "删除表格的某一列",               {"delete_table_cells"}),
     # Excel 写侧/分析侧的口语话术
     # 这一段补的是"判据矩阵没有靶子" —— Excel 原先只覆盖 5 条
     # （写数据 / 读数据 / 冻结表头 / 条件格式 / 下拉列表），于是
@@ -113,7 +123,7 @@ CASES = [
     ("Excel：居中         ", "把这张表的 A 到 Y 列居中",        {"format_excel_range"}),
     ("Excel：对齐/边框    ", "给单元格加边框和背景色",          {"format_excel_range"}),
     ("Excel：小数位       ", "把这一列的数字都改成两位小数",    {"format_excel_range"}),
-    ("Excel：行高列宽     ", "调整行高列宽",                    {"format_excel_range", "auto_fit_table"}),
+    ("Excel：行高列宽     ", "调整行高列宽",                    {"format_excel_range", "set_table_width"}),
     ("Excel：排序         ", "按成绩从高到低排一下",            {"sort_excel_range"}),
     ("Excel：筛选         ", "筛出分数大于 60 的",              {"filter_excel_data", "set_excel_conditional_format"}),
     ("Excel：去重         ", "把重复的行去掉",                  {"remove_excel_duplicates"}),
@@ -124,7 +134,6 @@ CASES = [
     ("Excel：重算公式     ", "重算一下表格里的公式",            {"recalculate_excel_formulas"}),
     ("Excel：合并单元格   ", "把这两个单元格合并居中",          {"merge_excel_cells"}),
     ("Excel：合并工作簿   ", "合并多个 Excel 文件",             {"merge_excel_workbooks"}),
-    ("Excel：保护工作表   ", "把工作表保护起来",                {"protect_excel_sheet"}),
     ("Excel：表结构       ", "这张表有几行几列、每列都是什么",  {"profile_excel_data"}),
     ("Excel：定位值       ", "找出这个值在第几行",              {"find_excel_value"}),
 ]
