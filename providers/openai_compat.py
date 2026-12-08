@@ -643,12 +643,13 @@ class OpenAICompatProvider(BaseProvider):
             if not isinstance(m, dict):
                 continue
             msg = m
-            # 消息级的 `artifacts` 也不许上 wire ——
-            #   它是"这一轮产出了什么"给界面看的（`core/artifacts.py`），
-            #   上游不认识这个键（严格网关会 400），而且模型有工具回执就够了。
+            # 消息级的 `artifacts` / `activity` 也不许上 wire ——
+            #   它们是给界面看的（产物列表 / 这一轮的步骤流记录），
+            #   上游不认识这些键（严格网关会 400），而且模型有工具回执就够了。
             #   与下面那半同一条复制纪律：不改调用方那份列表（它还要落库）。
-            if "artifacts" in msg:
-                msg = {k: v for k, v in msg.items() if k != "artifacts"}
+            _private = [k for k in ("artifacts", "activity") if k in msg]
+            if _private:
+                msg = {k: v for k, v in msg.items() if k not in _private}
                 if out is None:
                     out = list(messages)
                 out[i] = msg

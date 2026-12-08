@@ -13,7 +13,7 @@
   5. 轮末残留接管：没赶上的补话自动接着跑一轮；被打断的与
      停在待审批的那两轮不许接管。
   6. 文案同步翻译：`_COPY` 里每一句都得在 `locales/en.json` 里有译文
-     （要求"这些消息都注意同步翻译"）。
+     （这些消息都注意同步翻译）。
   7. `/clear` 只丢队列、不动 worker（停线程会让挂在上面的审批
      定时器静默失效）；队列有上限、满了要回一句实话；worker 条数有上限，
      满了先收最闲的（有审批定时器挂着的不收）。
@@ -605,7 +605,7 @@ def test_outbox_draining_channels_override_send_note():
 
 
 def test_copy_and_registration():
-    print("\n-- 6. 文案：三句已拍的原文 + 同步翻译 + 状态登记 --")
+    print("\n-- 6. 文案：三句原文 + 同步翻译 + 状态登记 --")
     #: 这三句的措辞一个字都不许自己改。
     check("★ `/stop` 那句", CT._COPY["stopped"] == "已中断，剩余消息已取消",
           CT._COPY["stopped"])
@@ -623,7 +623,7 @@ def test_copy_and_registration():
     if en.exists():
         pack = json.loads(en.read_text(encoding="utf-8"))
         missing = [v for v in CT._COPY.values() if v not in pack]
-    check("★★ `_COPY` 每一句都有英文译文（用户要求「同步翻译」）",
+    check("★★ `_COPY` 每一句都有英文译文（英文译文同步）",
           en.exists() and not missing, repr(missing))
 
     scan = (root / "scripts" / "i18n_scan.py").read_text(

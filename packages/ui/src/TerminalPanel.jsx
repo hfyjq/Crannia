@@ -1,26 +1,60 @@
 import React, { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
 import { t } from "./i18n.js";
 
 // 右栏的「终端」—— 占位（`.shell` 的一列），不是盖在对话上的浮层。
 //
-// 主进程起 shell（`apps/desktop/main.cjs::startTerminal`）——
-// 这里只做三件事：订阅输出 / 把用户敲的行写回去 / 卸载时收掉订阅与进程。
-// 它和 agent 的工具链无关：命令是用户自己敲的，模型看不到、也够不着
+// 这里是一块 xterm 画布，接的是主进程 utility process 里 node-pty 开的真 PTY
+// （`apps/desktop/terminal-host.cjs`）：Tab 补全、ANSI 彩色、vim / python / ssh
+// 都能用。它和 agent 的工具链无关：命令是用户自己敲的，模型看不到、也够不着
 // （不是 `run_command`，不过审批链）。
 //
-// 口径（如实标）：管道模式，不是真 TTY ——
-//   没有 Tab 补全、没有 ANSI 彩色、跑不了全屏交互程序；
-//   但 `cd` / 环境变量在同一个进程里是保留的（连续命令不是一次一进程）。
-// 要真 TTY 就得引 `node-pty`（原生模块）+ xterm.js，那是另一档取舍。
+// 关掉面板只是"不看了"：shell 继续跑，输出留在主进程的回放缓冲里；
+// 重新打开时先写回最近一段，屏幕不会凭空清空。
 //
-// 输入做成"终端里的一行"（提示符 + 无边框输入），不是底下一个输入框：
-// 外观与 PowerShell 一致。当前目录靠一条 marker 命令回传
-// （`Write-Output ("__CRANNIA_CWD__" + (Get-Location).Path)`）——
-// 管道模式没有真提示符可读，只能自己问一次。
+// xterm 的颜色不读 CSS 变量，挂载时从 `:root` 上把当前主题解析成一份
+// theme 对象；主题切换靠 MutationObserver 重设，不重建这个组件。
 
-const MAX_CHARS = 200000;
-const CWD_MARK = "__CRANNIA_CWD__";
+const ANSI_LIGHT = {
+  black: "#1f2933", red: "#b3261e", green: "#2e7442", yellow: "#8a6d1a",
+  blue: "#1f5f9e", magenta: "#8a3b8f", cyan: "#1f7a77", white: "#c9d6cb",
+  brightBlack: "#5a6b60", brightRed: "#d1453b", brightGreen: "#3f8f55",
+  brightYellow: "#a8862a", brightBlue: "#3a7bc0", brightMagenta: "#a45aa8",
+  brightCyan: "#2f9a96", brightWhite: "#eef2ee",
+};
+
+const ANSI_DARK = {
+  black: "#3a443c", red: "#e06c75", green: "#7ec98f", yellow: "#e5c07b",
+  blue: "#61afef", magenta: "#c678dd", cyan: "#56b6c2", white: "#d6ded8",
+  brightBlack: "#5c6a5f", brightRed: "#ff8a92", brightGreen: "#a3e3b0",
+  brightYellow: "#f0d6a0", brightBlue: "#8ac7ff", brightMagenta: "#dda0ee",
+  brightCyan: "#7fd6e0", brightWhite: "#f2f6f2",
+};
+
+/** 当前主题 -> xterm 的 theme 对象。读不到变量时用同一个兜底色。 */
+function readTheme() {
+  const root = document.documentElement;
+  const dark = root.getAttribute("data-theme") === "dark";
+  let cs;
+  try { cs = getComputedStyle(root); } catch { cs = null; }
+  const pick = (name, fallback) => {
+    const v = cs ? String(cs.getPropertyValue(name) || "").trim() : "";
+    return v || fallback;
+  };
+  const bg = pick("--c-composer-bg", dark ? "#303030" : "#ffffff");
+  const fg = pick("--ink", dark ? "#d6ded8" : "#3b2f2f");
+  return {
+    background: bg,
+    foreground: fg,
+    cursor: pick("--c-accent-fg-14", fg),
+    cursorAccent: bg,
+    selectionBackground: dark ? "rgba(126,201,143,.30)" : "rgba(46,116,66,.22)",
+    ...(dark ? ANSI_DARK : ANSI_LIGHT),
+  };
+}
 
 /** 终端外壳：左边那根可拖动边框 + 顶上一条标题 + 正文。 */
 export function TerminalPane({ onClose, onResizeStart, resizing }) {
@@ -38,25 +72,8 @@ export function TerminalPane({ onClose, onResizeStart, resizing }) {
 }
 
 export function TerminalPanel() {
-  const [text, setText] = useState("");
-  const [line, setLine] = useState("");
+  const hostRef = useRef(null);
   const [err, setErr] = useState("");
-  const [prompt, setPrompt] = useState("PS>");
-  const outRef = useRef(null);
-  const inputRef = useRef(null);
-  const bufRef = useRef("");
-  const shellKindRef = useRef("powershell");
-
-  function promptFor(path) {
-    return shellKindRef.current === "powershell" ? `PS ${path}>` : `${path} $`;
-  }
-
-  function append(chunk) {
-    setText((prev) => {
-      const next = prev + chunk;
-      return next.length > MAX_CHARS ? next.slice(next.length - MAX_CHARS) : next;
-    });
-  }
 
   useEffect(() => {
     const bridge = typeof window !== "undefined" ? window.crannia : null;
@@ -64,96 +81,158 @@ export function TerminalPanel() {
       setErr(t("终端只在桌面版里可用。"));
       return undefined;
     }
+    if (typeof bridge.terminalResize !== "function") {
+      setErr(t("终端只在桌面版里可用。"));
+      return undefined;
+    }
+
+    let term = null;
+    let fit = null;
     let alive = true;
-    let off = null;
-    bridge.terminalStart().then((r) => {
-      if (!alive) return;
-      if (!r || !r.ok) {
-        setErr(t("终端启动失败") + (r && r.error ? "：" + r.error : ""));
-        return;
-      }
-      // 非 PowerShell（Linux 的 bash）用另一个提示符 —— 别假装是 PS。
-      if (r.shell && !/powershell/i.test(r.shell)) shellKindRef.current = "other";
-      if (r.cwd) setPrompt(promptFor(r.cwd));
-      off = bridge.onTerminalData((chunk) => {
-        // 按行处理：marker 行不显示、只更新提示符；其余原样进正文。
-        // 半行先攒着（下一次 data 到了再接上）—— 管道模式下输出都是整行。
-        bufRef.current += chunk;
-        const parts = bufRef.current.split("\n");
-        bufRef.current = parts.pop() || "";
-        let out = "";
-        let nextPrompt = null;
-        for (const raw of parts) {
-          const one = raw.replace(/\r$/, "");
-          if (one.startsWith(CWD_MARK)) {
-            nextPrompt = promptFor(one.slice(CWD_MARK.length));
-            continue;
-          }
-          out += one + "\n";
-        }
-        if (nextPrompt) setPrompt(nextPrompt);
-        if (out) append(out);
+    let offData = null;
+    let offExit = null;
+    let inputSub = null;
+    let resizeSub = null;
+    let ro = null;
+    let mo = null;
+
+    const safeFit = () => {
+      if (!fit) return;
+      try { fit.fit(); } catch { /* 面板还没布局出宽度 */ }
+    };
+
+    try {
+      term = new Terminal({
+        fontFamily: '"Cascadia Mono", Consolas, "Courier New", ui-monospace, monospace',
+        fontSize: 13,
+        lineHeight: 1.2,
+        cursorBlink: true,
+        scrollback: 5000,
+        //: 浅色底上，程序如果按 ANSI 白（SGR 37）写字（PSReadLine 的输入就是），
+        //: 原色几乎看不见。xterm 会按格子背景把前景压到 4.5:1，白字自动变深。
+        minimumContrastRatio: 4.5,
+        theme: readTheme(),
       });
-      if (inputRef.current) inputRef.current.focus();
-    }).catch((e) => {
-      if (alive) setErr(String((e && e.message) || e));
+      fit = new FitAddon();
+      term.loadAddon(fit);
+      term.open(hostRef.current);
+    } catch (e) {
+      setErr(t("终端启动失败") + "：" + String((e && e.message) || e));
+      return undefined;
+    }
+
+    // 先订阅、再起会话：起会话那一刻的输出不会漏。
+    offData = bridge.onTerminalData((chunk) => { if (term) term.write(chunk); });
+    offExit = typeof bridge.onTerminalExit === "function"
+      ? bridge.onTerminalExit((info) => {
+        if (!term) return;
+        const code = info && info.code;
+        term.write(`\r\n\x1b[2m[${t("终端已退出")}` +
+          `${code == null ? "" : " " + code}]\x1b[0m\r\n`);
+        if (info && info.error) {
+          term.write(`\x1b[31m${String(info.error)}\x1b[0m\r\n`);
+        }
+      })
+      : () => {};
+
+    //: 回放期间不把 xterm 的自动应答写回 PTY。回放里带着启动时的终端查询
+    //:   （DA1 之类），新画布会把它们再答一遍；那串应答落到 shell 的提示符上
+    //:   就会被复述成 `1;2c`。原会话早就答过这些查询了。
+    let replaying = false;
+    inputSub = term.onData((data) => {
+      if (replaying) return;
+      try { bridge.terminalWrite(data); } catch { /* 壳已走 */ }
     });
+    resizeSub = term.onResize(({ cols, rows }) => {
+      try { bridge.terminalResize(cols, rows); } catch { /* 壳已走 */ }
+    });
+
+    // 复制 / 粘贴：选中了东西时 Ctrl+C 就是复制（复制完清掉选中），
+    // 没选中才是中断 —— REPL 里连按两下第二次一定是 ^C。Ctrl+Shift+C / V
+    // 也照旧可用；macOS 上同等位置是 Cmd。
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type !== "keydown") return true;
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.shiftKey && e.code === "KeyC") {
+        const sel = term.getSelection();
+        if (!sel) return true;
+        try { bridge.copyToClipboard(sel); } catch { /* 剪贴板不可用 */ }
+        term.clearSelection();
+        return false;
+      }
+      if (mod && e.shiftKey && e.code === "KeyC") {
+        const sel = term.getSelection();
+        if (sel) {
+          try { bridge.copyToClipboard(sel); } catch { /* 剪贴板不可用 */ }
+        }
+        return false;
+      }
+      if (mod && e.shiftKey && e.code === "KeyV") {
+        // 走主进程读（渲染进程的 clipboard.readText 在自定义协议页上要过权限）。
+        try {
+          Promise.resolve(bridge.readClipboard ? bridge.readClipboard() : "")
+            .then((txt) => { if (txt) term.paste(txt); })
+            .catch(() => { /* 读不到就什么都不粘 */ });
+        } catch { /* 旧壳 */ }
+        return false;
+      }
+      return true;
+    });
+
+    safeFit();
+    const raf = requestAnimationFrame(safeFit);
+    if (typeof ResizeObserver === "function") {
+      ro = new ResizeObserver(safeFit);
+      ro.observe(hostRef.current);
+    }
+    if (typeof MutationObserver === "function") {
+      mo = new MutationObserver(() => {
+        if (term) term.options.theme = readTheme();
+      });
+      mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    }
+
+    (async () => {
+      try {
+        const r = await bridge.terminalStart(term.cols, term.rows);
+        if (!alive || !term) return;
+        if (!r || !r.ok) {
+          term.write(`\x1b[31m${(r && r.error) || t("终端启动失败")}\x1b[0m\r\n`);
+          return;
+        }
+        // 回放缓冲：重开面板时先把关掉期间的输出补回来。
+        //   write 的回调在解析完之后才跑，这期间 onData 一律不回写。
+        if (r.replay) {
+          replaying = true;
+          term.write(r.replay, () => { replaying = false; });
+        }
+        term.focus();
+      } catch (e) {
+        if (term) term.write(`\x1b[31m${String((e && e.message) || e)}\x1b[0m\r\n`);
+      }
+    })();
+
     return () => {
       alive = false;
-      try { if (off) off(); } catch { /* 已经卸了 */ }
-      try { bridge.terminalStop(); } catch { /* 旧壳 */ }
+      cancelAnimationFrame(raf);
+      try { if (ro) ro.disconnect(); } catch { /* 已断 */ }
+      try { if (mo) mo.disconnect(); } catch { /* 已断 */ }
+      try { if (inputSub) inputSub.dispose(); } catch { /* 已卸 */ }
+      try { if (resizeSub) resizeSub.dispose(); } catch { /* 已卸 */ }
+      try { if (offData) offData(); } catch { /* 已摘 */ }
+      try { if (offExit) offExit(); } catch { /* 已摘 */ }
+      // 只是关面板：shell 留着继续跑（回放缓冲在主进程）。别调 terminalStop。
+      try { if (bridge.terminalDetach) bridge.terminalDetach(); } catch { /* 旧壳 */ }
+      try { if (term) term.dispose(); } catch { /* 已卸 */ }
+      term = null;
+      fit = null;
     };
   }, []);
 
-  // 输出贴底 —— 但用户主动往上翻看历史时不抢（差 < 40px 才算贴底）。
-  const stickRef = useRef(true);
-  function onScroll() {
-    const el = outRef.current;
-    if (!el) return;
-    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-  }
-  useEffect(() => {
-    const el = outRef.current;
-    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
-  }, [text]);
-
-  function cwdCommand() {
-    return shellKindRef.current === "powershell"
-      ? `Write-Output ("${CWD_MARK}" + (Get-Location).Path)\n`
-      : `echo "${CWD_MARK}$PWD"\n`;
-  }
-
-  function onKeyDown(e) {
-    if (e.key !== "Enter") return;
-    e.preventDefault();
-    const cmd = line;
-    setLine("");
-    // 管道模式没有回显：输入我们自己画进正文（否则用户看不出敲了什么）。
-    append(prompt + " " + cmd + "\n");
-    try {
-      window.crannia.terminalWrite(cmd + "\n");
-      // 问一次当前目录，供下一条提示符用（marker 行在显示侧被吃掉）。
-      window.crannia.terminalWrite(cwdCommand());
-    } catch (err2) {
-      setErr(String((err2 && err2.message) || err2));
-    }
-  }
-
   return (
-    <div className="terminal" onClick={() => {
-      if (inputRef.current) inputRef.current.focus();
-    }}>
+    <div className="terminal">
       {err ? <p className="terminal-err">{err}</p> : null}
-      <div className="terminal-out" ref={outRef} onScroll={onScroll}>
-        <pre className="terminal-text">{text}</pre>
-        <div className="terminal-line">
-          <span className="terminal-prompt">{prompt}</span>
-          <input ref={inputRef} className="terminal-input" value={line}
-                 onChange={(e) => setLine(e.target.value)} onKeyDown={onKeyDown}
-                 spellCheck={false} autoComplete="off"
-                 aria-label={t("终端输入")} />
-        </div>
-      </div>
+      <div className="terminal-xterm" ref={hostRef} />
     </div>
   );
 }

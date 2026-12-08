@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { History, ListTree, PanelRightClose, Star, Terminal, X } from "lucide-react";
+import { Eye, EyeOff, History, ListTree, PanelRightClose, Star, Terminal, X } from "lucide-react";
 import { HistoryPanel } from "./HistoryPanel.jsx";
 import { StarsPanel } from "./StarsPanel.jsx";
 import { TracePanel } from "./TracePanel.jsx";
@@ -8,9 +8,10 @@ import { TracePanel } from "./TracePanel.jsx";
 //
 // 形态是"右侧浮出"（抽屉），不动 `.shell` 的三栏结构。
 //
-// 两个入口：
+// 三类入口：
 //     · ⏱ 历史记录 = `HistoryPanel`（地基是三条只读端点）
 //     · 收藏夹   = `StarsPanel`（地基是 `stars` 表 + 三条端点）
+//     · 眼睛     = 隐私模式（模式，不是抽屉：整屏换成演示页，见 `PrivacyScreen`）
 //   不放放大镜。
 
 import { t } from "./i18n.js";
@@ -26,7 +27,7 @@ const PANELS = [
   //: 「终端」—— 用户自己敲命令的 shell（主进程起 PowerShell / bash）。
   //:   它不是抽屉：点开是 `.shell` 多一列（占位），对话区跟着变窄。
   //:   所以它只借这一排的按钮，点击走 `onTerminal`，不进 `onToggle`。
-  //:   放最后一个（用户指定）。
+  //:   放最后一个。
   { key: "terminal", label: "终端", Icon: Terminal, docked: true },
 ];
 
@@ -37,12 +38,13 @@ const PANELS = [
  *  （每 5 秒轮询，改完设置不用重启界面）。
  */
 export function Rail({ open, onToggle, traceEnabled = false, onCollapse,
-                       terminalOpen = false, onTerminal }) {
+                       terminalOpen = false, onTerminal,
+                       privacy = false, onPrivacy }) {
   const panels = PANELS.filter((p) => !p.needsTrace || traceEnabled);
   return (
     <aside className="rail">
       {/* 最上面那枚：收起右边栏（展开的入口在顶栏右侧）。
-          用户 2026-12-08：从最下面挪到最顶上。 */}
+          从最下面挪到最顶上。 */}
       <button
         className="rail-btn rail-collapse"
         title={t("收起右边栏")}
@@ -50,6 +52,17 @@ export function Rail({ open, onToggle, traceEnabled = false, onCollapse,
         onClick={onCollapse}
       >
         <PanelRightClose size={18} />
+      </button>
+      {/* 隐私模式：整屏换成一页固定的演示页，只有这枚眼睛能点（再次点击解除）。
+          它是"模式"不是"抽屉"—— 与下面那几个面板按钮不同，不占 `open`。 */}
+      <button
+        className={"rail-btn privacy-eye" + (privacy ? " on" : "")}
+        title={t(privacy ? "显示内容" : "隐藏内容")}
+        aria-label={t(privacy ? "显示内容" : "隐藏内容")}
+        aria-pressed={privacy}
+        onClick={onPrivacy}
+      >
+        {privacy ? <EyeOff size={18} /> : <Eye size={18} />}
       </button>
       {panels.map(({ key, label, Icon, docked }) => {
         //: 「占位」那一格（终端）的开关是独立的 —— 它不占 `open`，

@@ -834,6 +834,44 @@
     },
     {
       "type": "library",
+      "name": "@xterm/addon-fit",
+      "version": "0.11.0",
+      "purl": "pkg:npm/%40xterm/addon-fit@0.11.0",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "crannia:bundled",
+          "value": "frontend (apps/desktop/dist, Vite)"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@xterm/xterm",
+      "version": "6.0.0",
+      "purl": "pkg:npm/%40xterm/xterm@6.0.0",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "crannia:bundled",
+          "value": "frontend (apps/desktop/dist, Vite)"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "aiohappyeyeballs",
       "version": "2.7.1",
       "purl": "pkg:pypi/aiohappyeyeballs@2.7.1",
@@ -3079,6 +3117,24 @@
     },
     {
       "type": "library",
+      "name": "node-pty",
+      "version": "1.1.0",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "crannia:license-file",
+          "value": "node_modules/node-pty（asar.unpacked，LICENSE 随包）"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "numpy",
       "version": "2.5.0",
       "purl": "pkg:pypi/numpy@2.5.0",
@@ -4554,6 +4610,42 @@
           "license": {
             "name": "BSD License"
           }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "xterm-addon-fit",
+      "version": "0.11.0",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "crannia:license-file",
+          "value": "bundled into apps/desktop/dist"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "xterm.js",
+      "version": "6.0.0",
+      "licenses": [
+        {
+          "license": {
+            "name": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "crannia:license-file",
+          "value": "bundled into apps/desktop/dist"
         }
       ]
     },

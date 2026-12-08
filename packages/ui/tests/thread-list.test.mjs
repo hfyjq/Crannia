@@ -21,10 +21,14 @@ function check(label, ok, note = "") {
   const list = [
     { storage_id: "a", turn_count: 2, is_current: false },
     { storage_id: "empty", turn_count: 0, is_current: false },   // <- 噪声
+    //: 0 轮但**有消息**（一轮被中断、turn_count 停在 0）—— 不是空壳，要画。
+    { storage_id: "kept", turn_count: 0, message_count: 81, is_current: false },
     { storage_id: "cur", turn_count: 0, is_current: true },      // <- /clear 之后该看见
   ];
   const got = visibleThreads(list).map((t) => t.storage_id);
-  check("0 轮且不是当前 -> 不画", !got.includes("empty"), got.join(","));
+  check("0 轮、无消息、不是当前 -> 不画", !got.includes("empty"), got.join(","));
+  check("0 轮但有消息 -> 要画（中断那一轮是真对话）",
+        got.includes("kept"), got.join(","));
   check("当前那一条**照样画**（哪怕是 0 轮）", got.includes("cur"), got.join(","));
   check("有轮次的照画，顺序不变", got[0] === "a", got.join(","));
   check("空列表 / null 不炸", visibleThreads(null).length === 0

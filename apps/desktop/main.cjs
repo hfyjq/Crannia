@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, shell, ipcMain, protocol, dialog, screen, net, nativeTheme, clipboard, Notification, powerSaveBlocker, session } = require("electron");
+const { app, BrowserWindow, Menu, Tray, shell, ipcMain, protocol, dialog, screen, net, nativeTheme, clipboard, Notification, powerSaveBlocker, session, utilityProcess } = require("electron");
 const { spawn } = require("node:child_process");
 const http = require("node:http");
 const crypto = require("node:crypto");
@@ -1439,28 +1439,195 @@ ipcMain.on("power:keep-awake", (event, on) => {
   }
 });
 
-// ── 右栏「终端」 ──────────────────────────────────────────────────────
+// ── 右栏「终端」（真 TTY：node-pty + xterm）────────────────────────────
 // 用户在面板里自己敲命令的地方 —— 与 agent 的工具/审批链无关：
 //   它不经过 `run_command`，模型也看不到它（等同于用户另开一个 PowerShell）。
-// 用 `child_process` + 管道，不引原生依赖（`node-pty`）：
-//   代价是拿不到真 TTY —— 没有 Tab 补全 / ANSI 彩色 / 全屏交互程序；
-//   换来的是零打包负担。同一进程里 `cd` 与环境变量是保留的。
-let termProc = null;
+//
+// 真 PTY 由 node-pty 提供，跑在独立 utility process（`terminal-host.cjs`）里：
+//   原生模块崩了只坏这一格，主进程还能报错并重新拉起。
+//   主进程在这里只做三件事：转发、回放、收尾。
+//
+// 面板关掉之后 shell 继续跑（这是终端该有的行为），输出进回放缓冲；
+// 重开面板先写回最近一段，屏幕不会凭空清空。
+const TERM_REPLAY_KEEP = 400000;
+const TERM_REPLAY_RETURN = 200000;
 
-function termSend(chunk) {
+let termHost = null;
+let termSession = null;
+let termStarting = null;
+let termAttached = false;
+let termSeq = 0;
+let termReq = 0;
+const termPending = new Map();
+let termReplay = { parts: [], len: 0 };
+
+function termReplayReset() {
+  termReplay = { parts: [], len: 0 };
+}
+
+function termReplayPush(chunk) {
+  termReplay.parts.push(chunk);
+  termReplay.len += chunk.length;
+  while (termReplay.len > TERM_REPLAY_KEEP && termReplay.parts.length > 1) {
+    const dropped = termReplay.parts.shift();
+    termReplay.len -= dropped.length;
+  }
+}
+
+function termReplayText() {
+  const all = termReplay.parts.join("");
+  return all.length > TERM_REPLAY_RETURN
+    ? all.slice(all.length - TERM_REPLAY_RETURN) : all;
+}
+
+function termSend(channel, payload) {
   try {
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("terminal:data", String(chunk));
+      mainWindow.webContents.send(channel, payload);
     }
   } catch { /* 窗口没了就算了 —— 数据没有别的去处 */ }
 }
 
+function termRejectAll(reason) {
+  for (const [, p] of termPending) {
+    clearTimeout(p.timer);
+    p.reject(new Error(reason));
+  }
+  termPending.clear();
+}
+
+/** 发一条带编号的请求，等宿主那条同号的回答（超时就当它没答）。 */
+function termRequest(msg, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    if (!termHost) { reject(new Error("终端进程还没起来")); return; }
+    const req = ++termReq;
+    const timer = setTimeout(() => {
+      termPending.delete(req);
+      reject(new Error("终端进程没有响应"));
+    }, timeoutMs || 8000);
+    termPending.set(req, { resolve, reject, timer });
+    try {
+      termHost.postMessage(Object.assign({}, msg, { req }));
+    } catch (err) {
+      clearTimeout(timer);
+      termPending.delete(req);
+      reject(err);
+    }
+  });
+}
+
+function onTermHostMessage(msg) {
+  if (!msg || typeof msg !== "object") return;
+  if (msg.t === "spawned") {
+    const p = termPending.get(msg.req);
+    if (p) {
+      clearTimeout(p.timer);
+      termPending.delete(msg.req);
+      p.resolve({ pid: msg.pid });
+    }
+    return;
+  }
+  if (msg.t === "error") {
+    if (msg.req != null) {
+      const p = termPending.get(msg.req);
+      if (p) {
+        clearTimeout(p.timer);
+        termPending.delete(msg.req);
+        p.reject(new Error(msg.message || "终端启动失败"));
+      }
+      return;
+    }
+    if (termSession && msg.sid === termSession.id) {
+      termSession = null;
+      termAttached = false;
+      termSend("terminal:exit", { code: null, error: String(msg.message || "") });
+    }
+    return;
+  }
+  if (!termSession || msg.sid !== termSession.id) return;
+  if (msg.t === "data") {
+    const chunk = String(msg.data == null ? "" : msg.data);
+    termReplayPush(chunk);
+    if (termAttached) termSend("terminal:data", chunk);
+    return;
+  }
+  if (msg.t === "exit") {
+    termSession = null;
+    termAttached = false;
+    termSend("terminal:exit", {
+      code: msg.code == null ? null : msg.code,
+      signal: msg.signal || "",
+    });
+  }
+}
+
+/** 拉起（或复用）终端宿主。原生模块加载失败会在这里以 reject 的形状出现。 */
+function ensureTermHost() {
+  if (termHost) return termHost;
+  const mod = path.join(__dirname, "terminal-host.cjs");
+  const child = utilityProcess.fork(mod, [], {
+    serviceName: "crannia-terminal",
+    stdio: "pipe",
+  });
+  termHost = child;
+  child.on("message", onTermHostMessage);
+  child.on("exit", (code) => {
+    if (termHost === child) termHost = null;
+    termRejectAll(`终端进程退出（${code == null ? "?" : code}）`);
+    if (termSession) {
+      termSession = null;
+      termAttached = false;
+      termSend("terminal:exit", { code: code == null ? null : code, host: true });
+    }
+  });
+  const relay = (label) => (buf) => {
+    try {
+      const text = String(buf).trimEnd();
+      if (text) console.log(`[term-host/${label}] ${text}`);
+    } catch { /* 日志不该影响终端 */ }
+  };
+  if (child.stdout) child.stdout.on("data", relay("out"));
+  if (child.stderr) child.stderr.on("data", relay("err"));
+  return child;
+}
+
+function terminalShellSpec() {
+  let home = "";
+  try { home = app.getPath("home"); }
+  catch { home = process.env.USERPROFILE || process.env.HOME || process.cwd(); }
+  if (process.platform === "win32") {
+    // 读用户的 profile（不带 -NoProfile）：别名与函数都是人家自己的环境。
+    return { file: "powershell.exe", args: ["-NoLogo"], cwd: home, label: "PowerShell" };
+  }
+  const sh = process.env.SHELL || "/bin/bash";
+  return { file: sh, args: [], cwd: home, label: path.basename(sh) };
+}
+
+/** 传给 shell 的环境：壳自己的那些变量对孩子没有意义，剔掉。 */
+function terminalEnv() {
+  const env = Object.assign({}, process.env);
+  delete env.CHROME_CRASHPAD_PIPE_NAME;
+  delete env.ELECTRON_RUN_AS_NODE;
+  delete env.ELECTRON_NO_ASAR;
+  delete env.ELECTRON_NO_ATTACH_CONSOLE;
+  env.TERM = "xterm-256color";
+  env.COLORTERM = "truecolor";
+  env.TERM_PROGRAM = "crannia";
+  try { env.TERM_PROGRAM_VERSION = app.getVersion(); } catch { /* 开发态没有 */ }
+  return env;
+}
+
 function stopTerminal() {
-  const proc = termProc;
-  termProc = null;
-  if (!proc) return;
-  try { proc.stdin.end(); } catch { /* 已关 */ }
-  try { proc.kill(); } catch { /* 已退 */ }
+  const sess = termSession;
+  termSession = null;
+  termAttached = false;
+  termReplayReset();
+  termRejectAll("终端已关闭");
+  if (termHost) {
+    try { if (sess) termHost.postMessage({ t: "kill", sid: sess.id }); } catch { /* 已走 */ }
+    try { termHost.kill(); } catch { /* 已走 */ }
+    termHost = null;
+  }
 }
 
 /** 本机渲染端点的收尾（它只为本机工具活着）。 */
@@ -1469,54 +1636,84 @@ function stopRenderServer() {
   renderServer = null;
 }
 
-function startTerminal() {
-  if (termProc && termProc.exitCode === null && !termProc.killed) {
-    return { ok: true, reused: true };
+/** 起一个新会话（调用方已经确认没有活着的那个）。 */
+async function termSpawnSession(cols, rows) {
+  termSession = null;
+  termAttached = false;
+  termReplayReset();
+  try { ensureTermHost(); }
+  catch (err) {
+    return { ok: false, error: "终端进程起不来：" + ((err && err.message) || err) };
   }
-  const isWin = process.platform === "win32";
-  const cmd = isWin ? "powershell.exe" : (process.env.SHELL || "/bin/bash");
-  const args = isWin
-    ? ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"]
-    : ["-s"];
-  let cwd = "";
-  try { cwd = app.getPath("home"); } catch { cwd = process.cwd(); }
-  let proc;
+  const spec = terminalShellSpec();
+  const sid = ++termSeq;
+  const c = Math.max(2, Math.min(1000, Number(cols) || 80));
+  const r = Math.max(2, Math.min(1000, Number(rows) || 24));
   try {
-    proc = spawn(cmd, args, { cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const { pid } = await termRequest({
+      t: "spawn", sid, file: spec.file, args: spec.args,
+      cwd: spec.cwd, cols: c, rows: r, env: terminalEnv(),
+    });
+    termSession = { id: sid, alive: true, pid, shell: spec.label, cwd: spec.cwd };
+    termAttached = true;
+    console.log(`[term] ${spec.label} 起来了（pid ${pid}）`);
+    return { ok: true, reused: false, replay: "", shell: spec.label, cwd: spec.cwd };
   } catch (err) {
     return { ok: false, error: (err && err.message) || String(err) };
   }
-  termProc = proc;
-  // Windows PowerShell 在管道里默认按控制台代码页写字节（中文会乱码）——
-  //   先让它改成 UTF-8，下面统一按 UTF-8 解码。
-  if (isWin) {
-    try {
-      proc.stdin.write("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8\r\n");
-    } catch { /* 没起来 */ }
-  }
-  proc.stdout.on("data", (d) => termSend(d.toString("utf8")));
-  proc.stderr.on("data", (d) => termSend(d.toString("utf8")));
-  proc.on("error", (err) => {
-    termSend(`\n[shell error] ${(err && err.message) || err}\n`);
-    if (termProc === proc) termProc = null;
-  });
-  proc.on("exit", (code) => {
-    termSend(`\n[shell exited ${code == null ? "" : code}]\n`);
-    if (termProc === proc) termProc = null;
-  });
-  return { ok: true, reused: false, shell: isWin ? "PowerShell" : cmd, cwd };
 }
 
-ipcMain.handle("terminal:start", (event) => {
+async function startTerminal(cols, rows) {
+  // 同时来两个 start（面板快关快开）就排队：不排队会起出两个 shell，
+  // 而只有一个的 sid 进得了 termSession，另一个永远没人收。
+  if (termStarting) {
+    try { await termStarting; } catch { /* 上一个没起来，下面自己起 */ }
+  }
+  if (termSession && termSession.alive) {
+    termAttached = true;
+    return {
+      ok: true, reused: true, replay: termReplayText(),
+      shell: termSession.shell, cwd: termSession.cwd,
+    };
+  }
+  termStarting = termSpawnSession(cols, rows);
+  try {
+    return await termStarting;
+  } finally {
+    termStarting = null;
+  }
+}
+
+ipcMain.handle("terminal:start", (event, opts) => {
   if (rejectForeign(event, mainWindow, ["app"], "terminal:start")) {
     return { ok: false, error: "forbidden" };
   }
-  return startTerminal();
+  const o = (opts && typeof opts === "object") ? opts : {};
+  return startTerminal(o.cols, o.rows);
 });
 ipcMain.on("terminal:input", (event, text) => {
   if (rejectForeign(event, mainWindow, ["app"], "terminal:input")) return;
-  if (!termProc) return;
-  try { termProc.stdin.write(String(text == null ? "" : text)); } catch { /* 已关 */ }
+  if (!termSession || !termHost) return;
+  try {
+    termHost.postMessage({ t: "write", sid: termSession.id,
+      data: String(text == null ? "" : text) });
+  } catch { /* 宿主已走 */ }
+});
+ipcMain.on("terminal:resize", (event, opts) => {
+  if (rejectForeign(event, mainWindow, ["app"], "terminal:resize")) return;
+  if (!termSession || !termHost) return;
+  const o = (opts && typeof opts === "object") ? opts : {};
+  const cols = Number(o.cols);
+  const rows = Number(o.rows);
+  if (!Number.isFinite(cols) || !Number.isFinite(rows)) return;
+  try {
+    termHost.postMessage({ t: "resize", sid: termSession.id,
+      cols: Math.floor(cols), rows: Math.floor(rows) });
+  } catch { /* 宿主已走 */ }
+});
+ipcMain.on("terminal:detach", (event) => {
+  if (rejectForeign(event, mainWindow, ["app"], "terminal:detach")) return;
+  termAttached = false;
 });
 ipcMain.on("terminal:stop", (event) => {
   if (rejectForeign(event, mainWindow, ["app"], "terminal:stop")) return;
@@ -1616,11 +1813,23 @@ ipcMain.on("notify:task", (event, payload) => {
     }
   });
   note.once("close", () => activeNotifications.delete(note));
+  let shown = false;
   try {
     note.show();
+    shown = true;
   } catch (err) {
     activeNotifications.delete(note);
     console.warn(`[notify] 弹通知失败：${err && err.message ? err.message : err}`);
+  }
+  // 音效交给渲染进程放（它手里有打包好的那份资源）。
+  //   判据：通知真的弹出来了才发；主窗没了就不发（没有渲染进程可放）。
+  //   放在 show 之后 —— 弹不出来的通知不该响一声。
+  if (shown && mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.webContents.send("notify:sound");
+    } catch (err) {
+      console.warn(`[notify] 音效信号发送失败：${err && err.message ? err.message : err}`);
+    }
   }
 });
 
@@ -1662,6 +1871,19 @@ ipcMain.handle("clipboard:write", (event, text) => {
   } catch (err) {
     console.warn(`[clipboard] 主进程写剪贴板失败：${err && err.message ? err.message : err}`);
     return false;
+  }
+});
+
+// 读剪贴板：同一个理由的另一半。终端的 Ctrl+Shift+V 走这条 ——
+//   `navigator.clipboard.readText()` 在自定义协议页上要过权限那一关，
+//   而这里只回一个字符串、只给主窗口自己的渲染进程（判据同 write）。
+ipcMain.handle("clipboard:read", (event) => {
+  if (rejectForeign(event, mainWindow, ["app"], "clipboard:read")) return "";
+  try {
+    return clipboard.readText();
+  } catch (err) {
+    console.warn(`[clipboard] 主进程读剪贴板失败：${err && err.message ? err.message : err}`);
+    return "";
   }
 });
 
@@ -2344,8 +2566,10 @@ function menuText() {
   const zh = String(readInterfaceLanguage()).startsWith("zh");
   return zh
     ? { cut: "剪切", copy: "复制", paste: "粘贴", selectAll: "全选",
+        search: "在浏览器内搜索",
         open: "打开 Crannia", restart: "重启 Crannia", quit: "退出" }
     : { cut: "Cut", copy: "Copy", paste: "Paste", selectAll: "Select All",
+        search: "Search in browser",
         open: "Open Crannia", restart: "Restart Crannia", quit: "Quit" };
 }
 
@@ -2370,6 +2594,22 @@ function attachContextMenu(win) {
       ]
       // 非编辑区：只有"复制"这一条（对应"选择某段文字右键支持复制"）。
       : [{ role: "copy", label: m.copy }];
+    // 选中了文字就多一条「在浏览器内搜索」—— 编辑区与非编辑区都给。
+    //   选中的原文进默认浏览器；引擎固定 Bing（不随地区漂）。
+    if (sel) {
+      tpl.push({ type: "separator" });
+      tpl.push({
+        label: m.search,
+        click: () => {
+          try {
+            shell.openExternal("https://www.bing.com/search?q="
+                               + encodeURIComponent(sel));
+          } catch (err) {
+            console.error(`[menu] 打开浏览器失败：${err && err.message ? err.message : err}`);
+          }
+        },
+      });
+    }
     Menu.buildFromTemplate(tpl).popup({ window: win });
   });
 }

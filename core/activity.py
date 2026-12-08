@@ -89,6 +89,69 @@ def sub_hint(name: str, args: dict | None, *, max_len: int = 300) -> str:
 
 
 # ------------------------------------------------------------------
+# 阶段性摘要的类别（步骤流被"自言自语"切成一段一段时，那一段的标题）
+# ------------------------------------------------------------------
+
+#: 一句话摘要只认三类 —— 与用户给的措辞逐字对应：
+#:   "运行了命令" / "修改了文件" / "联网查询了信息"。
+#:
+#: `file` 只收"改动工作区里的文件"的那些。发邮件 / ssh / github 远端写
+#:   不算：它们在界面上是另一件事，摘要说"修改了文件"会指错东西。
+#: 元工具（`create_skill` / `memory_write` / `todo_write`）也不算 ——
+#:   用户看的是任务产物，不是框架自己的账。
+_COMMAND_TOOLS = frozenset({"run_command"})
+_WEB_TOOLS = frozenset({"web_search", "web_fetch"})
+_FILE_TOOLS = frozenset({
+    # 文件原语 + 交付 / 删除 / 解压 / 替换
+    "write_file", "edit_file", "deliver_file", "copy_to_workspace",
+    "delete_files", "extract_archive", "search_and_replace_text", "git_write",
+    # 文档 / 表格 / 幻灯片 / PDF / 图片的写侧
+    "add_block", "add_excel_data_validation", "add_footnote", "add_ppt_audio",
+    "add_slide", "add_table_cells", "add_word_caption",
+    "add_word_cross_reference", "add_word_heading", "add_word_paragraph",
+    "add_word_section", "apply_formula", "apply_table_alternating_rows",
+    "apply_table_of_contents", "convert_from_pdf", "convert_to_pdf",
+    "copy_document", "copy_excel_range", "create_document",
+    "create_excel_chart", "create_excel_pivot", "create_flowchart",
+    "create_mindmap", "create_svg_slide", "crop_ppt_picture",
+    "delete_excel_cells", "delete_paragraph", "delete_table_cells",
+    "delete_worksheet", "encrypt_pdf", "export_document",
+    "export_excel_to_csv", "filter_excel_data", "format_excel_range",
+    "format_paragraph_text", "format_table_cell_text", "format_word_table",
+    "generate_image", "highlight_table_header", "image_edit",
+    "insert_content_near_text", "insert_excel_cells", "manage_worksheet",
+    "merge_documents", "merge_excel_cells", "merge_excel_workbooks",
+    "merge_table_cells", "mock_image", "pdf_edit", "pdf_to_images",
+    "pdf_watermark", "plot_excel_data", "recalculate_excel_formulas",
+    "remove_excel_duplicates", "render_diagram", "replace_manual_captions",
+    "set_excel_conditional_format", "set_excel_outline",
+    "set_excel_print_setup", "set_ppt_background",
+    "set_ppt_master_text_style", "set_slide_design",
+    "set_table_cell_alignment", "set_table_cell_padding",
+    "set_table_cell_shading", "set_table_width", "set_word_header_footer",
+    "set_word_page_setup", "sort_excel_range", "svgs_to_pptx",
+    "write_excel_data",
+})
+
+
+def tool_category(name: str) -> str:
+    """这一步属于哪一类（`command` / `file` / `web`）；不属于这三类给空串。
+
+    它是"阶段性摘要"的唯一判据：前端把一段里出现过的类别按固定顺序
+    拼成「运行了命令并修改了文件」。放在服务端而不是前端 —— 与
+    `describe_tool` 同一条理由（落盘的事件日志也自带这个读数）。
+    """
+    n = str(name or "")
+    if n in _COMMAND_TOOLS:
+        return "command"
+    if n in _WEB_TOOLS:
+        return "web"
+    if n in _FILE_TOOLS:
+        return "file"
+    return ""
+
+
+# ------------------------------------------------------------------
 # 工具名 → 活动描述模板
 # ------------------------------------------------------------------
 
@@ -764,4 +827,4 @@ def _fallback(name: str) -> str:
     return f"正在执行 {name}"
 
 
-__all__ = ["describe_tool", "arg_hint", "sub_hint", "search_hint"]
+__all__ = ["describe_tool", "arg_hint", "sub_hint", "search_hint", "tool_category"]

@@ -156,6 +156,22 @@ def collect_anchor_rows(ids, msgs, out) -> None:
                 out.setdefault("users", []).append(int(rid))
 
 
+def merge_user_extra(msgs, extra) -> bool:
+    """把显示用的额外字段并进最后一条 user 消息（就地）。
+
+    规则与 `collect_anchor_rows` 一致：一轮可能落两条 user 行（跑着的时候
+    补了一句），锚点是后写的那条。返回是否并上了 —— 没有 user 行时
+    调用方不报错（那一轮本来就挂不上，比如审批重放）。
+    """
+    if not extra or not msgs:
+        return False
+    for m in reversed(msgs):
+        if isinstance(m, dict) and m.get("role") == "user":
+            m.update(extra)
+            return True
+    return False
+
+
 class MemoryManager:
     """
     Orchestrates the four-layer memory system.
@@ -1356,6 +1372,7 @@ class MemoryManager:
         messages: List[Dict] | None = None,
         channel_key: str = "",
         rows: Dict | None = None,
+        user_extra: Dict | None = None,
     ) -> List[Dict] | None:
         """
         Called after each conversation turn.
@@ -1382,6 +1399,12 @@ class MemoryManager:
                 而调用方（`post_process`）要的是结构化的两个行号，
                 不是"自己再从 messages 尾巴上数一遍"——数尾巴会随压缩/重放漂。
                 拿不到（没落库）时它停在空 dict，调用方据此发 `None`。
+            user_extra: 要并进这一轮 user 消息行的额外字段（显示用）。
+                今天只有 `activity`（步骤流记录）：重开旧对话时界面靠它
+                把同一轮画回来。挂的行与 `rows["user"]` 是同一行 ——
+                后写覆盖先写（一轮可能有两条 user 行，锚点是最后一条）。
+                它随消息行落进 `extra_json`，装载时会被并回消息 dict，
+                所以上 wire 前必须剥掉（见 `providers/openai_compat`）。
 
         Returns:
             The (possibly compressed) messages list — 注意没压缩时也返回
@@ -1410,6 +1433,10 @@ class MemoryManager:
                 saved_count = 0
             new_msgs = messages[saved_count:]  # only unsaved messages
             turn_tools = count_tool_calls(new_msgs)
+            # 显示用的字段并进这一轮最后那条 user 消息 ——
+            #    与 `collect_anchor_rows` 同一条规则（后写覆盖先写），
+            #    所以挂上的正是 `rows["user"]` 报出去的那一行。
+            merge_user_extra(new_msgs, user_extra)
             # 一次事务，不是每条一次 `commit`（= 每条一次 fsync）。
             # 一轮要落 3 条以上消息，逐条提交会把一次事务切碎。
             # 逐条的 `token_count` 是同一个值（原样保留）。
@@ -1421,6 +1448,10 @@ class MemoryManager:
             print(f"[memory] Saved {len(new_msgs)} new messages "
                   f"(total: {len(messages)}, session: {session_id[:12]}...)")
         else:
+            # 只存这一问一答的那条路（调用方自己交 dict）——
+            #    额外字段并进 user 那条，与上面同一条规则。
+            if user_extra and isinstance(user_message, dict):
+                user_message.update(user_extra)
             _pair = [user_message, assistant_message]
             _collect(self.short_term.save_messages(
                 session_id, _pair, [token_count, 0]

@@ -225,6 +225,13 @@ export function StatusBar({ phrase, startedAt, running, outputTokens, waiting,
             {outputTokens ? ` / ${fmtCount(outputTokens)} token` : ""}
           </span>
         </span>
+        {/* 「打断」放在整轮的横幅上，不必展开步骤就能按。
+            红底那套 `status-bar-cancel` 在绿底上看不见，所以单独一条。 */}
+        {running && onCancel ? (
+          <button className="status-bar-stop" onClick={onCancel} title={t("打断这一轮")}>
+            <X size={12} />{t("打断")}
+          </button>
+        ) : null}
       </div>
     </div>
   );

@@ -1195,7 +1195,7 @@ def test_header_shows_launch_cwd() -> None:
 def test_approval_survives_task_end() -> None:
     """审批挂起时后端就是会发 task.end（空 response）—— 面板必须活着。
 
-    后端挂起等拍板时轮次本来就会正常结束（task.end、response 为空），
+    后端挂起等审批答复时轮次本来就会正常结束（task.end、response 为空），
     答完后 POST /api/approval 另起一轮 —— "结束还挂着审批"是常态。
     """
     async def scenario() -> None:
@@ -1216,7 +1216,7 @@ def test_approval_survives_task_end() -> None:
             app._on_event(ev(E.TASK_END, ok=True, response=""))
             await pilot.pause()
             check(app._approval is not None,
-                  "task.end 不该撤审批面板 —— 挂起等拍板时轮次就是会正常结束")
+                  "task.end 不该撤审批面板 —— 挂起等审批答复时轮次就是会正常结束")
             check(app.query_one(ApprovalPanel).display, "面板应仍然可见")
             check(app.query_one("#composer", Composer).display is False,
                   "输入框应继续让位给面板")

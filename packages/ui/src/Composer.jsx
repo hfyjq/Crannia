@@ -68,7 +68,11 @@ export function Composer({
   //:撤回一条排队中的消息，它被放回输入框：文案接在前面，图片/附件接回去。
   //:   判据是 `seq`（每次撤回都是一个新对象）—— 同一个对象不会重复应用。
   prefill,
+  //:演示页（隐私模式）专用：只显示这段固定文案、只读；不碰内部 `draft`
+  //:  —— 解除隐私后用户自己那份草稿原样回来。`null` = 正常输入框。
+  demoText = null,
 }) {
+  const demo = demoText != null;
   const [draft, setDraft] = useState("");
   //: 图片 —— 走后端 `core/image_input.py`（base64 多模态）。
   const [images, setImages] = useState([]);
@@ -394,7 +398,7 @@ export function Composer({
 
   const slashNeedsLoad = slashTok !== null && !slashAll.current
     && Date.now() - slashTriedAt.current > 3000;
-  const slashOpen = slashTok !== null && !slashDismissed
+  const slashOpen = !demo && slashTok !== null && !slashDismissed
     && (slashItems.length > 0 || (!!slashErr && slashItems.length === 0));
 
   useEffect(() => {
@@ -447,11 +451,12 @@ export function Composer({
   // 与 `/` 候选层互斥：以 `/` 开头的那个词还没选完时不弹 `@`（两层叠在一起会抢键）。
   const mentionAll = useMemo(() => mentionEntries(mentions), [mentions]);
   const mentionQ = useMemo(() => {
+    if (demo) return null;
     if (!mentions || !mentions.length) return null;
     if (slashOpen) return null;
     return mentionQuery(draft, caret);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mentions, draft, caret, slashOpen]);
+  }, [mentions, draft, caret, slashOpen, demo]);
   const mentionList = useMemo(
     () => (mentionQ ? mentionItems(mentionAll, mentionQ.query) : []),
     [mentionQ, mentionAll]);
@@ -594,12 +599,15 @@ export function Composer({
 
         <textarea
           ref={ta}
-          value={draft}
+          //:演示页只换"显示什么"，不碰内部 `draft`（见 `demoText` 那条）。
+          value={demo ? demoText : draft}
+          readOnly={demo}
           //:压缩期间暂停输入，与上面 `send()` 那道闸成对。
           //:不禁用的话，用户能在压缩中途打好一句话、回车——`send()` 已拦，
           //:     但"打得进去、发不出去"本身也是一种说不出话的状态。
           disabled={!!compacting}
           onChange={(e) => {
+            if (demo) return;
             setDraft(e.target.value);
             // 光标跟着输入走 —— `@` 候选层的判据是光标处那个 token，不是整段文本。
             setCaret(e.target.selectionStart == null ? e.target.value.length : e.target.selectionStart);
@@ -674,7 +682,7 @@ export function Composer({
 
           <span className="grow" />
           {!connected || !running ? <button className="start" onClick={onStart}>{t("启动 Agent")}</button> : null}
-          <button className="send" disabled={!draft.trim() && !chips.length} onClick={send}>
+          <button className="send" disabled={!demo && !draft.trim() && !chips.length} onClick={send}>
             <Send size={16} />
           </button>
         </div>

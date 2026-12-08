@@ -47,6 +47,17 @@ class PostProcessStage(Stage):
         #    拿不到就发 `None`，不发 `{}`（读不到 ≠ 空）——
         #    前端按"有没有值"决定要不要给那条消息点亮 。
         turn_rows: dict = {}
+        # 这一轮的步骤流（显示用）跟着 user 行一起落库。
+        #    它只给界面看：重开旧对话时把同一轮画回原样。
+        #    与 `artifacts` 同一套 —— 上 wire 之前会剥掉
+        #    （`providers/openai_compat._strip_private_parts`），
+        #    所以它不会变成模型看得见的一个字段。
+        _activity = ctx.metadata.get("turn_activity")
+        _user_extra = None
+        if _activity:
+            if ctx.metadata.get("cancelled"):
+                _activity["cancelled"] = True
+            _user_extra = {"activity": _activity}
         compressed = pool.record_turn(
             session_key=session_key,
             user_message=user_msg,
@@ -54,6 +65,7 @@ class PostProcessStage(Stage):
             token_count=ctx.tokens_used,
             messages=ctx.messages,
             rows=turn_rows,
+            user_extra=_user_extra,
         )
         ctx.metadata["turn_rows"] = turn_rows or None
 

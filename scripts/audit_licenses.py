@@ -99,6 +99,13 @@ NON_PYTHON = (
      "licenses": ["ISC"], "note": "bundled into apps/desktop/dist"},
     {"type": "library", "name": "DOMPurify", "version": "3.4.17",
      "licenses": ["MPL-2.0 OR Apache-2.0"], "note": "bundled into apps/desktop/dist"},
+    {"type": "library", "name": "xterm.js", "version": "6.0.0",
+     "licenses": ["MIT"], "note": "bundled into apps/desktop/dist"},
+    {"type": "library", "name": "xterm-addon-fit", "version": "0.11.0",
+     "licenses": ["MIT"], "note": "bundled into apps/desktop/dist"},
+    {"type": "library", "name": "node-pty", "version": "1.1.0",
+     "licenses": ["MIT"],
+     "note": "node_modules/node-pty（asar.unpacked，LICENSE 随包）"},
 )
 
 
@@ -287,6 +294,11 @@ _NODE_MODULES = _ROOT / "node_modules"
 #: 许可是文件级 copyleft 的那几家 —— 前端闭包里出现要给它们一个显式交代。
 _FRONTEND_WATCH = ("EPL", "MPL", "GPL", "LGPL", "CC-BY-SA")
 
+#: 不是"被 Vite 打进 dist"的那几个 —— 由 NON_PYTHON 单独交代，不在这份清单里
+#:   重复列。`node-pty` 是主进程的原生模块（asar.unpacked），`node-addon-api`
+#:   只是它安装期的头文件来源，两者都不会进 `apps/desktop/dist`。
+_FRONTEND_EXCLUDE = {"node-pty", "node-addon-api"}
+
 
 def _lock_entry(pk: dict, name: str, parent: str = "") -> str | None:
     """Node 的解析顺序：先父级嵌套，再根；都没有，None（它没被装上）。"""
@@ -331,6 +343,8 @@ def frontend_rows() -> list[dict]:
         if entry.get("link") or not entry.get("version"):
             continue
         name = key.rsplit("node_modules/", 1)[-1]
+        if name in _FRONTEND_EXCLUDE:
+            continue
         texts = []
         pkg_dir = _ROOT / key
         if pkg_dir.is_dir():

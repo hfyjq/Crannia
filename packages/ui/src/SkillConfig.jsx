@@ -4,7 +4,7 @@
 //    全部来自 `manifest.yaml` 的 `settings`（后端 `GET /api/skills/config?name=`
 //    会一并交出来）。加一个带配置的新 skill = 加一份 manifest，不改这里。
 //
-// 形状照 `mail_parser` 那张卡（用户指定）：
+// 形状照 `mail_parser` 那张卡：
 //    · 已填好的条目折叠成一行（名字 + 默认 + 修改 + 删除），点「修改」才展开；
 //    · 新建也是行内起名（先名字、再字段）；
 //    · 删除垫红底 + 二次确认（红底用现成的 `.skill-btn-danger`）。

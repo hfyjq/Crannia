@@ -157,6 +157,7 @@ class SessionPool:
         token_count: int,
         messages: List[dict],
         rows: dict | None = None,
+        user_extra: dict | None = None,
     ) -> List[dict] | None:
         """Thin wrapper around `MemoryManager.record_turn()`.
 
@@ -185,6 +186,7 @@ class SessionPool:
             # （后台抽取与整理那两个 fork 全按它走）。
             channel_key=session_key,
             rows=rows,
+            user_extra=user_extra,
         )
         return result
 

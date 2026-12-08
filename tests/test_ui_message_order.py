@@ -104,8 +104,12 @@ def main() -> int:
     #   少了它，长会话的 React 状态与 DOM 只增不减（重载才释放）。
     check("App imports trimHistory from the pure module",
           "trimHistory }" in app or "trimHistory}" in app, "")
+    #: 折叠（`foldTurnActivity`）排在 `trimHistory` 外面是上一批的形状，
+    #:  这里钉的是"`task.end` 真的调了 `trimHistory`、且是在 `setMessages`
+    #:  里做的"，不钉外层包没包别的纯函数。
     check("task.end trims the rendered list (not a render-time filter)",
-          "setMessages((x) => trimHistory(x.filter(" in app, "")
+          re.search(r"setMessages\(\(x\) => .*trimHistory\(x\.filter\(", app)
+          is not None, "")
     check("the trim boundary is rendered (count is visible, not silent)",
           'm.role === "trimmed"' in app, "")
     check("the boundary uses one localized sentence",

@@ -250,6 +250,10 @@ def main(argv=None) -> int:
     if not args.skip_tui:
         steps.append(("4b. TUI 独立包", [py, "scripts/make_tui_package.py"]))
     steps.append(("5. 验产物", [py, "scripts/make_release.py", "--check-only"]))
+    #: 终端是 1.2.2 的卖点，而"源码测试过了"不等于"发出去的这份能起 PTY"。
+    #: 这一步用 `app.asar.unpacked` 里那一份 node-pty 真起一次（含 conpty.dll）。
+    steps.append(("5b. 打包后的终端冒烟",
+                  [py, "scripts/check_terminal_package.py"]))
 
     for name, cmd in steps:
         ok, why = _run(name, cmd, cwd=work_root)

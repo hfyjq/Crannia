@@ -253,7 +253,7 @@ def init_bus(config: dict, **channel_deps) -> SecurityGuard:
             settings = _json.loads(settings_path.read_text(encoding="utf-8"))
         except Exception:
             pass
-    #: 旧版本存下来的默认规避清单，清一次（用户 2026-11-30 拍板）。
+    #: 旧版本存下来的默认规避清单，清一次。
     #: 失败不拦启动 —— 下一次启动会再试。
     try:
         from core.workspace import reset_legacy_forbidden_dirs

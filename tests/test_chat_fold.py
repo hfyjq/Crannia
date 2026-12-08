@@ -761,7 +761,7 @@ next('场景 22b · 流式草稿：新一轮才重新开闸（竞态）');
 foldEvent({ type: 'delta', data: { text: '不该出现的' } });
 ok(_drafts().length === 0,
    '★★ 权威（say）已到、又**没有新的一轮** -> 后到的增量必须作废。'
-   + '这就是用户报的那个 bug：响应先到、SSE 的 delta 后到，'
+   + '这就是那个 bug：响应先到、SSE 的 delta 后到，'
    + '于是多出一条永远没人收的草稿气泡（库里只有一条）');
 
 foldEvent({ type: 'turn.start', data: { turn: 2 } });

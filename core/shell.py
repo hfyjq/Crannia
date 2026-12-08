@@ -160,6 +160,10 @@ ENV_WHITELIST: tuple[str, ...] = (
     #    —— 子进程里跑 Python 时会用到。
     "lang", "language", "lc_all", "lc_ctype", "term", "colorterm",
     "pythonioencoding", "pythonutf8", "pythonutf8mode",
+    #: PowerShell 自己的模块搜索路径。不给它，PowerShell 要自己重建一份；
+    #:   而"命令不存在"那一刻的命令发现会扫一遍模块目录 —— CI 的冷盘上
+    #:   能把这个查询拖过 20 秒（`test_powershell_really_runs` 的现场）。
+    "psmodulepath",
     # ④ 身份与宿主信息（都不是秘密：用户名、主机名读 `os.environ` 就有）
     "user", "username", "logname", "hostname", "shell",
     "number_of_processors", "processor_architecture",
@@ -674,10 +678,18 @@ def _cwd_from_hex(hex_text: str) -> str:
 def _kill_tree(proc: subprocess.Popen) -> None:
     """杀掉整棵进程树（best-effort）。
 
-    Windows 上 `proc.kill()` 只结束直接子进程；`taskkill /T` 才带子进程。
+    Windows 先走作业对象（`core/winjob.py`）：`taskkill /T` 沿 PPID 链走，
+      而 Git Bash 的孙子进程 PPID 可能不在 bash 那一支（实测 `sleep.exe`
+      就是这样活下来的 —— 命令要等它自己跑完）。作业对象按成员资格杀。
+    拿不到作业句柄再退回 `taskkill /T`；再不行退回 `kill()` —— 降级要出声。
     POSIX 上子进程由 `start_new_session=True` 自成一组，`killpg` 才带子进程。
-    拿不到对应的工具就退回 `kill()` —— 降级要出声。
     """
+    try:
+        from core import winjob as _winjob
+        if _winjob.kill(proc):
+            return
+    except Exception as exc:                            # noqa: BLE001
+        print(f"[shell] winjob kill failed ({type(exc).__name__}: {exc}) - falling back to taskkill")
     if sys.platform == "win32":
         taskkill = shutil.which("taskkill")
         if taskkill:
@@ -1057,6 +1069,15 @@ def _run(command: str, work_dir: Path, timeout_ms: int, *,
         from core import cancellation as _cancel
         _cancel.register_process(_cancel_key, proc, command)
 
+    # Windows：把它放进作业对象。这是整棵 MSYS 进程树的唯一可靠杀法
+    #   （`taskkill /T` 沿 PPID 链走，而 Git Bash 的孙子 PPID 不在 bash 那一支）。
+    #   失败不影响命令本身，杀的时候退回 taskkill。
+    try:
+        from core import winjob as _winjob
+        _winjob.attach(proc)
+    except Exception:                                    # noqa: BLE001
+        pass
+
     # 读线程从进程一起来就在跑
     # 为什么不用 `proc.communicate(timeout=)`：它自己有内部读线程，超时路径
     # 会把管道里的数据读掉 —— 之后再挂读线程什么都拿不到（实际症状是
@@ -1170,6 +1191,13 @@ def _run(command: str, work_dir: Path, timeout_ms: int, *,
         _add_shell_hint(result, command)
         return result
     finally:
+        # 作业句柄要松手 —— 否则每跑一条命令漏一个内核句柄。
+        #   `kill` 那条路已经把它弹走了，这里是一次空操作。
+        try:
+            from core import winjob as _winjob
+            _winjob.detach(proc)
+        except Exception:                                # noqa: BLE001
+            pass
         if _cancel_key:
             _cancel.unregister_process(_cancel_key, proc)
             jobs.clear_foreground(_cancel_key, proc)

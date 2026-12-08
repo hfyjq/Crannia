@@ -91,9 +91,11 @@ SOFTWARE.
 | [`mermaid`](https://github.com/mermaid-js/mermaid) | **MIT** | ` ```mermaid ` 围栏渲染 | 保留版权与许可文本 |
 | `react` / `react-dom` | **MIT** | 前端组件（Vite 打进 dist） | 保留版权与许可文本 |
 | [`lucide-react`](https://github.com/lucide-icons/lucide) | **ISC** | 界面图标 | 保留版权与许可文本 |
+| [`@xterm/xterm`](https://github.com/xtermjs/xterm.js) | **MIT** | 右栏终端的画布 | 保留版权与许可文本 |
+| [`@xterm/addon-fit`](https://github.com/xtermjs/xterm.js) | **MIT** | 终端列数 / 行数跟着面板宽度走 | 保留版权与许可文本 |
 
 上表为直接依赖，真正进入产物的完整清单与逐包许可原文见
-[`THIRD-PARTY-FRONTEND.md`](THIRD-PARTY-FRONTEND.md)（共 **117** 个包）。其中两家为非
+[`THIRD-PARTY-FRONTEND.md`](THIRD-PARTY-FRONTEND.md)（共 **119** 个包）。其中两家为非
 纯宽松许可：`elkjs`（**EPL-2.0**，`mermaid` 的可选布局引擎，未修改上游文件，上游源码
 <https://github.com/kieler/elkjs>）与 `dompurify`（MPL-2.0 OR Apache-2.0，按
 Apache-2.0 那一支履约）。
@@ -106,9 +108,10 @@ Apache-2.0 那一支履约）。
   Electron 自身的许可由打包工具带进产物。
 - **随包的 Python 运行时**（`python-build-standalone`）是 CPython 的再分发，许可随包。
 - **全量清单**：`THIRD-PARTY-PYTHON.md`（158 个 Python 包，Windows）与
-  `sbom.json`（CycloneDX，288 个组件）；Linux 版是
+  `sbom.json`（CycloneDX，293 个组件）；Linux 版是
   `THIRD-PARTY-PYTHON-linux.md`（156 个 Python 包，Linux）与
-  `sbom-linux-x64.json`（CycloneDX，286 个组件）。
+  `sbom-linux-x64.json`（CycloneDX；这一份要在 Linux 构建机上重跑，
+  口径与 Windows 相同 —— 同样含 node-pty 与 xterm）。
   两个平台的同名包版本一致，平台专属依赖各自有声明的理由（见本文件开头）。
 单独点名的一支（直接依赖，`NOTICE` 写明）：
 
@@ -143,6 +146,7 @@ Apache-2.0 那一支履约）。
 | `web/static/img/logo.svg` · `crannia.ico` | **本项目自绘**的干净绿色像素 C（`scripts/make_brand_assets.py`，3×4 格、透明底） | 本项目 Apache-2.0 |
 | `packages/ui/src/assets/avatar/slot-0..7.png` | **本项目自绘像素头像**（`scripts/prepare_avatars.py`，纯代码生成） | 本项目 Apache-2.0 |
 | `web/static/audio/safety-mode.mp3` | **Pixabay**（pixabay.com/zh/sound-effects/） | **Pixabay Content License**：可商用、**无需署名**、不可把音频**原样单独再分发**；嵌入应用作为界面音效属于衍生使用。该许可没有署名要求，所以具体作品 URL 不记也不影响许可结论 |
+| `packages/ui/src/assets/notify-ping.mp3` | **Pixabay**，作者 **Dragon Studio**，作品 *Notification Ping*（素材 ID **372479**）：<https://pixabay.com/zh/sound-effects/film-special-effects-notification-ping-372479/> | **Pixabay Content License**：可商用、**无需署名**、不可把音频**原样单独再分发**；作为桌面通知音效嵌入应用属于允许的使用。该许可没有署名要求，URL 只是溯源 |
 上表「本项目自绘」的每一样均可使用对应脚本重绘。
 
 ---
@@ -215,6 +219,14 @@ MPL-2.0 是**文件级** copyleft：未修改的文件随包分发并保留声�
 | **Mermaid** | 12.2.0 | **MIT** | 同上 |
 | **Lucide React** | 1.52.0 | **ISC** | 同上 |
 | **DOMPurify** | 3.4.17 | **MPL-2.0 OR Apache-2.0**（选 Apache） | 同上 |
+| **xterm.js**（`@xterm/xterm`） | 6.0.0 | **MIT** | 打进 `apps/desktop/dist` |
+| **xterm-addon-fit**（`@xterm/addon-fit`） | 0.11.0 | **MIT** | 同上 |
+| **node-pty** | 1.1.0 | **MIT** | `node_modules/node-pty/`（在 `app.asar.unpacked` 里，`LICENSE` 随包） |
+
+`node-pty` 是主进程唯一一个运行时原生依赖（真终端用）。它不在 asar 里能加载的
+位置也要存在：原生二进制由 `asarUnpack` 解到 `resources/app.asar.unpacked/`。
+预编译只有 win32-x64 / win32-arm64 / darwin-x64 / darwin-arm64 四个平台，
+Linux 在安装时由 node-gyp 构建（构建机需要 `build-essential` + `python3`）。
 
 ### FFmpeg（LGPL-2.1）
 

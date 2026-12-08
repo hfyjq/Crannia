@@ -289,14 +289,19 @@ class ShortTermMemory:
         if not key:
             return []
         rows = self._conn.execute(
-            "SELECT storage_id, started_at, ended_at, turn_count "
-            "FROM session_threads WHERE channel_key = ? "
-            "ORDER BY seq DESC LIMIT ?",
+            "SELECT t.storage_id, t.started_at, t.ended_at, t.turn_count, "
+            "(SELECT COUNT(*) FROM messages m WHERE m.session_id = t.storage_id) "
+            "FROM session_threads t WHERE t.channel_key = ? "
+            "ORDER BY t.seq DESC LIMIT ?",
             (key, max(1, int(limit))),
         ).fetchall()
         return [
             {"storage_id": r[0], "started_at": r[1], "ended_at": r[2],
-             "turn_count": int(r[3] or 0), "is_current": r[2] is None}
+             "turn_count": int(r[3] or 0), "is_current": r[2] is None,
+             #: 这条线程有多少条消息 —— 可见性判据要用它：
+             #:   有消息但 `turn_count` 停在 0 的那一条（中断的一轮）
+             #:   不是空壳，不许被藏掉。
+             "message_count": int(r[4] or 0)}
             for r in rows
         ]
 
@@ -349,7 +354,8 @@ class ShortTermMemory:
           与 `history_search` 同族：报数就报真数。
         但"真数"指的是"真对话"：空壳不算 ——
           判据与左栏 / `pre_process._visible_threads` 同一条：
-          `turn_count > 0 OR ended_at IS NULL`（当前那一段即使是 0 轮也留着）。
+          `turn_count > 0 OR ended_at IS NULL OR 有消息`（当前那一段即使是
+          0 轮也留着；有消息但 turn_count 停在 0 的那一条不是空壳）。
           以前这里是 `COUNT(*)`，`/clear` 留下的空壳把「50 条提醒」的阈值
           顶高了，而界面上一条都看不见（列表是过滤过的）—— 数字和列表在说两件事。
         """
@@ -357,10 +363,46 @@ class ShortTermMemory:
         if not key:
             return 0
         row = self._conn.execute(
-            "SELECT COUNT(*) FROM session_threads WHERE channel_key = ? "
-            "AND (turn_count > 0 OR ended_at IS NULL)", (key,)
+            "SELECT COUNT(*) FROM session_threads t WHERE t.channel_key = ? "
+            "AND (t.turn_count > 0 OR t.ended_at IS NULL "
+            "     OR EXISTS (SELECT 1 FROM messages m "
+            "                WHERE m.session_id = t.storage_id))", (key,)
         ).fetchone()
         return int(row[0] or 0) if row else 0
+
+    @_serialized
+    def purge_empty_threads(self) -> int:
+        """删掉空壳（0 轮、已结束、一条消息都没有）—— 桌面壳退出时清一次。
+
+        判据与名册可见性同源：有消息的不删，哪怕它的 `turn_count` 停在 0
+        （一轮被中断、消息落了库但没走到 `record_turn`）。
+        连带清掉这些 id 的会话行 / 标题 / 模型 / 工作目录 / 置顶 / 绑定 ——
+        只删名册行会留下按 id 索引的孤儿。
+        返回删掉的线程条数（0 = 没有可清的）。
+        """
+        rows = self._conn.execute(
+            "SELECT t.storage_id FROM session_threads t "
+            "WHERE t.turn_count = 0 AND t.ended_at IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM messages m "
+            "                WHERE m.session_id = t.storage_id)"
+        ).fetchall()
+        ids = [r[0] for r in rows if r and r[0]]
+        if not ids:
+            return 0
+        marks = ",".join("?" for _ in ids)
+        for sql in (
+            f"DELETE FROM messages WHERE session_id IN ({marks})",
+            f"DELETE FROM sessions WHERE session_id IN ({marks})",
+            f"DELETE FROM thread_titles WHERE storage_id IN ({marks})",
+            f"DELETE FROM session_models WHERE storage_id IN ({marks})",
+            f"DELETE FROM session_workspaces WHERE storage_id IN ({marks})",
+            f"DELETE FROM pins WHERE kind = 'thread' AND key IN ({marks})",
+            f"DELETE FROM session_bindings WHERE storage_id IN ({marks})",
+            f"DELETE FROM session_threads WHERE storage_id IN ({marks})",
+        ):
+            self._conn.execute(sql, ids)
+        self._conn.commit()
+        return len(ids)
 
     @_serialized
     def copy_messages(self, src_sid: str, dst_sid: str, *, keep: int | None = None) -> int:

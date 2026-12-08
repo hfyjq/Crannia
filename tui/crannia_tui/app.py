@@ -494,7 +494,7 @@ class CranniaApp(App):
         self._busy = False
         self._statusbar(busy=False)
         self.query_one("#status", StatusLine).idle()
-        # 审批面板不在这里撤：后端挂起等拍板时轮次本来就会正常结束
+        # 审批面板不在这里撤：后端挂起等审批答复时轮次本来就会正常结束
         # （task.end、response 为空），答完后另起一轮。撤掉它，面板会在
         # 弹出与 task.end 之间被拆掉。"在别处答掉了"由 APPROVAL_RESOLVED 撤。
         # 一轮结束了还挂着的卡片：它们的结束事件不会再来（后端那一步抛了、
@@ -525,7 +525,7 @@ class CranniaApp(App):
                 self._add_done_line()
         composer = self.query_one("#composer", Composer)
         if self._approval is None and not composer.disabled:
-            # 审批还挂着时不抢焦点 —— 面板正等着拍板。
+            # 审批还挂着时不抢焦点 —— 面板正等着答复。
             composer.focus()
         # 设置只有一份（后端），这边开机读的那次可能早过时了：
         # 用户完全可能在 GUI 里换了模式/模型/effort 再回来。每轮结束
@@ -571,7 +571,7 @@ class CranniaApp(App):
 
         card.done(outcome=outcome, reason=reason, chars=chars, ms=ms)
 
-        # 挂起等审批：这一轮的 `task.end` 是常态（后端就停在那儿等人拍板），
+        # 挂起等审批：这一轮的 `task.end` 是常态（后端就停在那儿等人答复），
         # 所以把卡片搬出 `_cards`，免得被轮末当成"没收到结束事件"标掉。
         if outcome == "waiting" and call_id:
             self._pending_cards[call_id] = card

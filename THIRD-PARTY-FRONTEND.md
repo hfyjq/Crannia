@@ -8,7 +8,7 @@
 署名义务靠这份文件履行。（`scripts/audit_licenses.py` 取的是闭包：
 Vite 会 tree-shake 掉一部分，清单是上界。）
 
-共 **117** 个包。
+共 **119** 个包。
 
 > **[!] 其中这几家的许可不是纯宽松的**（文件级 copyleft / 弱 copyleft），
 > 分发时要额外确认：**不改它们的源码**、**许可原文随包**（本文件已附）。
@@ -63,80 +63,82 @@ Vite 会 tree-shake 掉一部分，清单是上界。）
 | 41 | `@types/d3-zoom` | 3.0.9 | MIT |
 | 42 | `@types/geojson` | 7946.0.16 | MIT |
 | 43 | `@upsetjs/venn.js` | 2.0.0 | MIT |
-| 44 | `chevrotain` | 13.2.0 | Apache-2.0 |
-| 45 | `cose-base` | 1.0.3 | MIT |
-| 46 | `cytoscape` | 3.34.4 | MIT |
-| 47 | `cytoscape-cose-bilkent` | 4.1.0 | MIT |
-| 48 | `cytoscape-fcose` | 2.2.0 | MIT |
-| 49 | `cose-base` | 2.2.0 | MIT |
-| 50 | `d3` | 7.9.0 | ISC |
-| 51 | `d3-array` | 3.2.4 | ISC |
-| 52 | `d3-axis` | 3.0.0 | ISC |
-| 53 | `d3-brush` | 3.0.0 | ISC |
-| 54 | `d3-chord` | 3.0.1 | ISC |
-| 55 | `d3-color` | 3.1.0 | ISC |
-| 56 | `d3-contour` | 4.0.2 | ISC |
-| 57 | `d3-delaunay` | 6.0.4 | ISC |
-| 58 | `d3-dispatch` | 3.0.1 | ISC |
-| 59 | `d3-drag` | 3.0.0 | ISC |
-| 60 | `d3-dsv` | 3.0.1 | ISC |
-| 61 | `commander` | 7.2.0 | MIT |
-| 62 | `d3-ease` | 3.0.1 | BSD-3-Clause |
-| 63 | `d3-fetch` | 3.0.1 | ISC |
-| 64 | `d3-force` | 3.0.0 | ISC |
-| 65 | `d3-format` | 3.1.2 | ISC |
-| 66 | `d3-geo` | 3.1.1 | ISC |
-| 67 | `d3-hierarchy` | 3.1.2 | ISC |
-| 68 | `d3-interpolate` | 3.0.1 | ISC |
-| 69 | `d3-path` | 3.1.0 | ISC |
-| 70 | `d3-polygon` | 3.0.1 | ISC |
-| 71 | `d3-quadtree` | 3.0.1 | ISC |
-| 72 | `d3-random` | 3.0.1 | ISC |
-| 73 | `d3-sankey` | 0.12.3 | BSD-3-Clause |
-| 74 | `d3-array` | 2.12.1 | BSD-3-Clause |
-| 75 | `d3-shape` | 1.3.7 | BSD-3-Clause |
-| 76 | `d3-scale` | 4.0.2 | ISC |
-| 77 | `d3-scale-chromatic` | 3.1.0 | ISC |
-| 78 | `d3-selection` | 3.0.0 | ISC |
-| 79 | `d3-shape` | 3.2.0 | ISC |
-| 80 | `d3-time` | 3.1.0 | ISC |
-| 81 | `d3-time-format` | 4.1.0 | ISC |
-| 82 | `d3-timer` | 3.0.1 | ISC |
-| 83 | `d3-transition` | 3.0.1 | ISC |
-| 84 | `d3-zoom` | 3.0.0 | ISC |
-| 85 | `dagre-d3-es` | 7.0.14 | MIT |
-| 86 | `dayjs` | 1.11.23 | MIT |
-| 87 | `delaunator` | 5.1.0 | ISC |
-| 88 | `dompurify` | 3.4.17 | (MPL-2.0 OR Apache-2.0) |
-| 89 | `elkjs` | 0.9.3 | EPL-2.0 |
-| 90 | `es-toolkit` | 1.52.0 | MIT |
-| 91 | `hachure-fill` | 0.5.2 | MIT |
-| 92 | `iconv-lite` | 0.6.3 | MIT |
-| 93 | `import-meta-resolve` | 4.2.0 | MIT |
-| 94 | `internmap` | 2.0.3 | ISC |
-| 95 | `katex` | 0.18.11 | MIT |
-| 96 | `commander` | 15.0.0 | MIT |
-| 97 | `khroma` | 2.1.0 | UNKNOWN（见许可原文） |
-| 98 | `layout-base` | 1.0.2 | MIT |
-| 99 | `lodash-es` | 4.18.1 | MIT |
-| 100 | `lucide-react` | 1.52.0 | ISC |
-| 101 | `marked` | 16.4.2 | MIT |
-| 102 | `mermaid` | 12.2.0 | MIT |
-| 103 | `package-manager-detector` | 1.9.0 | MIT |
-| 104 | `path-data-parser` | 0.1.0 | MIT |
-| 105 | `points-on-curve` | 0.2.0 | MIT |
-| 106 | `points-on-path` | 0.2.1 | MIT |
-| 107 | `react` | 19.3.0 | MIT |
-| 108 | `react-dom` | 19.3.0 | MIT |
-| 109 | `robust-predicates` | 3.0.3 | Unlicense |
-| 110 | `roughjs` | 4.6.6 | MIT |
-| 111 | `rw` | 1.3.3 | BSD-3-Clause |
-| 112 | `safer-buffer` | 2.1.2 | MIT |
-| 113 | `scheduler` | 0.28.0 | MIT |
-| 114 | `stylis` | 4.4.0 | MIT |
-| 115 | `tinyexec` | 1.3.1 | MIT |
-| 116 | `ts-dedent` | 2.3.0 | MIT |
-| 117 | `uuid` | 14.0.3 | MIT |
+| 44 | `@xterm/addon-fit` | 0.11.0 | MIT |
+| 45 | `@xterm/xterm` | 6.0.0 | MIT |
+| 46 | `chevrotain` | 13.2.0 | Apache-2.0 |
+| 47 | `cose-base` | 1.0.3 | MIT |
+| 48 | `cytoscape` | 3.34.4 | MIT |
+| 49 | `cytoscape-cose-bilkent` | 4.1.0 | MIT |
+| 50 | `cytoscape-fcose` | 2.2.0 | MIT |
+| 51 | `cose-base` | 2.2.0 | MIT |
+| 52 | `d3` | 7.9.0 | ISC |
+| 53 | `d3-array` | 3.2.4 | ISC |
+| 54 | `d3-axis` | 3.0.0 | ISC |
+| 55 | `d3-brush` | 3.0.0 | ISC |
+| 56 | `d3-chord` | 3.0.1 | ISC |
+| 57 | `d3-color` | 3.1.0 | ISC |
+| 58 | `d3-contour` | 4.0.2 | ISC |
+| 59 | `d3-delaunay` | 6.0.4 | ISC |
+| 60 | `d3-dispatch` | 3.0.1 | ISC |
+| 61 | `d3-drag` | 3.0.0 | ISC |
+| 62 | `d3-dsv` | 3.0.1 | ISC |
+| 63 | `commander` | 7.2.0 | MIT |
+| 64 | `d3-ease` | 3.0.1 | BSD-3-Clause |
+| 65 | `d3-fetch` | 3.0.1 | ISC |
+| 66 | `d3-force` | 3.0.0 | ISC |
+| 67 | `d3-format` | 3.1.2 | ISC |
+| 68 | `d3-geo` | 3.1.1 | ISC |
+| 69 | `d3-hierarchy` | 3.1.2 | ISC |
+| 70 | `d3-interpolate` | 3.0.1 | ISC |
+| 71 | `d3-path` | 3.1.0 | ISC |
+| 72 | `d3-polygon` | 3.0.1 | ISC |
+| 73 | `d3-quadtree` | 3.0.1 | ISC |
+| 74 | `d3-random` | 3.0.1 | ISC |
+| 75 | `d3-sankey` | 0.12.3 | BSD-3-Clause |
+| 76 | `d3-array` | 2.12.1 | BSD-3-Clause |
+| 77 | `d3-shape` | 1.3.7 | BSD-3-Clause |
+| 78 | `d3-scale` | 4.0.2 | ISC |
+| 79 | `d3-scale-chromatic` | 3.1.0 | ISC |
+| 80 | `d3-selection` | 3.0.0 | ISC |
+| 81 | `d3-shape` | 3.2.0 | ISC |
+| 82 | `d3-time` | 3.1.0 | ISC |
+| 83 | `d3-time-format` | 4.1.0 | ISC |
+| 84 | `d3-timer` | 3.0.1 | ISC |
+| 85 | `d3-transition` | 3.0.1 | ISC |
+| 86 | `d3-zoom` | 3.0.0 | ISC |
+| 87 | `dagre-d3-es` | 7.0.14 | MIT |
+| 88 | `dayjs` | 1.11.23 | MIT |
+| 89 | `delaunator` | 5.1.0 | ISC |
+| 90 | `dompurify` | 3.4.17 | (MPL-2.0 OR Apache-2.0) |
+| 91 | `elkjs` | 0.9.3 | EPL-2.0 |
+| 92 | `es-toolkit` | 1.52.0 | MIT |
+| 93 | `hachure-fill` | 0.5.2 | MIT |
+| 94 | `iconv-lite` | 0.6.3 | MIT |
+| 95 | `import-meta-resolve` | 4.2.0 | MIT |
+| 96 | `internmap` | 2.0.3 | ISC |
+| 97 | `katex` | 0.18.11 | MIT |
+| 98 | `commander` | 15.0.0 | MIT |
+| 99 | `khroma` | 2.1.0 | UNKNOWN（见许可原文） |
+| 100 | `layout-base` | 1.0.2 | MIT |
+| 101 | `lodash-es` | 4.18.1 | MIT |
+| 102 | `lucide-react` | 1.52.0 | ISC |
+| 103 | `marked` | 16.4.2 | MIT |
+| 104 | `mermaid` | 12.2.0 | MIT |
+| 105 | `package-manager-detector` | 1.9.0 | MIT |
+| 106 | `path-data-parser` | 0.1.0 | MIT |
+| 107 | `points-on-curve` | 0.2.0 | MIT |
+| 108 | `points-on-path` | 0.2.1 | MIT |
+| 109 | `react` | 19.3.0 | MIT |
+| 110 | `react-dom` | 19.3.0 | MIT |
+| 111 | `robust-predicates` | 3.0.3 | Unlicense |
+| 112 | `roughjs` | 4.6.6 | MIT |
+| 113 | `rw` | 1.3.3 | BSD-3-Clause |
+| 114 | `safer-buffer` | 2.1.2 | MIT |
+| 115 | `scheduler` | 0.28.0 | MIT |
+| 116 | `stylis` | 4.4.0 | MIT |
+| 117 | `tinyexec` | 1.3.1 | MIT |
+| 118 | `ts-dedent` | 2.3.0 | MIT |
+| 119 | `uuid` | 14.0.3 | MIT |
 
 ---
 
@@ -2247,6 +2249,60 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+~~~~
+
+### `@xterm/addon-fit` 0.11.0 —— MIT
+
+`LICENSE`
+
+~~~~
+Copyright (c) 2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+~~~~
+
+### `@xterm/xterm` 6.0.0 —— MIT
+
+`LICENSE`
+
+~~~~
+Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
+Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)
+Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 ~~~~
 
 ### `chevrotain` 13.2.0 —— Apache-2.0

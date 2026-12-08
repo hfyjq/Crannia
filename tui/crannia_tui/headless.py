@@ -121,7 +121,7 @@ def run_once(backend: Backend, text: str,
         while not done.is_set():
             if approval.wait(_APPROVAL_POLL):
                 return finish_with_approval()
-        # 同一瞬间两条路都到了：审批优先，别把"等人拍板"误报成完成。
+        # 同一瞬间两条路都到了：审批优先，别把"等人答复"误报成完成。
         if approval.is_set():
             return finish_with_approval()
         if approval.wait(_DRAIN_SECONDS):

@@ -30,6 +30,7 @@ from __future__ import annotations
 import ast
 import os
 import sys
+import time
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
@@ -1157,12 +1158,21 @@ def test_powershell_really_runs():
     S._bash_probed = True
     S._bash_cache = ""
     try:
+        #: 60s 不是"宽一点"：CI 上 Windows PowerShell 的冷启动实测能到十几秒，
+        #:   而这条测试跑的是两次 `_run`。20s 在慢机器上会先撞超时
+        #:   （超时不是失败，是转后台 —— 于是断言看到 `status: running`）。
+        #:   把两次耗时打出来：下一轮 CI 就能分清"启动慢"与"真的挂住"。
+        t0 = time.monotonic()
         ok = S._run("Write-Output hi; Set-Location ..; Write-Output done",
-                    Path("."), 20000)
+                    Path("."), 60000)
+        t1 = time.monotonic()
+        print("  [info] 成功那条耗时 %.0f ms" % ((t1 - t0) * 1000))
         check("命令跑成功", ok.get("success") is True, repr(ok)[:200])
         check("cwd 回传了（Set-Location 生效）",
               bool(ok.get("cwd")), repr(ok.get("cwd")))
-        bad = S._run("nosuchcmd_xyz --flag", Path("."), 20000)
+        bad = S._run("nosuchcmd_xyz --flag", Path("."), 60000)
+        t2 = time.monotonic()
+        print("  [info] 失败那条耗时 %.0f ms" % ((t2 - t1) * 1000))
         check("不存在的命令 -> 失败（不是 rc=0）",
               bad.get("success") is False
               and bad.get("exit_code") not in (0, None),

@@ -77,7 +77,7 @@
     padding: 0 24px 12px;
     -webkit-app-region: no-drag;
   }
-  /* 三颗珠子与文字作为一整行居中（用户 2026-12-07：整体往右一点更对称）。
+  /* 三颗珠子与文字作为一整行居中（整体往右一点更对称）。
      珠子参与排版、不再绝对定位 —— 整行的视觉重心落在窗宽正中。 */
   .status-line {
     position: relative; display: flex; align-items: center; gap: 10px;
@@ -173,7 +173,7 @@
     <div class="status">
       <div class="status-line">
         <span class="dots"><i></i><i></i><i></i></span>
-        <b id="st">正在初始化…</b>
+        <b id="st" data-i18n>正在初始化…</b>
       </div>
     </div>
 

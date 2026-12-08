@@ -16,6 +16,10 @@
 Crannia is an open-source general-purpose agent. It helps you get things done, or
 build what you have in mind.
 
+<p align="center">
+  <img src="docs/screenshots/demo-en.png" alt="Crannia main window (privacy-mode demo screen)" width="920">
+</p>
+
 ## Quick start
 
 ### Option A — installer

@@ -361,7 +361,7 @@ export function Channels({ client, notify, connected }) {
                      + (isDefault ? " ch-card-active" : "")}
                  style={{ animationDelay: (i * 0.05) + "s" }}
                  key={d.id}>
-              {/* 停止在右上角（用户指定位置）。
+              {/* 停止在右上角。
                   与 `.ch-card-main` 平级 —— 那颗是 button，不能套 button。 */}
               {running[d.id] && (
                 <button className="ch-stop-btn" disabled={!!busy}

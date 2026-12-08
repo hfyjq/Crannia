@@ -28,6 +28,9 @@ const MIME = {
   ".woff2": "font/woff2",
   ".png": "image/png",
   ".ico": "image/x-icon",
+  //: 通知音效。`<audio>` 认的是这个类型 —— 落到 octet-stream 时
+  //:   Chromium 拒绝播放（而失败是静默的，只有"没声音"这一个症状）。
+  ".mp3": "audio/mpeg",
 };
 
 /**

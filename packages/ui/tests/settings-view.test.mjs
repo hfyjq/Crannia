@@ -147,7 +147,7 @@ const noticeRow = ROWS.find((r) => r.id === "thread_notice");
 check("★ 先自证：找得到 `thread_notice` 那一行", !!noticeRow, JSON.stringify(Object.keys(ROWS[0] || {})));
 
 // ① 两个数钉死（改了它 = 一次要有人签字的改动，而不是静默漂）
-check("★ 页长常量 = 30", THREAD_LIST_LIMIT === 30, String(THREAD_LIST_LIMIT));
+check("★ 页长常量 = 50", THREAD_LIST_LIMIT === 50, String(THREAD_LIST_LIMIT));
 check("★ 提醒阈值常量 = 50", THREAD_NOTICE_AT === 50, String(THREAD_NOTICE_AT));
 
 // ② 那句话念的是常量（不是又抄一份字面量）

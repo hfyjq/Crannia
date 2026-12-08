@@ -15,6 +15,10 @@
 
 Crannia 是一个开源的通用型 Agent，可以协助完成事项，或构筑您的想法。
 
+<p align="center">
+  <img src="docs/screenshots/demo-zh.png" alt="Crannia 主界面（隐私模式演示页）" width="920">
+</p>
+
 ## 快速开始
 
 ### 方式一：从安装包

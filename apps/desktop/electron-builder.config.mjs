@@ -85,6 +85,10 @@ const SHELL_FILES = [
   //: 换装脚本的生成与安装目录判据。同一个坑的第五条：
   //:   加了文件不加白名单，打出来的 exe 双击就弹 `Cannot find module`。
   "apps/desktop/update-apply.cjs",
+  //: 终端的 PTY 宿主（`main.cjs` 用 `utilityProcess.fork` 调起它，路径是
+  //:   `path.join(__dirname, "terminal-host.cjs")`）。它不在顶层 `require`
+  //:   那一串里，但漏了它 = 终端那格永远起不来。
+  "apps/desktop/terminal-host.cjs",
   //: 版本化 payload 的指针（`resources/current.json`）。`main.cjs` 顶层 require 它，
   //:   漏进白名单 = 装出来的 exe 双击弹 `Cannot find module`。
   "apps/desktop/payload-pointer.cjs",
@@ -111,12 +115,26 @@ const SHELL_FILES = [
   //:   开发树退回 `apps/desktop/dist`）。
   //:   它也不在 git 里：打包前必须先 `npm run build`。
   "package.json",
-  //: 不许进 `node_modules` —— 前端已经被 `vite build` 打成一个文件了
-  //:   （见上面 dist 那两行），运行时的 npm 依赖一个都不需要：
-  //:   主进程只 `require` electron + node 内置 + 本目录那几个 `.cjs`。
-  //:   electron-builder 默认会把 `package.json` 的 `dependencies` 自动收进来
-  //:   （不显式排除就会收进 `lucide-react` 一整棵树）—— 所以这一条必须写。
+  //: 默认不收 `node_modules` —— 前端已经被 `vite build` 打成一个文件了
+  //:   （见上面 dist 那两行），`lucide-react` 那一整棵树不需要进包。
+  //:   electron-builder 默认会把 `package.json` 的 `dependencies` 全收进来，
+  //:   所以这一条必须写。
   "!node_modules/**/*",
+  //: 唯一的例外：终端的 `node-pty`（原生模块，主进程的 utility process 要 require 它）。
+  //:   顺序是承重的 —— 先全排掉、再把它单独收回来。
+  //:   Linux 上没有预编译，装的时候 node-gyp 会把产物放在 `build/Release/`，
+  //:   所以 `build/` 不能整棵排掉（Windows 上有预编译，用不到它，但删了会连
+  //:   Linux 一起删）。
+  "node_modules/node-pty/**/*",
+  //: 其余平台的预编译与调试符号（`.pdb`）白送几十 MB —— 剪掉。
+  //:   这一行按 Windows 发布链写；macOS 目前不打（`mac` target 留着但未验），
+  //:   真要打 mac 包时，把对应的 `darwin-*` 那一行去掉。
+  "!node_modules/node-pty/prebuilds/darwin-*/**/*",
+  "!node_modules/node-pty/prebuilds/win32-arm64/**/*",
+  "!node_modules/node-pty/prebuilds/**/*.pdb",
+  "!node_modules/node-pty/src/**/*",
+  "!node_modules/node-pty/deps/**/*",
+  "!node_modules/node-pty/third_party/**/*",
 ];
 
 export default {
@@ -134,6 +152,17 @@ export default {
   //: 产物目录不入库（几十上百 MB）—— `.gitignore` 里有它。
   directories: { output: join(ROOT, "apps", "desktop", "release") },
   asar: true,
+
+  //: 原生模块不能从 asar 里加载：`.node` 与 ConPTY 的 `conpty.dll` /
+  //:   `OpenConsole.exe` 必须解包到 `resources/app.asar.unpacked/`。
+  //:   多解一层 asar 的代价是这几 MB 不在归档里，换来终端能起来。
+  asarUnpack: ["node_modules/node-pty/**/*"],
+
+  //: node-pty 的预编译是 N-API（ABI 稳定，Electron 19+ 直接加载）。
+  //:   不让 electron-builder 再跑一遍 node-gyp：那要求构建机有编译环境，
+  //:   而 Windows 上普通开发机没有 VS Build Tools，打出来的包会缺这一格。
+  //:   Linux 没有预编译，安装时已经由 npm 跑过 node-gyp，产物在 build/Release。
+  npmRebuild: false,
 
   //: 用本机已经装好的那份 electron，不去网上再下一遍。
   //:   `npm ci` 之后 `node_modules/electron/dist` 就该在了 —— 根 `package.json`

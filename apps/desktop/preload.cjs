@@ -95,11 +95,21 @@ contextBridge.exposeInMainWorld("crannia", {
   // 「保持运行」—— 主进程启停 `powerSaveBlocker`（防系统休眠）。
   //   只收一个布尔；值本身存在服务端（`keep_awake`），这里只负责转给壳。
   setKeepAwake: (on) => ipcRenderer.send("power:keep-awake", on === true),
-  // 右栏「终端」—— 主进程起 shell，输出从 `terminal:data` 回来。
-  //   与上面同一条最小白名单：三个具名动作 + 一条只读订阅，不给裸 `ipcRenderer`。
-  terminalStart: () => ipcRenderer.invoke("terminal:start"),
+  // 右栏「终端」—— 真 PTY 由独立进程里的 node-pty 持有，主进程只转发。
+  //   与上面同一条最小白名单：四个具名动作 + 两条只读订阅，不给裸 `ipcRenderer`。
+  //   `cols` / `rows` 只收两个数：宿主要用它们定初始窗口大小。
+  terminalStart: (cols, rows) => ipcRenderer.invoke("terminal:start", {
+    cols: Number(cols) || 0,
+    rows: Number(rows) || 0,
+  }),
   terminalWrite: (text) => ipcRenderer.send("terminal:input",
     String(text == null ? "" : text)),
+  terminalResize: (cols, rows) => ipcRenderer.send("terminal:resize", {
+    cols: Number(cols) || 0,
+    rows: Number(rows) || 0,
+  }),
+  // 面板关掉只是"不看了"：shell 继续跑，输出进主进程的回放缓冲。
+  terminalDetach: () => ipcRenderer.send("terminal:detach"),
   terminalStop: () => ipcRenderer.send("terminal:stop"),
   //: 订阅输出。返回取消函数 —— 面板卸载时一定要调，否则重开一次面板
   //: 就多挂一个监听器（同一条输出被写进好几块屏）。
@@ -110,6 +120,17 @@ contextBridge.exposeInMainWorld("crannia", {
     };
     ipcRenderer.on("terminal:data", handler);
     return () => ipcRenderer.removeListener("terminal:data", handler);
+  },
+  //: shell 退出（含宿主崩溃）。组件据此在屏幕上写一行，并把"已退出"与
+  //: "还在跑只是没输出"分开。返回取消函数，判据同 `onTerminalData`。
+  onTerminalExit: (cb) => {
+    if (typeof cb !== "function") return () => {};
+    const handler = (_event, info) => {
+      try { cb(info && typeof info === "object" ? info : {}); }
+      catch { /* 渲染侧出错不拖垮 preload */ }
+    };
+    ipcRenderer.on("terminal:exit", handler);
+    return () => ipcRenderer.removeListener("terminal:exit", handler);
   },
   // 主题模式（浅色 / 深色 / 跟随系统）—— 主进程据此设
   //   `nativeTheme.themeSource`：窗口底色、以及启动小窗（另一个 origin、
@@ -122,6 +143,9 @@ contextBridge.exposeInMainWorld("crannia", {
   // 写剪贴板：主进程写，绕开渲染进程的权限/焦点不确定性（Windows/Linux 同一条）。
   //   只收一个字符串、只回布尔；主进程那侧同样按最小白名单与来源核对。
   copyToClipboard: (text) => ipcRenderer.invoke("clipboard:write", String(text == null ? "" : text)),
+  // 读剪贴板：终端的 Ctrl+Shift+V。只回一个字符串；主进程那侧同样只认
+  //   主窗口自己的渲染进程（与写那一半同一条判据）。
+  readClipboard: () => ipcRenderer.invoke("clipboard:read"),
   // 任务完成 / 有待回答时的系统通知。
   //   判据在壳那一侧：主窗在前台就不弹（在不在活跃对话无关）。
   //   同一条最小白名单：只给三个字符串，不给 `ipcRenderer` 裸句柄。
@@ -130,4 +154,15 @@ contextBridge.exposeInMainWorld("crannia", {
     title: String(title || ""),
     body: String(body || ""),
   }),
+  // 通知的音效：壳真的弹了通知才发这个信号（判据在主进程那侧）。
+  //   只给订阅、不给发送通道 —— 与 `onTerminalData` 同一条形状：
+  //   返回取消函数，组件卸载时不摘就会多挂一个监听器。
+  onNotifySound: (cb) => {
+    if (typeof cb !== "function") return () => {};
+    const handler = () => {
+      try { cb(); } catch { /* 渲染侧出错不拖垮 preload */ }
+    };
+    ipcRenderer.on("notify:sound", handler);
+    return () => ipcRenderer.removeListener("notify:sound", handler);
+  },
 });

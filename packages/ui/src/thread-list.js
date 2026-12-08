@@ -51,12 +51,19 @@ export function viewKeyOf({ groupId = "", viewingId = "",
   return String(currentId || "");
 }
 
-/** 过滤名册：0 轮且不是当前，不显示。唯一的判据（左栏与历史抽屉共用）。 */
+/** 过滤名册：0 轮、不是当前、且一条消息都没有，不显示。
+ *  唯一的判据（左栏与历史抽屉共用）。
+ *
+ *  "0 轮"不等于"空"：一轮被中断时消息可能已经落了库、而 `turn_count`
+ *    停在 0（真库上抓到过一条 81 条消息的会话）。
+ *    那种要画 —— 否则一条真对话会从界面上消失。
+ */
 export function visibleThreads(list) {
   const out = [];
   for (const t of (list || [])) {
     if (!t) continue;
-    if (!t.is_current && !(Number(t.turn_count) || 0)) continue;
+    if (!t.is_current && !(Number(t.turn_count) || 0)
+        && !(Number(t.message_count) || 0)) continue;
     out.push(t);
   }
   return out;

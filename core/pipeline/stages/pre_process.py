@@ -1928,15 +1928,19 @@ _RESUME_LIMIT = 10
 def _visible_threads(threads) -> list:
     """名册里该给人看的那几条 —— 与前端 `thread-list.js::visibleThreads` 同一条判据。
 
-    0 轮且不是当前，不画。它们不是"对话"，是壳：
+    0 轮、不是当前、且一条消息都没有 —— 不画。它们不是"对话"，是壳：
       · `/clear` 铸了新一段而你没说话；
       · 草稿态发送（`/api/chat` 的 `new` 先铸会话）那一轮失败/被中断，一行没落。
-    左栏早就不画它们了，而 `/resume` / `/change` 的列表原来没过滤 ——
+    注意"0 轮"不等于"空"：一轮被中断时消息可能已经落了库、而 `turn_count`
+      停在 0（真库上抓到过一条 81 条消息的）—— 那种要画。
+    左栏早就不画空壳了，而 `/resume` / `/change` 的列表原来没过滤 ——
       于是微信里会冒出好几条「（没有可显示的摘要）（0 轮）」。
     编号必须按过滤后的表算（先滤后排），否则 `/resume 4` 会切到另一条。
     """
     return [t for t in (threads or [])
-            if t.get("is_current") or int(t.get("turn_count") or 0) > 0]
+            if t.get("is_current")
+            or int(t.get("turn_count") or 0) > 0
+            or int(t.get("message_count") or 0) > 0]
 
 
 def _render_thread_list(threads) -> str:

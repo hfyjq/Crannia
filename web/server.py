@@ -3700,14 +3700,25 @@ def api_tasks():
 _CHAT_BODY_MAX_BYTES = 56 * 1024 * 1024
 
 
+#: 框架拼在用户消息最前面的「上一轮在工具执行中被打断」提示。
+#: 产地 `core/pipeline/stages/pre_process.py`；只给模型看，
+#: 气泡与标题两个给人看的出口都剥掉（与前端 `attachments.js` 的
+#: `FRAMEWORK_HINT` 同形 —— 两处改一处会漂）。
+_FRAMEWORK_HINT = re.compile(r"^（框架提示：[^）]*）[ \t]*\n+")
+
+
 def _user_visible(text: str) -> str:
-    """显示侧：把框架拼在用户消息尾巴上的附注截掉。
+    """显示侧：把框架拼在用户消息两端的附注截掉。
 
     模型那条路不经过这里 —— `messages` / `load_session` 必须看到全文，
       否则它下一轮不知道自己少看了一张图。这里只服务两个给人看的出口：
       `GET /api/messages`（气泡）与 `GET /api/threads` 的标题
       （能力闸那句说明曾同时泄漏进对话框和会话标题）。
     """
+    try:
+        text = _FRAMEWORK_HINT.sub("", text or "", count=1)
+    except Exception:                                            # noqa: BLE001
+        pass
     try:
         from core.image_input import strip_notes
         return strip_notes(text)
@@ -5601,6 +5612,13 @@ def api_get_settings():
                    ("sliding_window_gap_minutes", 90),
                    ("approval_timeout_seconds", 0)):
         settings.setdefault(_k, _v)
+    #: 通知音量 —— 缺键 = 出厂默认。常量只有一处（`core/notify_volume.py`），
+    #:   这里不抄字面量（与 ICE 那几格同一条规矩）。
+    try:
+        from core import notify_volume as _NV
+        settings.setdefault(_NV.SETTING_KEY, _NV.DEFAULT)
+    except Exception:                             # noqa: BLE001
+        pass
     #: 两份「全部放行」名单的当前状态：`"*" in list_for(kind)` 算出来的
     #:  （`core/allowlist.py` 判据 ②）—— 界面不自己算，也不用另存一个布尔。
     try:
@@ -6012,6 +6030,16 @@ def api_save_settings():
             return jsonify({"ok": False, "error":
                             tr("审批等待时间为 0 到 3600 之间的整数秒")}), 400
         settings["approval_timeout_seconds"] = _at
+
+    # 通知音量（0–100 的整数，0 = 静音）
+    # 与上面几条同一条规矩：坏类型 / 越界当场 400，不许落盘让读取端去猜。
+    if "notify_volume" in data:
+        from core.notify_volume import MAXIMUM, MINIMUM, is_valid as _nv_ok
+        _nv = data["notify_volume"]
+        if not _nv_ok(_nv):
+            return jsonify({"ok": False, "error": (
+                f"notify_volume 要是 {MINIMUM}–{MAXIMUM} 之间的整数（收到 {_nv!r}）")}), 400
+        settings["notify_volume"] = _nv
 
     # 回答语言
     # 取值只有三种：`"zh"` / `"en"` / 空串（= 清掉、跟随系统）。
@@ -6852,7 +6880,9 @@ def api_threads():
             "title": _thread_title_of(st, sid),
             #: 同上：预览也是给人看的（可能是只有附注的那一条）。
             "preview": _user_visible(st.preview(sid)),
-            "message_count": st.count_messages(sid),
+            #: `list_threads` 已经带回来这一格（同一条 SQL 的子查询），
+            #:   别再按 id 逐条数一遍。
+            "message_count": int(t.get("message_count") or 0),
             #: 左栏按目录分组要的那一格（`dir` = 落点，
             #:   `is_set` = 是选的还是默认的 —— 界面要说得出差别）。
             "workspace": _ws,
@@ -7348,6 +7378,17 @@ def api_shutdown():
         return jsonify({"error": "unauthorized"}), 403
     global _FRAMEWORK_RUNNING
     _FRAMEWORK_RUNNING = False
+    #: 关软件时清一次空对话壳。判据在
+    #:   `short_term.purge_empty_threads`：0 轮、已结束、一条消息都没有。
+    #:   有消息但 turn_count 停在 0 的不动。先清再停服务 —— 数据库这一刻是闲的。
+    try:
+        _mm = _mem()
+        if _mm is not None and getattr(_mm, "short_term", None):
+            _n = _mm.short_term.purge_empty_threads()
+            if _n:
+                _log(f"[shutdown] 清理了 {_n} 条空对话壳")
+    except Exception as _exc:  # noqa: BLE001
+        _log(f"[shutdown] 清理空对话壳失败：{type(_exc).__name__}: {_exc}")
     try:
         from core import services as _services
         _services.stop_all()

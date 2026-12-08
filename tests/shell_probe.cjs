@@ -120,16 +120,21 @@ const keys = Object.keys(bridge.api || {});
 //      只回一个路径字符串。它只 invoke 一个具名频道、只收一个字符串。
 //    · notifyTask：任务完成 / 有待回答时弹系统通知。它只发一个具名频道
 //      + 三个字符串；要不要弹由主进程判（窗口聚焦与否只有那边知道）。
+//    · onNotifySound：通知音效。只订阅一个具名频道、没有发送方向；
+//      响不响由主进程判（通知真的弹出来了才发）。
 //    · setKeepAwake：「保持运行」（防系统休眠）。`powerSaveBlocker` 只在主进程，
 //      而开关的值存在服务端 —— 渲染进程读到后转给壳。只发一个具名频道 + 一个布尔。
-check("★★ 白名单**恰好十三个**：`pathForFile` + `takeoverOverlay` + `focusWindow` + `token` + `setThemeMode` + `pickSkillDir` + `copyToClipboard` + `notifyTask` + `setKeepAwake` + 终端四个（多一个键 = 多开一扇门）",
-      keys.length === 13 && keys.includes("pathForFile") && keys.includes("takeoverOverlay")
+check("★★ 白名单**恰好十八个**：`pathForFile` + `takeoverOverlay` + `focusWindow` + `token` + `setThemeMode` + `pickSkillDir` + `copyToClipboard` + `readClipboard` + `notifyTask` + `onNotifySound` + `setKeepAwake` + 终端七个（多一个键 = 多开一扇门）",
+      keys.length === 18 && keys.includes("pathForFile") && keys.includes("takeoverOverlay")
       && keys.includes("focusWindow") && keys.includes("token")
       && keys.includes("setThemeMode") && keys.includes("pickSkillDir")
-      && keys.includes("copyToClipboard") && keys.includes("notifyTask")
-      && keys.includes("setKeepAwake")
+      && keys.includes("copyToClipboard") && keys.includes("readClipboard")
+      && keys.includes("notifyTask")
+      && keys.includes("onNotifySound") && keys.includes("setKeepAwake")
       && keys.includes("terminalStart") && keys.includes("terminalWrite")
-      && keys.includes("terminalStop") && keys.includes("onTerminalData"),
+      && keys.includes("terminalResize") && keys.includes("terminalDetach")
+      && keys.includes("terminalStop") && keys.includes("onTerminalData")
+      && keys.includes("onTerminalExit"),
       JSON.stringify(keys));
 check("★★ 不给裸句柄：`ipcRenderer` / `fs` / `require` 三样一个都不在",
       !keys.includes("ipcRenderer") && !keys.includes("fs") && !keys.includes("require"),
@@ -179,6 +184,23 @@ if (typeof (bridge.api || {}).takeoverOverlay === "function") {
   } else {
     check("★ `notifyTask` 是个函数", false, "缺失");
   }
+  // 通知音效：只订阅一个频道（要不要响由主进程判），取消函数要真能摘掉。
+  if (typeof bridge.api.onNotifySound === "function") {
+    let rang = 0;
+    const offSound = bridge.api.onNotifySound(() => { rang += 1; });
+    const ls2 = current.listeners || [];
+    check("★★ `onNotifySound()` 只订阅 `notify:sound` 这一个频道",
+          ls2.length === 1 && ls2[0][0] === "notify:sound",
+          JSON.stringify(ls2.map((a) => a[0])));
+    if (ls2.length === 1) ls2[0][1]({});
+    check("★ 主进程发来信号就响一次", rang === 1, String(rang));
+    if (typeof offSound === "function") offSound();
+    check("★★ 取消函数真的把监听器摘掉了",
+          (current.listeners || []).length === 0,
+          JSON.stringify((current.listeners || []).length));
+  } else {
+    check("★ `onNotifySound` 是个函数", false, "缺失");
+  }
   // 「保持运行」：一个具名频道 + 一个布尔（非 true 一律按关处理）。
   if (typeof bridge.api.setKeepAwake === "function") {
     bridge.api.setKeepAwake(true);
@@ -189,22 +211,33 @@ if (typeof (bridge.api || {}).takeoverOverlay === "function") {
   } else {
     check("★ `setKeepAwake` 是个函数", false, "缺失");
   }
-  // 终端：三个具名动作 + 一条只读订阅（订阅返回取消函数）。
+  // 终端：四个具名动作 + 两条只读订阅（订阅都返回取消函数）。
+  //   起会话与改窗口大小各带两个数：cols / rows 由 xterm 量出来后传下来。
   if (typeof bridge.api.terminalStart === "function") {
-    bridge.api.terminalStart();
+    bridge.api.terminalStart(80, 24);
     const inv = current.invoked || [];
-    check("★★ `terminalStart()` 只 invoke `terminal:start` 这一个频道",
-          inv.length === 2 && inv[1][0] === "terminal:start",
+    check("★★ `terminalStart(80,24)` 只 invoke `terminal:start` 这一个频道、带 cols/rows",
+          inv.length === 2 && inv[1][0] === "terminal:start"
+          && !!inv[1][1] && inv[1][1].cols === 80 && inv[1][1].rows === 24,
           JSON.stringify(inv[1] || []));
     bridge.api.terminalWrite("dir\n");
     const sent4 = current.sent || [];
     check("★★ `terminalWrite('dir\\n')` 只发 `terminal:input`、字符串原样带过去",
           sent4.length === 6 && sent4[5][0] === "terminal:input"
           && sent4[5][1] === "dir\n", JSON.stringify(sent4[5] || []));
+    bridge.api.terminalResize(120, 30);
+    check("★★ `terminalResize(120,30)` 只发 `terminal:resize`、带两个数",
+          sent4.length === 7 && sent4[6][0] === "terminal:resize"
+          && !!sent4[6][1] && sent4[6][1].cols === 120 && sent4[6][1].rows === 30,
+          JSON.stringify(sent4[6] || []));
+    bridge.api.terminalDetach();
+    check("★★ `terminalDetach()` 只发 `terminal:detach` 这一个频道（关面板不收 shell）",
+          sent4.length === 8 && sent4[7][0] === "terminal:detach",
+          JSON.stringify(sent4[7] || []));
     bridge.api.terminalStop();
     check("★★ `terminalStop()` 只发 `terminal:stop` 这一个频道",
-          sent4.length === 7 && sent4[6][0] === "terminal:stop",
-          JSON.stringify(sent4[6] || []));
+          sent4.length === 9 && sent4[8][0] === "terminal:stop",
+          JSON.stringify(sent4[8] || []));
     let got = null;
     const off = bridge.api.onTerminalData((chunk) => { got = chunk; });
     const ls = current.listeners || [];
@@ -215,6 +248,19 @@ if (typeof (bridge.api || {}).takeoverOverlay === "function") {
     check("★★ 订阅回调拿到的是那个 chunk（原样字符串）", got === "hello", JSON.stringify(got));
     if (typeof off === "function") off();
     check("★★ 取消函数真的把监听器摘掉了（重开面板不会叠两层）",
+          (current.listeners || []).length === 0,
+          JSON.stringify((current.listeners || []).length));
+    let exitInfo = null;
+    const offExit = bridge.api.onTerminalExit((info) => { exitInfo = info; });
+    const ls2 = current.listeners || [];
+    check("★★ `onTerminalExit()` 只订阅 `terminal:exit` 这一个频道",
+          ls2.length === 1 && ls2[0][0] === "terminal:exit",
+          JSON.stringify(ls2.map((a) => a[0])));
+    if (ls2.length === 1) ls2[0][1]({}, { code: 3 });
+    check("★★ 退出回调拿到那个对象（壳退出与宿主崩溃分得开）",
+          !!exitInfo && exitInfo.code === 3, JSON.stringify(exitInfo));
+    if (typeof offExit === "function") offExit();
+    check("★★ 退出订阅的取消函数同样摘得干净",
           (current.listeners || []).length === 0,
           JSON.stringify((current.listeners || []).length));
   } else {

@@ -20,6 +20,7 @@
   "recap_after_minutes": 30,
   "thread_notice_off": false,
   "keep_awake": false,
+  "notify_volume": 60,
   "stream_output": true,
   "trace_full": false,
   "subagent_model": "",

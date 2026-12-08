@@ -23,14 +23,14 @@ import { userTextForDisplay } from "./user-text.js";
 import { parseAttachments } from "./attachments.js";
 import { MessageAttachments } from "./Attachments.jsx";
 import { Confirm } from "./Confirm.jsx";
-import { activityAnchorIndex, classifyReply, replyAnchorIndex, trimHistory } from "./message-order.js";
+import { activityAnchorIndex, classifyReply, foldTurnActivity, historyView, replyAnchorIndex, trimHistory } from "./message-order.js";
 //:名册画哪些条目的唯一判据（0 轮且不是当前，不画）。
 import { liveEventBelongs, relativeSince, visibleThreads, viewKeyOf } from "./thread-list.js";
 //: 「还贴着底吗」—— 自动跟随的唯一判据（用户）。
 import { nextStick } from "./scroll.js";
 //:任务浮窗的用时：服务端快照 + 本地走过的这段时间（纯函数，node 有行为读者）。
 import { liveElapsedMs } from "./task-timing.js";
-import { ActivityBlock } from "./ActivityBlock.jsx";
+import { ActivityBlock, ActivityGroup } from "./ActivityBlock.jsx";
 import { MemoryLibrary } from "./MemoryLibrary.jsx";
 import { NetCreds } from "./NetCreds.jsx";
 import { SettingsTransfer } from "./SettingsTransfer.jsx";
@@ -81,6 +81,13 @@ import { FileDiff } from "./FileDiff.jsx";
 import { Markdown } from "./Markdown.jsx";
 import { Drawer, Rail } from "./Rail.jsx";
 import { TerminalPane } from "./TerminalPanel.jsx";
+//:隐私页的固定演示数据（2026-12-08 那次真跑的冻结版；中英两份，按界面语言取）。
+import { DEMO, DEMO_ARTIFACT, DEMO_MODEL, DEMO_PINNED } from "./demo.js";
+//:演示页那张图是真跑产物的打包副本 —— 走 Vite 资源，不碰后端产物端点。
+import demoPelican from "./assets/demo-pelican.png";
+//:桌面通知的音效（音量与播放）。声音在渲染进程放，资源随包走 ——
+//:  主进程那边只负责发一个"通知真的弹出来了"的信号。
+import { playNotifyPing, setNotifyVolume } from "./notify-sound.js";
 import { useModalClose } from "./use-modal-close.js";
 import { autoNoticeOff, clearAutoNotice, rememberAutoNotice, SafetyNotice } from "./SafetyNotice.jsx";
 import { isPrerelease, pickUnseen, parseNotice } from "./update-notice.js";
@@ -191,6 +198,10 @@ const SKILLS_TITLE = "技能与连接器";
 const approvalUrl = (gid) =>
   "/api/approval" + (gid ? "?group=" + encodeURIComponent(gid) : "");
 
+//:隐私态存 sessionStorage（不是 localStorage）：Ctrl+R 重载后仍然遮着，
+//:关窗/重启即恢复可见 —— 不留一个"你忘了它开着"的状态到下一次启动。
+const PRIVACY_KEY = "lv.privacy";
+
 //:顶栏两格各自的状态（不是入口），计数为 0 时整格不画。
 //:   判据与 `.task-chip` 那一对按钮同源（服务端 `GET /api/tasks` 的 counts）。
 
@@ -283,6 +294,10 @@ function AppInner({ client }) {
   //:打包后页面来自 `file://`，写死的 `/static/...` 会变成盘根目录，裂图。
   const LOGO = client.asset("/static/img/logo.svg");
   const [page, setPage] = useState("chat"), [status, setStatus] = useState(null), [connected, setConnected] = useState(false);
+  //:隐私模式（右栏那枚眼睛）：整屏换成固定演示页；真壳只隐藏、不卸载。
+  const [privacy, setPrivacy] = useState(() => {
+    try { return sessionStorage.getItem(PRIVACY_KEY) === "1"; } catch { return false; }
+  });
   const [spaces, setSpaces] = useState([]), [space, setSpace] = useState(""), [skills, setSkills] = useState([]);
   //: `#02` 组件异常 —— 本进程记下的运行时事故（见 `core/incidents.py`）。
   //:  只在新对话页（`empty`）以横幅提示；用户离开那一屏就不再提。
@@ -356,7 +371,7 @@ function AppInner({ client }) {
     //:   到达时算一次（`noticeChecked`），之后保存设置触发的刷新不会再弹。
     if (noticeChecked.current || !status) return;
     noticeChecked.current = true;
-    //: 测试版不发更新公告（用户 2026-11-13 定）：公告是给正式版的用户看
+    //: 测试版不发更新公告：公告是给正式版的用户看
     //:   "这次更新了什么"，而 beta 本来就不做发布通知。
     if (isPrerelease(status.version)) return;
     const n = pickUnseen(UPDATE_NOTICES, seenNoticeId());
@@ -449,6 +464,10 @@ function AppInner({ client }) {
   //: 「此刻有没有一个活着的活动块」—— 由 `messages` 派生（见下面那个 effect）。
   //:用 ref 而不是 state：`delta` 要在两次渲染之间读它，读 state 会拿到上一帧的旧值。
   const actRef = useRef(false);
+  //: 「活块里已经有真正的步骤了吗」—— `delta` 用它决定草稿放哪：
+  //:  还没有步骤（只是「思考中」）= 这段话是自言自语，要打在外面；
+  //:  已经有步骤 = 预览留在块里，`say` 一到再搬到外面并收口这一小段。
+  const liveStepsRef = useRef(false);
   //: 「这一轮改了哪些文件」—— `files.changed` 在 `task.end` 之后到，所以先存一份兜底。
   const pendingFiles = useRef(null);
   //: 「面板开着没有」也用 ref 镜像一份 —— `task.end` 的订阅闭包拿不到新值
@@ -485,6 +504,31 @@ function AppInner({ client }) {
       return () => mql.removeListener(onChange);
     }
   }, []);
+
+  //:隐私态落 sessionStorage + 开启瞬间把焦点交出去（看不见的输入框还在收字）。
+  useEffect(() => {
+    try {
+      if (privacy) sessionStorage.setItem(PRIVACY_KEY, "1");
+      else sessionStorage.removeItem(PRIVACY_KEY);
+    } catch { /* 存不了只影响重载后的状态 */ }
+    if (!privacy) return;
+    try { document.activeElement?.blur?.(); } catch { /* 没有 DOM 就算了 */ }
+  }, [privacy]);
+
+  //:隐私页里禁用一切快捷键 —— 只放行 Tab（走到眼睛）与眼睛上的 Enter/Space。
+  //:  捕获期拦：React 的监听挂在根容器上，这个先到。
+  useEffect(() => {
+    if (!privacy) return undefined;
+    const swallow = (e) => {
+      if (e.key === "Tab") return;
+      const node = e.target;
+      if (node && node.closest && node.closest(".privacy-eye")) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("keydown", swallow, true);
+    return () => window.removeEventListener("keydown", swallow, true);
+  }, [privacy]);
 
   /** 活动块现在是 `messages` 里的一个条目（`role:"activity"`），不是浮在底部的元素。
    *
@@ -544,6 +588,49 @@ function AppInner({ client }) {
         running: 0, lines: [], draft: "",
       }));
     });
+  }
+
+  /** 模型中途说的话（自言自语）：摆在对话流里，并把当前这一段收口。
+   *
+   *  判据：自言自语出现 = 一次阶段性结束 ——
+   *  有步骤的那一段收成一条「运行了命令并修改了文件」；没有步骤的空块
+   *  （只是「思考中」）直接撤掉，不留一条 0 步的「已完成」。
+   *  之后的下一个 `tool.start` 会按 `activityAnchorIndex` 在它下面起新块。
+   *
+   *  去重：`say` 与 `tool.start` 都可能把同一段话送到这里（事件先后不定），
+   *  上一条已经是同一段文就不再追加。
+   */
+  function flushSpeech(text) {
+    const txt = String(text || "").trim();
+    if (!txt) return;
+    setProv("");
+    //:这一段已经收口 —— 紧跟着的 `delta` 先落外面的草稿（别去改一个
+    //:已经不存在的活块，那一支是 `create:false`、会静默丢掉那几个字）。
+    liveStepsRef.current = false;
+    setMessages((x) => {
+      const last = x[x.length - 1];
+      if (last && last.role === "assistant" && last.kind === "mid_speech"
+          && last.content === txt) {
+        return x;
+      }
+      const next = x.slice();
+      let i = -1;
+      for (let k = next.length - 1; k >= 0; k -= 1) {
+        if (next[k].role === "activity" && next[k].live) { i = k; break; }
+      }
+      if (i >= 0) {
+        const a = next[i];
+        if ((a.lines || []).some((l) => l.kind === "step")) {
+          next[i] = { ...a, live: false, done: true, endedAt: Date.now(), draft: "" };
+        } else {
+          next.splice(i, 1);
+        }
+      }
+      next.push({ id: "say" + Math.random(), role: "assistant",
+                  kind: "mid_speech", content: txt, ts: Date.now() / 1000 });
+      return next;
+    });
+    setOpenAct("");
   }
 
   //:回复有两个来源，必须去重：
@@ -714,7 +801,9 @@ function AppInner({ client }) {
   useEffect(() => {
     const i = lastNonReceipt(messages);
     const last = i >= 0 ? messages[i] : null;
-    actRef.current = !!(last && last.role === "activity" && last.live);
+    const live = !!(last && last.role === "activity" && last.live);
+    actRef.current = live;
+    liveStepsRef.current = !!(live && (last.lines || []).some((l) => l.kind === "step"));
   }, [messages]);
 
   //:通知是一个最多 3 条的栈（用户「多条通知出现的时候，
@@ -794,6 +883,13 @@ function AppInner({ client }) {
   // `is_current` 不参与"要不要先清"那个判断 —— 那会让旧对话一发新消息、
   //   旧历史就没了（见 `send()` 的注释）。
   const [threads, setThreads] = useState([]);
+  //:名册一页取多少条 —— 滑到底部「点击加载更多」时再加一页（`threadLimit`）。
+  //:  用"把 limit 加大再整页重取"而不是游标：`/api/threads` 没有游标，
+  //:  而这里的量级是几十条，重取的代价可以忽略。
+  const [threadLimit, setThreadLimit] = useState(THREAD_LIST_LIMIT);
+  //:左栏「任务」滚到底了没有 —— 底部那枚「点击加载更多」的显示判据。
+  const [listAtBottom, setListAtBottom] = useState(false);
+  const tasksRef = useRef(null);
   //:左栏单独一栏「群聊」，条目显示群聊名字，点一下进群。
   //:数据源仍是 `/api/groups`（不新造）；`Groups` 页每次加载完会把
   //:   最新列表回传（`onGroupsChanged`），避免两处各自轮询。
@@ -1016,7 +1112,7 @@ function AppInner({ client }) {
     try {
       // 页长取自 `settings-view.js` 那个常量 ——
       //   设置页那一行会把同一个数念给用户听，两处各写死一份就会各自漂。
-      const d = await client.call(`/api/threads?limit=${THREAD_LIST_LIMIT}`);
+      const d = await client.call(`/api/threads?limit=${threadLimit}`);
       setThreads(d.threads || []);
       // 总数单给一格（那一页推不出总数）—— 读不到就是 `null`。
       setThreadTotal(d.total == null ? null : Number(d.total));
@@ -1029,8 +1125,28 @@ function AppInner({ client }) {
       //   那条判据）—— 但也不能装作"没有"：记下原因，让侧栏说真话。
       setThreadsError(e.message || String(e));
     }
-  }, [client]);
+  }, [client, threadLimit]);
   useEffect(() => { refreshThreads(); }, [refreshThreads]);
+  //:「加载更多」= 把页长再加一页；`refreshThreads` 的依赖变了会自己重取。
+  function loadMoreThreads() {
+    setThreadLimit((n) => n + THREAD_LIST_LIMIT);
+  }
+  //:「滚到底了没有」要量 `.thread-tree`，不是外面那个 `<section>` ——
+  //:  树自己挂着 `overflow-y:auto`（`.thread-tree{flex:1;overflow-y:auto}`），
+  //:  外面那一层根本不会滚，它的 `scrollHeight == clientHeight` 恒真，
+  //:  所以按钮永远显示（真机抓到的那一幕）。列表短到不用滚时也算到底。
+  useEffect(() => {
+    const root = tasksRef.current;
+    const tree = root ? root.querySelector(".thread-tree") : null;
+    if (!tree) { setListAtBottom(false); return undefined; }
+    const compute = () => {
+      setListAtBottom(tree.scrollHeight <= tree.clientHeight + 8
+        || tree.scrollTop + tree.clientHeight >= tree.scrollHeight - 8);
+    };
+    compute();
+    tree.addEventListener("scroll", compute, { passive: true });
+    return () => tree.removeEventListener("scroll", compute);
+  }, [threads, threadTotal, threadLimit]);
   //:设置也开机拉一次 —— 「50 条提醒」那条横幅要读
   //:`thread_notice_off`，而它只在打开设置弹窗时才拉
   //:，不拉的话横幅永远不知道该不该显示。
@@ -1105,8 +1221,14 @@ function AppInner({ client }) {
       //   —— `viewLoading` 只用来禁用按钮、没有 loading 提示，
       //   所以提前切屏会先闪一眼上一条会话的内容（比"没反应"更像 bug）。
       setPage("chat");
-      setMessages((d.messages || []).map(histRow));
-      setViewing({
+      //:装载时把步骤流一起画回来（`historyView` 会插回那条折叠块，
+      //:  并藏掉已经被它覆盖的中途「回复」气泡）。老对话没有记录，
+      //:  显示与以前一个字节不差。
+      setMessages(historyView(d.messages || [], histRow));
+      //: 点"当前"那一条不进历史态 —— 它就是屏幕上正在用的这一段。
+      //:   进了的话顶上会写「正在查看历史」，而那句话在说谎（同族：标签在说谎）；
+      //:   同时左栏那一行也就拿不到"当前 + 点亮"这个状态（判据见 `rowOf`）。
+      setViewing(th.is_current ? null : {
         storage_id: th.storage_id,
         title: th.title || t("（这条会话没有用户消息）"),
         is_current: !!th.is_current,
@@ -1166,7 +1288,7 @@ function AppInner({ client }) {
     setViewLoading(true);
     try {
       const d = await client.call(url);
-      setMessages((old) => (d.messages || []).map(histRow).concat(old));
+      setMessages((old) => historyView(d.messages || [], histRow).concat(old));
       setViewHasMore(!!d.has_more);
     } catch (e) {
       notify(e.message || String(e));
@@ -1208,7 +1330,7 @@ function AppInner({ client }) {
     try {
       const d = await client.call(
         `/api/messages?storage_id=${encodeURIComponent(cur.storage_id)}&limit=50`);
-      setMessages((d.messages || []).map(histRow));
+      setMessages(historyView(d.messages || [], histRow));
       setViewing(null);
       // 不能硬写 false：那会把服务端回的 `has_more` 扔掉，
       //   于是"回到当前对话"之后上翻口永久消失。
@@ -1460,12 +1582,12 @@ function AppInner({ client }) {
       //:   前端不按工具名猜：`run_command(job_id=…)` 是瞬时查询、
       //:   `run_subagent{background:true}` 本来就是后台，两者都没有前台执行体。
       if (d.backgroundable && d.call_id) bgableRef.current.add(d.call_id);
-      // 有活干了，外面那坨没定性的文字搬进来（它是这一轮的自言自语），再记一步。
-      //   `create:true` —— 没有活块时兜底起一个（`task.start` 是正路，这是保险）。
+      //:外面那坨还没定性的文字 = 这一轮的自言自语 —— 它要打在对话流里，
+      //:  不塞进步骤流；`flushSpeech` 会顺手把上一小段收口。
+      //  然后把这一步接到新的一段上（`create:true`：没有活块时起一个）。
       const p = provRef.current;
-      if (p) setProv("");
+      if (p) flushSpeech(p);
       editActivity((a) => {
-        const lines = p ? a.lines.concat([{ id: "say-" + d.call_id, kind: "speech", text: p }]) : a.lines;
         return {
           ...a,
           //:头部翻到「正在执行命令」，这一刻的计时从零开始
@@ -1478,10 +1600,14 @@ function AppInner({ client }) {
           //:可转后台的那几步现在有几条（步骤流顶上那行提示的判据）。
           backgroundable: (a.backgroundable || 0) + (d.backgroundable ? 1 : 0),
           draft: "",
-          lines: lines.concat([{
+          lines: a.lines.concat([{
             id: d.call_id || String(Math.random()),
             kind: "step",
             text: d.activity || d.name || t("调用工具"),
+            //: 工具名与阶段类别 —— 收口时拼「运行了命令并修改了文件」用。
+            //:  类别由服务端给（`core/activity.py::tool_category`），前端不按名字猜。
+            name: d.name || "",
+            category: d.category || "",
             //:`sub_hint` = 工具参数的原文形态（今天是 `run_command` 的命令行）——
             //:   它比 `arg_hint`（basename）长，界面上单行省略号 + 悬停看全文。
             sub: d.sub_hint || d.arg_hint || "",
@@ -1558,22 +1684,13 @@ function AppInner({ client }) {
       }
     }));
 
-    // `say` = 模型在带工具调用的那一轮里说的话。
-    //    它就是「自言自语」，要留在活动块里；不能一到就把草稿丢掉
-    //    （草稿是预览，最终回复才是权威 —— 但这一轮的自言自语属于步骤流）。
+    // `say` = 模型在带工具调用的那一轮里说的话（自言自语）。
+    //    它打在对话流里，不再塞进步骤流；`flushSpeech` 同时把当前那一小段
+    //    收口成一条「运行了命令并修改了文件」——下一段由随后的 `tool.start` 接上。
     offs.push(client.subscribe("say", (d) => {
       if (!_liveMine()) return;
       if (groupModeRef.current) return;
-      const p = provRef.current;
-      if (p) setProv("");
-      editActivity((a) => {
-        const text = d.text || p;
-        if (!text) return { ...a, draft: "" };
-        const last = a.lines[a.lines.length - 1];
-        // 去重：`tool.start` 刚把同一段搬进来过。
-        if (last && last.kind === "speech" && last.text === text) return { ...a, draft: "" };
-        return { ...a, lines: a.lines.concat([{ id: "say-" + Math.random(), kind: "speech", text }]), draft: "" };
-      }, { create: true });
+      flushSpeech((d && d.text) || provRef.current);
     }));
 
     offs.push(client.subscribe("delta", (d) => {
@@ -1581,12 +1698,14 @@ function AppInner({ client }) {
       if (groupModeRef.current) return;
       const chunk = d.text || "";
       if (!chunk) return;
-      if (actRef.current) {
+      if (liveStepsRef.current) {
+        //:已经有步骤了 —— 预览留在块里，`say` 一到再搬到外面并收口。
         //:`create:false` —— `task.end` 之后到达的 delta 不许复活一个空框（那会排在回复后面）。
         editActivity((a) => ({ ...a, draft: (a.draft || "") + chunk }), { create: false });
       } else {
-        // 还没有活着的活动块（这可能是最后那一轮的文字），先摆在外面，
-        // 等真有工具调用再搬进去。这样纯问答不会先闪进框里再跳出来。
+        // 活块还没干过活（或压根没有活块）：这段话是自言自语，先摆在外面。
+        //   纯问答不会先闪进框里再跳出来；有工具调用时由 `tool.start`/
+        //   `say` 把它收成对话流里的一条，再在下面起新的一段步骤流。
         //:这里必须拼 `chunk`。写 `t` 是把 i18n 那个函数拼进去
         //:   （`"" + 函数` = 它的源码），每来一个分片就把整段压缩过的 JS
         //:再拼一遍，草稿区高速滚动的乱码，回复一到又消失
@@ -1685,8 +1804,8 @@ function AppInner({ client }) {
       }
       // 任务完成 —— 交给壳弹系统通知。
       //   判据在壳那边：主窗在前台就不弹（在不在活跃对话无关）。
-      //   浏览器里没有壳就静默跳过（用户 2026-11-26 定：WebUI 不做这一条）。
-      //   文案是用户定的原话，不区分成败。
+      //   浏览器里没有壳就静默跳过（WebUI 不做这一条）。
+      //   文案不区分成败。
       try {
         window.crannia?.notifyTask?.("done", "Crannia", t("当前任务处理完成"));
       } catch { /* 浏览器里没有壳 */ }
@@ -1703,14 +1822,18 @@ function AppInner({ client }) {
         editActivity((a) => ({
           ...a, live: false, done: true, endedAt: Date.now(), draft: "",
           failed: !!(d && d.ok === false),
+          cancelled: !!(d && d.cancelled),
         }), { create: false });
         //:纯问答的一轮没有步骤，那条「✓ 已完成 0.0s」是纯噪声
         //:   （用户回答中间莫名其妙有个步骤流）。
         //:判据是"没有任何步骤行且没失败"——失败的一轮要留着（它是给用户看的结论）。
         //:顺手收一下最老的消息（内存守卫）：`trimHistory` 没超限时原样返回，
         //:   所以常态路径一个字节不变、也不多一次渲染。
-        setMessages((x) => trimHistory(x.filter((m) => !(m.role === "activity" && m.done
-          && !m.live && !m.failed && !(m.lines || []).length))));
+        //:收口 + 丢掉空块 + 把这一轮的分段收成一条：最终回复到了就折叠，
+        //:  点展开仍是分段式展示。折叠排在 `pushAssistant` 之前 ——
+        //:  最终回复落在折叠块后面。
+        setMessages((x) => foldTurnActivity(trimHistory(x.filter((m) => !(m.role === "activity" && m.done
+          && !m.live && !m.failed && !(m.lines || []).length)))));
         setProv("");
         //:大产物：不放进 `pushAssistant` —— 那个函数被
         //:   `tests/test_main_ui.py` 抠出来在 node 里真跑（它必须保持纯 JS）。
@@ -1882,7 +2005,7 @@ function AppInner({ client }) {
 
     //:一条会话线程刚被打开（新建任务的第一句落地 / `/clear`）——
     //:   左栏名册立刻跟上。此前只有 `task.end` 一个刷新点，于是跑的过程中
-    //:   那一条整段失踪（2026-11-20 用户反馈）。
+    //:   那一条整段失踪（实际出现过）。
     //:群聊键不进这张名册（`/api/threads` 只列私聊那条），不用刷。
     offs.push(client.subscribe("thread.opened", (d) => {
       if (String((d && d.session) || "").startsWith("workspace:group:")) return;
@@ -1950,6 +2073,15 @@ function AppInner({ client }) {
     //:事件只在连着的时候到得了；"关掉 GUI 期间后台屏蔽了一个插件"这件事
     //:只能靠这一次补拉（否则用户永远不知道）。
     loadBlockedNotices();
+
+    //:桌面通知的音效 —— 订阅壳发来的信号（`notify:sound`，真的弹出通知
+    //:  才发；主窗在前台不弹、也不响）。浏览器里没有壳，`?.` 直接跳过。
+    const offSound = window.crannia?.onNotifySound?.(() => playNotifyPing());
+    if (typeof offSound === "function") offs.push(offSound);
+    //:音量：启动读一次（设置页改完会当场更新并试听，见 `Settings.save`）。
+    client.call("/api/settings")
+      .then((s) => setNotifyVolume(s && s.notify_volume))
+      .catch(() => { /* 读不到就用兜底音量 */ });
 
     client.connect().catch(() => {});
     return () => offs.forEach((off) => off && off());
@@ -2500,7 +2632,13 @@ function AppInner({ client }) {
    *    不重拉界面就还显示着我们以为写进去的那个（标签在说谎）。
    */
   async function reloadSettings() {
-    try { setSettings(await client.call("/api/settings")); setSettingsErr(""); }
+    try {
+      const s = await client.call("/api/settings");
+      setSettings(s);
+      setSettingsErr("");
+      //:音量跟着这份走 —— 恢复默认 / 导入设置包也会改它，不只那一格。
+      if (s && s.notify_volume != null) setNotifyVolume(s.notify_volume);
+    }
     // 失败必须说出原因：原来这里只 `setSettings(null)`，而界面把 null
     //   渲染成「读取中…」—— 一次失败就变成永远转圈，用户与日志都看不到
     //   到底哪一步错了（2026-11-03 真机：导入设置后设置页永久 loading）。
@@ -2712,7 +2850,7 @@ function AppInner({ client }) {
   // 菜单开着时：点外面 / 按 Esc / 滚外面，关掉。
   //   [!] 三个都要 —— 少一个就会留一个关不掉的浮层（而它盖在内容上面）。
   //   "滚"只算菜单外面：模型那一层可能很长，菜单自己滚时关掉它
-  //     就等于"列表显示不完又没法滚"（用户报的现场）。
+  //     就等于"列表显示不完又没法滚"（现场）。
   useEffect(() => {
     if (!ctxMenu) return undefined;
     const close = () => setCtxMenu(null);
@@ -3008,7 +3146,12 @@ function AppInner({ client }) {
   <div className={"shell" + (resizing || termResizing ? " resizing" : "")
                   + (sideCollapsed ? " side-collapsed" : "")
                   + (railCollapsed ? " rail-collapsed" : "")
-                  + (termOpen ? " term-open" : "")}
+                  + (termOpen ? " term-open" : "")
+                  + (privacy ? " privacy-hidden" : "")}
+       //:隐私模式：真壳不画、不响应、不进 a11y 树 —— 但不卸载
+       //:  （草稿 / 滚动 / 流式 / 正在跑的任务都还在）。
+       inert={privacy || undefined}
+       aria-hidden={privacy || undefined}
        style={{ "--side-w": sideW + "px", "--term-w": termW + "px" }}>
     {ctxMenu && (
       <div className="ctx-menu" ref={ctxRef} style={{ left: ctxMenu.x, top: ctxMenu.y }}
@@ -3165,7 +3308,7 @@ function AppInner({ client }) {
           ))}
         </section>
       ) : null}
-      <section className="side-section tasks"
+      <section className="side-section tasks" ref={tasksRef}
                onContextMenu={(e) => {
                  // 左栏空白处右键，只有一项「批量操作」。
                  //   行上那个右键必须先排掉 —— 行有自己的 `openCtx`，
@@ -3244,6 +3387,15 @@ function AppInner({ client }) {
                       pinned={pinned} openGroupCtx={openGroupCtx} />
         )}
       </section>
+      {/* 「点击加载更多」放在滚动区外面、页脚上面 —— 只有"滚到底 +
+          确实还有更早的"这一刻才出现，往回滚就消失；它不是列表的一行，
+          不跟着内容滚。 */}
+      {threadTotal != null && listAtBottom
+       && visibleThreads(threads).length < threadTotal ? (
+        <button className="thread-more" onClick={loadMoreThreads}>
+          {t("点击加载更多")}
+        </button>
+      ) : null}
       {/* 「工作区」不再单独成栏 —— 它的位置被上面那棵树接手：
           同一个信息（这些对话分别落在哪个目录）现在长在分组上，
           而不是另开一栏让人自己对。
@@ -3522,12 +3674,18 @@ function AppInner({ client }) {
                       ? <Avatar slot={chatHost.avatar} name={chatHost.name}
                                 size={30} title={chatHost.name} />
                       : null);
+                  //:一轮结束时收成的那一条（展开是分段视图）。
+                  if (m.role === "activity_group") {
+                    return <ActivityGroup key={m.id} data={m}
+                                          open={openAct === m.id}
+                                          onToggle={() => setOpenAct(openAct === m.id ? "" : m.id)} />;
+                  }
                   //:重试期间步骤流整块藏起来（出现红色横幅时步骤流直接消失，
                   //:恢复后再出来，而不是一直在思考中）。`live` 那一块的状态原样留着，
                   //:   红条一清它就自己回来。
                   return m.role === "activity"
                     ? (m.live && llmRetry ? null
-                      : <ActivityBlock key={m.id} data={m} onCancel={stopTurn}
+                      : <ActivityBlock key={m.id} data={m}
                                        open={openAct === m.id}
                                        onToggle={() => setOpenAct(openAct === m.id ? "" : m.id)} />)
                     : <Message key={m.id} data={m} star={star} logo={LOGO}
@@ -3571,7 +3729,7 @@ function AppInner({ client }) {
                 正在跑的那一屏 —— 切到别的对话后它不该跟过来。 */}
             {/* 「回到底部」—— 只在用户自己往上翻时出现（不再贴底）。
                 用户往上翻时不要被强行拽回底部；这一颗是他自己回去的路。
-                用户 2026-12-08：换成 `bg-down.svg` 那颗图标、悬浮在输入框顶上，
+                换成 `bg-down.svg` 那颗图标、悬浮在输入框顶上，
                 显隐用渐隐（常挂载 + `show` 类），不再"闪现开关"。
                 隐藏时 `aria-hidden` + `tabIndex=-1`，键盘不会停在看不见的按钮上。 */}
             <button type="button"
@@ -3646,7 +3804,8 @@ function AppInner({ client }) {
     {/* 右缘那条竖排栏 = `.shell` 的最后一列。 */}
     <Rail open={drawer} onToggle={setDrawer} onCollapse={toggleRail}
           terminalOpen={termOpen} onTerminal={() => setTermOpen((v) => !v)}
-          traceEnabled={!!(status && status.trace_enabled)} />
+          traceEnabled={!!(status && status.trace_enabled)}
+          privacy={privacy} onPrivacy={() => setPrivacy((v) => !v)} />
     {approval && (approval.kind === "ask_user"
       ? <AskUser data={approval} answer={answer} />
       : <Approval data={approval} answer={answer} />)}{btw && <BtwPanel data={btw} close={() => setBtw(null)} />}{settingsOpen && <Settings settings={settings} settingsError={settingsErr} onReload={reloadSettings} close={() => setSettingsOpen(false)} connected={connected} client={client} notify={notify} onReplayOnboarding={replayOnboarding} />}{toasts.length ? (
@@ -3727,6 +3886,8 @@ function AppInner({ client }) {
       </div>
     )}
   </div>
+  {privacy ? <PrivacyScreen client={client} status={status} logo={LOGO}
+                            onUnmask={() => setPrivacy(false)} /> : null}
   <Drawer panel={drawer} onClose={() => setDrawer("")} client={client}
           jump={jump} onJumped={() => setJump(null)}
           onOpenStar={(storageId, messageId) => {
@@ -3797,6 +3958,7 @@ function Message({ data, star, logo, avatar, client, group, onWithdraw }) {
   //:   而不是把"成没成"留给用户去别处粘一下试试。
   const [copyNote, setCopyNote] = useState("");
   // 动作条（复制 + 时间戳 + 改动文件）只挂在"明确的对用户回复"上，不在步骤流框里。
+  //   「复制」对用户自己发的消息也给（同一段文字、同一套失败回话）。
   //   重试不做。
   //   位置：气泡与动作条要包进一个竖排容器 —— 如果它们是 `article` 的直接子项，
   //      而 `article` 是 `display:flex`，`复制` 成了第 3 个 flex 子项，飘到了气泡右边。
@@ -3926,7 +4088,7 @@ function Message({ data, star, logo, avatar, client, group, onWithdraw }) {
             <Star size={13} fill={star.on ? "currentColor" : "none"} />
           </button>
         ) : null}
-        {isReply && data.content ? (
+        {(isReply || data.role === "user") && data.content ? (
           // 走 `copyText`（三条路按序试）+ 如实回话。
           //   失败那条要给出另一条路 —— 右键菜单是壳侧原生的
           //   （`main.cjs` 的 `role:"copy"`），它不经过渲染进程，一定可用。
@@ -3986,7 +4148,7 @@ function tailName(path) {
  *
  * `last_at` 是后端给的文本（`"2026-11-30T12:34:56"`，本地时间）。
  *   此前这里写成 `Number(last_at)` —— 对文本恒为 `NaN`、`|| 0` 后全是 0，
- *   比较器等于恒 0：非活跃对话一直落回名册插入序（用户报的「滑到最后」）。
+ *   比较器等于恒 0：非活跃对话一直落回名册插入序（「滑到最后」）。
  *   `Date.parse` 才认这个形状；认不出给 0（排最后，不猜）。
  */
 function threadAt(v) {
@@ -4083,8 +4245,12 @@ function ThreadTree({ threads, viewing, openThread, openCtx, unread, queued, bat
 
   const rowOf = (th) => (
     <button key={th.storage_id}
+            //:点亮两支：正在看某一段时亮那一段；没在看历史时亮"当前"那一段。
+            //:  点当前那条不进历史态（见 `openThread`），所以第二支是常态。
             className={"thread-row"
-                       + (viewing && viewing.storage_id === th.storage_id ? " on" : "")
+                       + ((viewing
+                            ? viewing.storage_id === th.storage_id
+                            : !!th.is_current) ? " on" : "")
                        + (batch && batch.sel[th.storage_id] ? " picked" : "")}
             // 批量态下"勾没勾上"用整行高亮 + 左侧色条表示（不塞勾选框）——
             //   `.thread-row` 是纵向 flex（标题行 / 排队状态各占一行），
@@ -4155,6 +4321,119 @@ function ThreadTree({ threads, viewing, openThread, openCtx, unread, queued, bat
           </div>
         );
       })}
+    </div>
+  );
+}
+//:隐私页 —— 全屏的固定演示页（右栏那枚眼睛进入）。
+//:
+//:它不是一张静态复刻：任务树、气泡、输入区都复用真组件，只有外壳这几行
+//:按同一套 class 描。这样 README 截图里看到的就是产品本身，不会过几个月
+//:变成一张假图。
+//:
+//:真壳不卸载（草稿 / 滚动 / 流式 / 正在跑的任务都不丢），只是
+//:`visibility:hidden` + `inert`；本页只渲染 `demo.js` 里的固定数据。
+function PrivacyScreen({ client, status, logo, onUnmask }) {
+  //:演示内容按界面语言取：中文用中文那份，其余一并英文（README 是双语两份）。
+  const d = DEMO[lang() === "zh" ? "zh" : "en"];
+  //:顶栏读数走和真界面同一个格式化器（一处定义，别在演示页另拼一句）。
+  const readout = readoutText({ pct: 18, threshold_pct: 85, window: 1000000,
+                                window_source: "config", threshold_tokens: 850000,
+                                messages: 2, factor: 1 });
+  //:演示产物只认一个 id；别的交回真 client（本页用不到）。
+  const demoClient = useMemo(() => ({
+    ...client,
+    artifactUrl: async (id) => (id === DEMO_ARTIFACT.id ? demoPelican : client.artifactUrl(id)),
+  }), [client]);
+  //:键盘只能落在眼睛上 —— 演示页里每个按钮按了也什么都不该发生。
+  const rootRef = useRef(null);
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return undefined;
+    const keep = (e) => {
+      const eye = root.querySelector(".privacy-eye");
+      if (!eye) return;
+      if (e.target !== eye && !eye.contains(e.target)) eye.focus();
+    };
+    root.addEventListener("focusin", keep);
+    return () => root.removeEventListener("focusin", keep);
+  }, []);
+  return (
+    <div className="privacy-screen" ref={rootRef}>
+      <div className="shell">
+        <aside className="sidebar">
+          <div className="brand"><img src={logo} /><b>Crannia</b>
+            <button className="side-toggle" title={t("收起侧边栏")}><PanelLeftClose size={17} /></button>
+          </div>
+          <nav>
+            {NAV.map(([key, label, Icon, badge, ico]) => (
+              <button key={key} className={"nav" + (key === "chat" ? " active" : "")}>
+                <Icon size={ico || 18} /><span>{t(label)}</span>
+                {badge ? <small>{t(badge)}</small> : null}
+              </button>
+            ))}
+          </nav>
+          <section className="side-chats">
+            <h3 className="side-chats-title">{t("群聊")}</h3>
+            {d.groups.map((g) => (
+              <button className="side-chat" key={g.id}>
+                <GroupsIcon size={14} /><span className="side-chat-name">{g.name}</span>
+              </button>
+            ))}
+          </section>
+          <section className="side-section tasks">
+            <h3><span className="h3-left">{t("任务")}</span></h3>
+            <ThreadTree threads={d.threads} viewing={null}
+                        openThread={() => {}} openCtx={() => {}}
+                        unread={{}} queued={{}} batch={null} pinned={DEMO_PINNED}
+                        openGroupCtx={() => {}} />
+          </section>
+          <footer>
+            <span className="app-ver" title={status?.version ? `Crannia v${status.version}` : ""}>
+              {status?.version ? `v${status.version}` : "—"}
+            </span>
+            <button className="settings-link"><SettingsIcon size={14} />{t("设置")}</button>
+          </footer>
+        </aside>
+        <main className="main">
+          <header>
+            <div className="header-left"><strong>{t("当前任务")}</strong></div>
+            <div className="header-right">
+              <button className={"ctx-readout" + (readout.cls ? " " + readout.cls : "")}
+                      title={readout.title}>{readout.text}</button>
+              <span className="online"><i />{t("就绪")}</span>
+              <em>{DEMO_MODEL}</em>
+              <button className="round"><SettingsIcon size={17} /></button>
+            </div>
+          </header>
+          {/* 与真界面同一个容器链：`.main > .chat-main > (.conversation + .composer-dock)`。
+              少一层 `.chat-main` 或换成旧类名（`.bottom-composer`），底部
+              就会和真界面长得不一样（宽度上限 / 上边框 / 那句 AI 提示都会丢）。 */}
+          <div className="chat-main">
+            <section className="conversation">
+              {d.messages.map((m) => (
+                <Message key={m.id} data={m} star={null} logo={logo} avatar={null}
+                         client={demoClient} group={null} onWithdraw={() => {}} />
+              ))}
+            </section>
+            <div className="composer-dock">
+              <Composer client={demoClient} onSend={() => {}} busy={false}
+                        mode="auto" onMode={() => {}} effort={3} onEffort={() => {}}
+                        connected running onStart={() => {}} waiting={false}
+                        takeover={null} onTakeover={() => {}} hideMode={false}
+                        retry={null} onCancel={() => {}} onDismissError={() => {}}
+                        compacting={false} compactFailed={false} compactNothing={false}
+                        compactSince={0} onDismissCompact={() => {}}
+                        compactDone={false} compactNotice={null} compactMessage=""
+                        apiReady onGoEndpoint={() => {}} mentions={null}
+                        demoText={d.draft} />
+              <p className="ai-note">{t("内容由AI生成，请核实重要信息")}</p>
+            </div>
+          </div>
+        </main>
+        <Rail open="" onToggle={() => {}} onCollapse={() => {}}
+              terminalOpen={false} onTerminal={() => {}}
+              traceEnabled={false} privacy onPrivacy={onUnmask} />
+      </div>
     </div>
   );
 }
@@ -4273,7 +4552,7 @@ function Settings({ settings, settingsError, onReload, close, connected, client,
   //: 跟随系统时，系统换主题（或壳改 `themeSource`）会让这条 media query 变 ——
   //:   面板里那六个色块要跟着解析到新的一档。
   //:   修前只有 App 那一层重绘：应用变深了、设置页的色块还显示浅色那一套
-  //:   （用户 2026-12-08 报的 bug 的一半）。
+  //:   （那个 bug 的一半）。
   useEffect(() => {
     if (themeMode !== "system") return undefined;
     const mql = typeof matchMedia === "function"
@@ -4434,6 +4713,11 @@ function Settings({ settings, settingsError, onReload, close, connected, client,
     try {
       const r = await client.call("/api/settings", jsonRequest("POST", body));
       notify((r && r.message) || okMsg || t("已保存。"));
+      //:音量那格当场生效并试听一次 —— 改大改小自己听得到；0 = 静音，不出声。
+      if (body && "notify_volume" in body) {
+        setNotifyVolume(body.notify_volume);
+        playNotifyPing();
+      }
       await onReload();
       // 界面语言改了就整页重载：模块级的词表（`NAV` / `POOLS` /
       //    设置表）在 import 时就定下来了，不重载的话「设置页写着英文、
@@ -4793,7 +5077,7 @@ function Settings({ settings, settingsError, onReload, close, connected, client,
    *  `prefers-color-scheme` 跟着 `nativeTheme.themeSource` 走 ——
    *  上一档是「浅色」时它被钉在 light，先解析的话「跟随系统」会被算成 light
    *  （系统明明是深色），然后壳才改成 system，而没有人再解析一次。
-   *  用户 2026-12-08 报的 bug 就是这个。
+   *  这个 bug 的成因就是上面那条顺序。
    */
   function themeModePick(mode) {
     setThemeMode(mode);
@@ -4867,7 +5151,7 @@ function Settings({ settings, settingsError, onReload, close, connected, client,
           <div className="theme-mode">
             <span>{t("主题")}</span>
             {/*: 三颗按钮（太阳 / 月亮 / 电脑），不要下拉 —— 只有三个值，
-                下拉要点两下才看得到全部候选；按钮一眼全见（用户 2026-12-08）。 */}
+                下拉要点两下才看得到全部候选；按钮一眼全见。 */}
             <div className="theme-modes" role="group" aria-label={t("主题")}>
               {THEME_MODES.map((m) => {
                 const Icon = THEME_MODE_ICONS[m.key];

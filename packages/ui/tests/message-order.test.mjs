@@ -9,7 +9,8 @@
 //      不许被吞（按文本 + 10 秒窗口判）。
 
 import assert from "node:assert/strict";
-import { activityAnchorIndex, classifyReply, replyAnchorIndex, trimHistory }
+import { activityAnchorIndex, activityFromSaved, classifyReply, foldTurnActivity,
+  historyView, replyAnchorIndex, trimHistory }
   from "../src/message-order.js";
 
 let pass = 0;
@@ -105,6 +106,40 @@ const ACT = (id) => ({ id, role: "activity" });
                              A("a2")]) === 3);
   check("空列表 -> 0", activityAnchorIndex([]) === 0);
   check("null 不炸", activityAnchorIndex(null) === 0);
+  check("★ 自言自语（mid_speech）是已摆好位置的一条 -> 新块接在它后面",
+        activityAnchorIndex([U("u1"), { id: "s1", role: "assistant",
+                                        kind: "mid_speech", content: "x" }]) === 2);
+}
+
+// ── ④ 一轮结束：分段步骤收成一条（展开仍是分段）────────────────
+{
+  const ACTV = (id, extra = {}) => ({ id, role: "activity", live: false,
+                                      done: true, startedAt: 1000, endedAt: 2000,
+                                      lines: [{ kind: "step", category: "command" }],
+                                      ...extra });
+  const SP = (id, text) => ({ id, role: "assistant", kind: "mid_speech",
+                              content: text, ts: 2 });
+
+  const one = foldTurnActivity([U("u1"), ACTV("a1"), SP("s1", "hi"), ACTV("a2")]);
+  check("two phases + one speech -> one group",
+        one.length === 2 && one[1].role === "activity_group");
+  check("segments keep the live order",
+        JSON.stringify((one[1].segments || []).map((s) => s.kind))
+        === JSON.stringify(["activity", "speech", "activity"]));
+  check("final reply stays outside the group",
+        foldTurnActivity([U("u1"), ACTV("a1"), SP("s1", "hi"), A("r1", "answer")])
+          .map((m) => m.role).join(",") === "user,activity_group,assistant");
+  check("single phase without speech is not folded",
+        foldTurnActivity([U("u1"), ACTV("a1")]).length === 2);
+  check("failed phase is not folded",
+        foldTurnActivity([U("u1"), ACTV("a1", { failed: true }), SP("s1", "hi"), ACTV("a2")])
+          .some((m) => m.role === "activity_group") === false);
+  check("still-live phase is not folded",
+        foldTurnActivity([U("u1"), ACTV("a1"), SP("s1", "hi"), ACTV("a2", { live: true })])
+          .some((m) => m.role === "activity_group") === false);
+  check("fold is idempotent",
+        foldTurnActivity(foldTurnActivity([U("u1"), ACTV("a1"), SP("s1", "hi"), ACTV("a2")]))
+          .filter((m) => m.role === "activity_group").length === 1);
 }
 
 // ── ③ 渲染列表的内存守卫（`trimHistory`）────────────────────────
@@ -133,6 +168,110 @@ const ACT = (id) => ({ id, role: "activity" });
   //:limit 非法时落回默认值，不炸。
   check("limit 非法 -> 落回默认", Array.isArray(trimHistory(big, 0)));
   check("null 不炸", trimHistory(null, 10).length === 0);
+}
+
+// ── ⑤ 库里的步骤流记录 -> 聊天区 ─────────────────────────────
+{
+  const LINE = { id: "c1", kind: "step", text: "运行命令", name: "run_command",
+                 category: "command", ok: true, ms: 1000 };
+  const rec = {
+    v: 1, startedAt: 1000, endedAt: 5000,
+    segments: [
+      { kind: "activity", id: "a1", startedAt: 1000, endedAt: 2000, lines: [LINE] },
+      { kind: "speech", id: "s1", text: "我说一句", ts: 2 },
+      { kind: "activity", id: "a2", startedAt: 3000, endedAt: 5000,
+        lines: [{ ...LINE, id: "c2", name: "write_file", category: "file" }] },
+    ],
+  };
+
+  const g = activityFromSaved(rec, 7);
+  check("多段 -> 一条折叠块", g && g.role === "activity_group", JSON.stringify(g));
+  check("段数照原样", g && g.segments.length === 3, JSON.stringify(g && g.segments));
+  check("起止时间来自记录", g && g.startedAt === 1000 && g.endedAt === 5000);
+
+  const one = activityFromSaved({
+    v: 1, startedAt: 1000, endedAt: 2000,
+    segments: [rec.segments[0]],
+  }, 7);
+  check("只有一段步骤 -> 单块（与实时同一形状）",
+        one && one.role === "activity" && one.lines.length === 1, JSON.stringify(one));
+
+  const bad = activityFromSaved({
+    v: 1, segments: [rec.segments[1]],
+  }, 7);
+  check("只有说话、没有步骤 -> null（不长空框）", bad === null, JSON.stringify(bad));
+
+  check("没有记录 -> null", activityFromSaved(null, 7) === null);
+  check("坏记录 -> null", activityFromSaved({ segments: "x" }, 7) === null);
+
+  const cancelled = activityFromSaved({
+    v: 1, startedAt: 1000, endedAt: 2000, cancelled: true,
+    segments: rec.segments,
+  }, 7);
+  check("被打断 -> 红色折叠块（不拼成绿色的已完成）",
+        cancelled && cancelled.role === "activity_group" && cancelled.cancelled === true,
+        JSON.stringify(cancelled));
+  check("被打断也保留分段与中途说明（不再把 speech 压没）",
+        cancelled && cancelled.segments.length === 3
+        && cancelled.segments.some((s) => s.kind === "speech"),
+        JSON.stringify(cancelled && cancelled.segments));
+
+  // speech 被截断 -> incomplete，historyView 不藏原始消息
+  const trunc = activityFromSaved({
+    v: 1, startedAt: 1000, endedAt: 2000,
+    segments: [
+      rec.segments[0],
+      { kind: "speech", id: "s9", text: "很长的一段", truncated: true },
+      rec.segments[2],
+    ],
+  }, 7);
+  check("有截断的 speech -> incomplete", trunc && trunc.incomplete === true,
+        JSON.stringify(trunc));
+  const truncRows = [
+    { id: 1, role: "user", content: "问", activity: {
+      v: 1, startedAt: 1000, endedAt: 2000,
+      segments: [
+        rec.segments[0],
+        { kind: "speech", id: "s9", text: "很长的一段", truncated: true },
+        rec.segments[2],
+      ],
+    } },
+    { id: 2, role: "assistant", content: "全文在这儿", tool_calls: [{ id: "c1" }] },
+    { id: 3, role: "assistant", content: "答完了" },
+  ];
+  const tv = historyView(truncRows, (m) => m);
+  check("摘要不完整 -> 原始 tool-call 消息不被藏掉（宁重复不丢）",
+        tv.length === 4 && tv[2].content === "全文在这儿", JSON.stringify(tv));
+
+  // historyView：有记录的那一轮，中途说的话不再单独成气泡。
+  const rows = [
+    { id: 1, role: "user", content: "问", activity: rec },
+    { id: 2, role: "assistant", content: "我先看看。", tool_calls: [{ id: "c1" }] },
+    { id: 3, role: "assistant", content: "答完了" },
+  ];
+  const view = historyView(rows, (m) => ({ ...m, mapped: true }));
+  check("有记录 -> [问, 折叠块, 答]",
+        view.length === 3 && view[0].role === "user"
+        && view[1].role === "activity_group"
+        && view[2].content === "答完了",
+        JSON.stringify(view.map((m) => m.role)));
+  check("映射函数真的用在每一条库行上（插进去的块除外）",
+        view.filter((m) => m.role !== "activity_group").every((m) => m.mapped === true),
+        JSON.stringify(view.map((m) => m.mapped)));
+
+  // 老对话没有记录：中途气泡照旧，一个都不许藏。
+  const oldRows = rows.map((m) => ({ ...m, activity: undefined }));
+  const oldView = historyView(oldRows, (m) => m);
+  check("没有记录 -> 中途气泡保持现状",
+        oldView.length === 3 && oldView[1].content === "我先看看。",
+        JSON.stringify(oldView.map((m) => m.role)));
+
+  // 有字段但记录坏掉：与没有一样，气泡不许丢。
+  const broken = [{ id: 1, role: "user", content: "问", activity: { segments: [] } },
+                  { id: 2, role: "assistant", content: "我先看看。", tool_calls: [] },
+                  { id: 3, role: "assistant", content: "答", tool_calls: [{ id: "x" }] }];
+  const bv = historyView(broken, (m) => m);
+  check("记录不可用 -> 不藏任何一条", bv.length === 3, JSON.stringify(bv.length));
 }
 
 console.log(`${pass} passed` + (failed.length ? `, ${failed.length} failed` : ""));

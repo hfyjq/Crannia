@@ -291,8 +291,9 @@ def test_cancel_during_a_tool_brakes_both_paths_identically():
 
     这一条比上面那条多两件：
       · 本批里后面的 `tool_call` 要补空结果（悬空，上游 400）
-      · 记一笔留给下一轮（`note_tool_interrupt`）—— 而这一轮不当场说话
-        （返回空串；用户按的是"停"，此刻多说一句是插嘴）
+      · 记一笔留给下一轮（`note_tool_interrupt`）
+    这一轮对用户说一句回执（`CANCEL_REPLY`）—— 不写进 `messages`，
+    模型下一轮由 `note_tool_interrupt` 在用户消息前面看到说明。
     """
     script = [{"tool_calls": [
         _tool_call("cancel_probe_tool", {"a": 1}, "call_1"),
@@ -301,7 +302,9 @@ def test_cancel_during_a_tool_brakes_both_paths_identically():
     got = {}
     for name, run in _BOTH:
         content, messages, calls, events = run(script)
-        assert content == "", f"{name}: 工具被打断那一支**不该对用户说话**，实得 {content!r}"
+        assert content == CANCEL_REPLY, f"{name}: 工具被打断那一支要回回执，实得 {content!r}"
+        assert not any(m.get("content") == CANCEL_REPLY for m in messages), (
+            f"{name}: 回执不许写进历史（下一轮由 note_tool_interrupt 交代）")
         assert calls == [{"a": 1}], (
             f"{name}: 只有第一个该跑（它自己置的中断），实得 {calls}")
         assert not _dangling(messages), (

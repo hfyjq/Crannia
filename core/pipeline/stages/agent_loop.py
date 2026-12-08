@@ -17,9 +17,9 @@ from core.agent_loop import (
     # 判断"这是不是一个待审批载荷"只有一个入口
     # （`_parse_approval_payload`：绝不退回子串检查）。
     _parse_approval_payload,
-    # 「用户打断」那句回执的唯一文案常量 —— 本轮是不是被打断收尾的，
+    # 「用户打断」那句回执的唯一判据 —— 本轮是不是被打断收尾的，
     # 判据只能是它（前端拿它决定"这句不进对话/下一句到达时撤掉"）。
-    CANCEL_REPLY,
+    is_cancel_reply,
 )
 # 消息 `content` 的纯文本视图（全仓唯一转换点）。
 from core.image_input import content_text
@@ -30,6 +30,9 @@ from core.events import (
     make_emitter,
 )
 from core import tool_outcome as _tool_outcome
+# 显示用的步骤流记录 —— 重开旧对话时界面靠它把同一轮画回来。
+# 它只记事件，不进 `messages`，也不参与请求（上 wire 前被剥掉）。
+from core.turn_activity import TurnActivity
 from core.session_key import session_key_of_ctx
 from core.session_date import date_change_note
 from core.pipeline.stage import Stage, StageContext, register_stage
@@ -184,6 +187,12 @@ class AgentLoopStage(Stage):
         #    情况必须走退路回执，而不是对着一条过期消息硬补。
         # 只替换既有消息的内容，长度不变，下面的 `_msg_count_before`
         #    仍然成立（它是"本轮新增"的界线）。
+        # 显示用的步骤流记录在这里起手：审批重放那一轮的事件也算这一轮
+        #    的一部分（实时那边就是一个块里的步骤），所以包在最外层。
+        _activity_rec = TurnActivity()
+        _activity_emit = _activity_rec.wrap(
+            make_emitter(ctx.events, session_key_of_ctx(ctx)))
+
         replay = getattr(ctx, "approval_replay", None)
         if replay:
             ctx.approval_replay = {}
@@ -222,7 +231,7 @@ class AgentLoopStage(Stage):
                         raw_args=replay.get("arguments") or "",
                         session_id=ctx.session_id,
                         max_chars=tool_result_max_chars,
-                        _emit=make_emitter(ctx.events, session_key_of_ctx(ctx)),
+                        _emit=_activity_emit,
                     )
             except Exception as _rp_exc:  # noqa: BLE001
                 print(f"[approval] replay failed (falling back to old receipt): "
@@ -306,7 +315,7 @@ class AgentLoopStage(Stage):
                 _origin=_origin_of_ctx(ctx),
                 # 与同步路径同一个出口：事件（含流式预览）从这里出去，所以
                 # `agent_loop_stream` 仍然不知道事件总线的存在。
-                _emit=make_emitter(ctx.events, session_key_of_ctx(ctx)),
+                _emit=_activity_emit,
                 thinking=spec.thinking,      # 与同步路径相同
                 #: 命令/技能声明的工具白名单（None = 不限制）。与同步路径同义。
                 _tool_allowlist=ctx.tool_allowlist,
@@ -343,7 +352,7 @@ class AgentLoopStage(Stage):
                 _origin=_origin_of_ctx(ctx),
                 # 把 (bus, session) 绑成一个回调 —— `agent_loop` 因此不需要
                 # 知道事件总线的存在。
-                _emit=make_emitter(ctx.events, session_key_of_ctx(ctx)),
+                _emit=_activity_emit,
                 # 思考模式只在这条路上给 —— 它是会话冻结档的一部分
                 # （会进缓存键；见 `providers/base.py::chat`）。
                 # 另外两处 `agent_loop` 调用（计划分步 · 收尾摘要）
@@ -373,14 +382,23 @@ class AgentLoopStage(Stage):
             print("[final_output] take failed: %s: %s"
                   % (type(exc).__name__, exc))
 
+        # 这一轮的步骤流记录（显示用）。拿不到就是 None —— 重开时按
+        #    老对话处理，不画步骤流。记录失败只打一行，不许弄挂这一轮。
+        try:
+            ctx.metadata["turn_activity"] = _activity_rec.payload()
+        except Exception as exc:                                # noqa: BLE001
+            print("[activity] payload failed (history will not show the step flow): "
+                  "%s: %s" % (type(exc).__name__, exc))
+            ctx.metadata["turn_activity"] = None
+
         # 这一轮是不是"用户打断"收尾的？（两条路共用这一处判据）
         #
         #   为什么要有这一格：那句话是框架的渲染，不是模型说的话
         #   （它不进 `messages`、不落库 —— 见 `CANCEL_REPLY` 上面那段）。
         #   前端要据此做两件事：给它一个回执身份 · 用户发下一句时撤掉它。
-        #   判据是常量本身（全仓唯一文案），不是"回复为空"也不是
+        #   判据是文案常量本身，不是"回复为空"也不是
         #      "用户按过停"—— 后者与"这一轮真的被打断"之间有竞态。
-        if response == CANCEL_REPLY:
+        if is_cancel_reply(response):
             ctx.metadata["cancelled"] = True
 
         # 上游错误不是正文。流式路径用进程内标记

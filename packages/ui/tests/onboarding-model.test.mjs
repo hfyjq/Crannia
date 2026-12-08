@@ -164,9 +164,9 @@ const nDing = channelNotice("dingtalk_channel");
 check("钉钉也是同一条群聊提示（不是验证状态）",
       nDing && nDing.body === NOTICE_BODY, JSON.stringify(nDing));
 const nTel = channelNotice("telegram_channel");
-check("Telegram 也是同一条群聊提示（用户 2026-10-25 要求）",
+check("Telegram 也是同一条群聊提示",
       nTel && nTel.body === NOTICE_BODY, JSON.stringify(nTel));
-// QQ 与那三条同一句（用户 2026-11-13 要求「飞书他们同款的群聊警告」）。
+// QQ 与那三条同一句（同款群聊警告）。
 const nQq = channelNotice("qq_bot_channel");
 check("QQ 也是同一条群聊提示",
       nQq && nQq.body === NOTICE_BODY, JSON.stringify(nQq));
@@ -176,7 +176,7 @@ check("四条通道共用同一个 notice kind（文案只有一处）",
       JSON.stringify([nFeishu.body, nDing.body, nTel && nTel.body, nQq && nQq.body]));
 check("每个有提示的通道都带标题/继续/取消",
       [nFeishu, nDing, nTel, nQq].every((n) => n && n.title && n.ok && n.cancel));
-// Telegram也带群聊提示（用户要求四条通道口径一致）
+// Telegram也带群聊提示（四条通道口径一致）
 check("没有提示的通道不弹", channelNotice("wechat_channel") === null
       && channelNotice("cli_channel") === null);
 check("认不出的 id 也不弹", channelNotice("nope_channel") === null);

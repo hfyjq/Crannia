@@ -40,7 +40,7 @@ from core.i18n import t as tr
 # （`tests/test_identity_prompt.py` 钉着"那条轴不许回来"）。
 from core.plan import (deny_message as plan_deny_message,
                        is_allowed_in_plan_mode, plan_mode_active)
-from core.activity import arg_hint, describe_tool, sub_hint
+from core.activity import arg_hint, describe_tool, sub_hint, tool_category
 from core.cancellation import clear as clear_cancel
 from core.cancellation import is_cancelled
 from core.cancellation import note_tool_interrupt
@@ -1913,6 +1913,7 @@ def replay_pending_call(messages: list, *, call_id: str, tool_name: str,
               turn=turn, activity=describe_tool(tool_name, tool_args),
               arg_hint=arg_hint(tool_args),
               sub_hint=sub_hint(tool_name, tool_args),
+              category=tool_category(tool_name),
               backgroundable=_bg_flag(tool_name, tool_args))
 
     _denied = False
@@ -2770,7 +2771,18 @@ _CANCEL_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="llm-cancel"
 _CANCEL_POLL_S = 0.2
 
 #: 用户面文案。不进历史 —— 判据：那是一句渲染，不是一条消息。
-CANCEL_REPLY = "已打断，需要 crannia 怎么做？"
+CANCEL_REPLY = "已打断，请告诉Crannia应该怎么做"
+
+
+def is_cancel_reply(text: str) -> bool:
+    """一句回复是不是"用户打断"的那句回执。
+
+    判据是常量本身（不是"回复为空"、也不是"用户按过停"——后者与
+    "这一轮真的被打断"之间有竞态）。双语都认：`tr()` 在轮内是稳定的，
+    但值可能已经是译文。
+    """
+    value = str(text or "")
+    return value == CANCEL_REPLY or value == tr(CANCEL_REPLY)
 
 #: 上游把输出截断时给的 `finish_reason`。
 #:
@@ -4041,7 +4053,7 @@ def agent_loop(
             # 消费即清除：这一轮到此为止，标志没有留下的理由。
             # （调度器在轮末还会再清一次 —— 覆盖"设得太晚、没被读到"的情况。）
             _consume_cancel(session_id)
-            content = tr("已打断，请告诉Crannia应该怎么做")
+            content = tr(CANCEL_REPLY)
             messages.append({"role": "assistant", "content": content})
             return (content, messages, session_chunks, tokens_used)
 
@@ -4322,7 +4334,7 @@ def agent_loop(
             #    `turn.start` 已经发过了，而 `turn.end` 是 durable
             #    —— 漏发就是盘上永久缺一条（理由见 `_end_turn` 的 docstring）。
             _end_turn(_turn_no, _t_turn, _tool_count)
-            return (CANCEL_REPLY, messages, session_chunks, tokens_used)
+            return (tr(CANCEL_REPLY), messages, session_chunks, tokens_used)
 
         # 上游直接产出的媒体收进本轮产物。
         #   与工具产物同一个桶（`_artifacts`），挂载点只有一个
@@ -4587,7 +4599,7 @@ def agent_loop(
             if is_cancelled(session_id):
                 _consume_cancel(session_id)
                 _fill_skipped_tool_calls(messages, tool_calls[_tc_idx:])
-                content = tr("已打断，请告诉Crannia应该怎么做")
+                content = tr(CANCEL_REPLY)
                 messages.append({"role": "assistant", "content": content})
                 _attach_artifacts(messages, _artifacts)
                 # 这一轮已经开始过（turn.start 发过了），收尾事件必须发。
@@ -4642,6 +4654,7 @@ def agent_loop(
                       activity=describe_tool(tool_name, tool_args),
                       arg_hint=arg_hint(tool_args),
                       sub_hint=sub_hint(tool_name, tool_args),
+                      category=tool_category(tool_name),
                       backgroundable=_bg_flag(tool_name, tool_args))
 
             tool_result_content: str
@@ -5132,10 +5145,9 @@ def agent_loop(
             #   `interrupted: true` 的回执，这个检查点马上命中。
             #   所以不需要为工具再开线程；长命令是唯一会让人等的那种工具。
             #
-            # 这一支不对用户说话（与"思考中被打断"那一支不同）：
-            #   要向用户交代的是"下次发消息时在消息前插入"，记一笔，
-            #   由 `pre_process` 在下一轮兑现。理由：此刻多说一句，
-            #   用户正在做的事（发下一条消息）就被插了一嘴。
+            # 这一支只说一句给用户看的回执（与其它中断出口同一句），
+            #   但不写进 `messages` —— 模型下一轮由 `note_tool_interrupt`
+            #   在用户消息前面看到说明（那句才是给模型的）。
             if is_cancelled(session_id):
                 _consume_cancel(session_id)
                 # 补位：本批里没跑的 `tool_call` 必须有 `role:tool` 结果，
@@ -5143,9 +5155,7 @@ def agent_loop(
                 _fill_skipped_tool_calls(messages, tool_calls[_tc_idx + 1:])
                 note_tool_interrupt(session_id)
                 _end_turn(_turn_no, _t_turn, _tool_count)
-                # 返回空串：不是"没做完"，是这一轮到此为止 ——
-                #   前端自己那条「已打断」回执会告诉用户按生效了。
-                return ("", messages, session_chunks, tokens_used)
+                return (tr(CANCEL_REPLY), messages, session_chunks, tokens_used)
 
             # Cross-zone snapshot
             # 走纯文本视图 —— 块列表没有 `.startswith`（会 AttributeError，
@@ -5509,7 +5519,7 @@ async def agent_loop_stream(
         # 刹车 1：用户中断（检查点在每次迭代开头，与 sync 同位置）
         if is_cancelled(session_id):
             _consume_cancel(session_id)
-            content = tr("已打断，请告诉Crannia应该怎么做")
+            content = tr(CANCEL_REPLY)
             messages.append({"role": "assistant", "content": content})
             _attach_artifacts(messages, _artifacts)
             # 这一轮没有发过 `turn.start`（闸在它上面），刻意不发 `turn.end`
@@ -5735,7 +5745,7 @@ async def agent_loop_stream(
             if is_cancelled(session_id):
                 _consume_cancel(session_id)
                 _end_turn(_turn_no, _t_turn, _tool_count)
-                yield (CANCEL_REPLY, messages, session_chunks, tokens_used)
+                yield (tr(CANCEL_REPLY), messages, session_chunks, tokens_used)
                 return
 
             if chunk.error:
@@ -5952,7 +5962,7 @@ async def agent_loop_stream(
                 if is_cancelled(session_id):
                     _consume_cancel(session_id)
                     _fill_skipped_tool_calls(messages, tool_calls_list[_tc_idx:])
-                    content = tr("已打断，请告诉Crannia应该怎么做")
+                    content = tr(CANCEL_REPLY)
                     messages.append({"role": "assistant", "content": content})
                     # 这一轮已经开始过（`turn.start` 发过了），收尾事件必须发
                     _end_turn(_turn_no, _t_turn, _tool_count)
@@ -6001,6 +6011,7 @@ async def agent_loop_stream(
                           activity=describe_tool(tool_name, tool_args),
                           arg_hint=arg_hint(tool_args),
                           sub_hint=sub_hint(tool_name, tool_args),
+                          category=tool_category(tool_name),
                           backgroundable=_bg_flag(tool_name, tool_args))
 
                 _denied = False   # 同 sync：拒绝 / 名字不存在时审计行必须闭嘴
@@ -6341,9 +6352,8 @@ async def agent_loop_stream(
                     _fill_skipped_tool_calls(messages, tool_calls_list[_tc_idx + 1:])
                     note_tool_interrupt(session_id)
                     _end_turn(_turn_no, _t_turn, _tool_count)
-                    # 与 sync 逐字同义：这一支不对用户说话
-                    #    （那句留给下一轮的用户消息前面）。
-                    yield ("", messages, session_chunks, tokens_used)
+                    # 与 sync 逐字同义：只给用户一句回执，不写进 `messages`。
+                    yield (tr(CANCEL_REPLY), messages, session_chunks, tokens_used)
                     return
 
             # 与 sync 逐字同一条总量闸（锁步）

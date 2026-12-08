@@ -1271,6 +1271,17 @@ PROCESS_SHARED: Tuple[ProcessState, ...] = (
         "★ **一把模块内可重入锁（`_LOCK`）** —— 读与写都在锁内（`_read_table`）",
         "★ 模型能力差异表的 (mtime, 内容) 缓存，按绝对路径键。"
         "进程级只读缓存；`reset_cache()` 给测试用，运行期不清"),
+    ProcessState(
+        "_JOBS", "core/winjob.py::_JOBS",
+        "★ **一把模块内锁（`_LOCK`）** —— `attach` / `kill` / `detach` 都在锁内"
+        "增删；键是 pid，不按会话键",
+        "Windows Job Object 句柄表（一条前台命令一格）。⚠️ **`/clear` 不清它** —— "
+        "它跟着正在跑的进程走：`purge` 杀命令时 `_kill_tree` 自己 pop 掉那一格，"
+        "进程正常结束时 `detach` 关句柄。它是进程级的短期表，不是会话级状态"),
+    ProcessState(
+        "_warned", "core/winjob.py::_warned",
+        "首次降级时置一次（`global`）；无锁（重复置还是 True）",
+        "无害（一个模块级「喊过了」旗，与 `language_bad_setting_noted` 同形）"),
 )
 
 

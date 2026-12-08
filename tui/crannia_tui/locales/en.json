@@ -111,7 +111,6 @@
   "core.version 没有输出": "core.version produced no output",
   "crannia (版本未知)": "crannia (unknown version)",
   "目录不存在": "Directory does not exist",
-  "、": ", ",
   "(未填模型)": "(no model)",
   "「%s」撞名了，用 id 指定：%s": "“%s” is ambiguous — use an id: %s",
   "没有「%s」。现有：%s": "No “%s”. Available: %s",

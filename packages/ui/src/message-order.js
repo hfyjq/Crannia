@@ -68,6 +68,10 @@ export function activityAnchorIndex(msgs) {
   while (at > 0) {
     const m = list[at - 1];
     if (!m || m.role !== "assistant" || m.rowId) break;
+    //:`mid_speech`（模型中途说的话）是已经摆好位置的一条 —— 它不是
+    //:  "这一轮还没落库的回复"，新步骤流要接在它后面，不是插到它前面。
+    //:  这个记号只活在实时这一侧；重载后的历史消息都有 `rowId`。
+    if (m.kind === "mid_speech") break;
     at -= 1;
   }
   for (let k = list.length - 1; k >= 0; k -= 1) {
@@ -77,6 +81,123 @@ export function activityAnchorIndex(msgs) {
     }
   }
   return at;
+}
+
+const _isAct = (m) => !!m && m.role === "activity";
+const _isSpeech = (m) => !!m && m.role === "assistant" && m.kind === "mid_speech";
+
+/** 一轮结束：把这一轮的分段步骤收成一条（展开仍是分段视图）。
+ *
+ *  形状：`activity` 段与「自言自语」（`kind:"mid_speech"`）交替。
+ *  末尾/后面可能已经有一条最终回复（POST 与 SSE 两条通道，回复可能先到）
+ *  —— 只找"最后一段连续的活动/自言自语"，收掉它，别的位置一个字不动。
+ *  只有一段且没有自言自语时不折（单块本来就够读）。
+ *  失败 / 打断的那一轮不折（红色条与「已打断」要留在原地）。
+ */
+export function foldTurnActivity(msgs) {
+  const list = Array.isArray(msgs) ? msgs : [];
+  let end = list.length;
+  while (end > 0 && !_isAct(list[end - 1]) && !_isSpeech(list[end - 1])) end -= 1;
+  if (end === 0) return list;
+  let start = end;
+  while (start > 0 && (_isAct(list[start - 1]) || _isSpeech(list[start - 1]))) start -= 1;
+  const run = list.slice(start, end);
+  if (run.length < 2) return list;
+  const acts = run.filter(_isAct);
+  if (acts.some((a) => a.live || a.failed || a.cancelled)) return list;
+  const segments = run.map((m) => (_isAct(m)
+    ? { kind: "activity", id: m.id, lines: m.lines || [],
+        startedAt: m.startedAt, endedAt: m.endedAt }
+    : { kind: "speech", id: m.id, text: m.content || "", ts: m.ts }));
+  const first = run[0];
+  const last = run[run.length - 1];
+  const group = {
+    id: "grp" + Math.random(),
+    role: "activity_group",
+    segments,
+    startedAt: first.startedAt || (first.ts ? first.ts * 1000 : Date.now()),
+    endedAt: last.endedAt || (last.ts ? last.ts * 1000 : Date.now()),
+    done: true,
+  };
+  return list.slice(0, start).concat([group], list.slice(end));
+}
+
+/** 库里的步骤流记录 → 聊天区那一条（`activity` 或 `activity_group`）。
+ *
+ *  记录由后端在轮末写下（`core/turn_activity.py`），挂在那一轮的用户
+ *  消息行上。形状与实时那边 `foldTurnActivity` 产出的一样，所以
+ *  `ActivityBlock` / `ActivityGroup` 两个渲染器都不用改。
+ *
+ *  返回 `null` = 这一轮没有记录（老对话 / 审批重放那一轮 / 纯问答）——
+ *  界面保持原样，一个字节都不动。
+ */
+export function activityFromSaved(record, anchorId) {
+  if (!record || typeof record !== "object") return null;
+  const segs = Array.isArray(record.segments) ? record.segments : [];
+  const acts = segs.filter((s) => s && s.kind === "activity"
+                                 && (s.lines || []).length);
+  if (!acts.length) return null;
+  const startedAt = Number(record.startedAt) || Number(acts[0].startedAt) || 0;
+  const endedAt = Number(record.endedAt) || startedAt;
+  const usable = segs.filter((s) => s && (s.kind === "speech"
+    || (s.kind === "activity" && (s.lines || []).length)));
+  //: 记录里的 speech 有上限（`TurnActivity._SPEECH_CAP`）。被截断的那些
+  //:   段不足以还原原话 —— 把 `incomplete` 交出去，`historyView` 据此
+  //:   保留原始消息，宁可重复也不丢。
+  const incomplete = usable.some((s) => s.kind === "speech" && s.truncated);
+  if (record.cancelled) {
+    //:被打断那一轮实时是个红色的块 —— 重开也照这个形状画，
+    //:  不把分段拼成一个绿色的「已完成」；分段（含中途说明）照原样保留，
+    //:  单块会把 speech 压没（历史里那几句就再也看不到了）。
+    return {
+      id: "sg" + anchorId, role: "activity_group", done: true,
+      cancelled: true, incomplete,
+      startedAt, endedAt, segments: usable,
+    };
+  }
+  if (acts.length === 1 && usable.length === 1) {
+    const s = acts[0];
+    return {
+      id: "sa" + anchorId, role: "activity", done: true, incomplete,
+      lines: s.lines || [],
+      startedAt: Number(s.startedAt) || startedAt,
+      endedAt: Number(s.endedAt) || endedAt,
+    };
+  }
+  return {
+    id: "sg" + anchorId, role: "activity_group", done: true, incomplete,
+    startedAt, endedAt, segments: usable,
+  };
+}
+
+/** 库里那一页消息 → 聊天区的显示列表（带步骤流）。
+ *
+ *  两件事一起做：
+ *  ① 用户消息行上带着步骤流记录时，在它后面插回那条折叠块；
+ *  ② 这一轮已经有记录覆盖时，模型中途说的话不再单独成一条「回复」
+ *    （它已经在折叠块里，展开可见）。没有记录的老对话照旧 ——
+ *    那些话就是它们唯一的存在形式，不许藏。
+ *
+ *  `mapRow` 由调用方给（`App.jsx` 的 `histRow`）—— 这个模块不碰渲染。
+ */
+export function historyView(rows, mapRow) {
+  const out = [];
+  let covered = false;
+  for (const m of (Array.isArray(rows) ? rows : [])) {
+    if (!m) continue;
+    if (m.role === "user") {
+      out.push(mapRow(m));
+      const act = activityFromSaved(m.activity, m.id);
+      //: 摘要不完整（有 speech 被截断）时不藏原消息 —— 那份才是全文。
+      covered = !!act && !act.incomplete;
+      if (act) out.push(act);
+      continue;
+    }
+    if (covered && m.role === "assistant"
+        && Array.isArray(m.tool_calls) && m.tool_calls.length) continue;
+    out.push(mapRow(m));
+  }
+  return out;
 }
 
 /** 同一个窗口内算"同一句话"（秒）。只按文本会吞掉"连着两轮都回了同一句话"。 */

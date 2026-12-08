@@ -33,7 +33,9 @@ import { t } from "./i18n.js";
 //    改一处就会让设置页那句话当场变成假话，而没有任何东西会红。
 
 /** 左栏「任务」一次向 `/api/threads` 要多少条（页长，不是上限 —— 见下）。 */
-export const THREAD_LIST_LIMIT = 30;
+//: 一页取多少条；滑到列表底部出现「点击加载更多」（一次再加这么多）。
+//: 30 太少，改成 50。
+export const THREAD_LIST_LIMIT = 50;
 
 /** 归档超过这么多段就提醒一次清理。
  *
@@ -69,7 +71,7 @@ export const ROWS = [
   //:   chip 改的是「当前这一段」（`/api/mode` / `/effort`；`/effort` 不落盘），
   //:而「以后新会话用什么」只有这一个家。删掉它们等于删掉这个功能本身。
   //:「工作模式」放在工作设置的第一行 —— 它决定的是 agent 怎么干活，
-  //:   与「对话设置」里那些观感开关不是一类（2026-11-20 用户反馈：在第二页不显眼）。
+  //:   与「对话设置」里那些观感开关不是一类（在第二页不显眼）。
   { id: "mode_default", section: "work", kind: "choice", key: "default_mode",
     from: "modes", label: "工作模式",
     note: "更改默认模式", extra: true },
@@ -95,9 +97,6 @@ export const ROWS = [
     label: "级联动态", note: "自动捕获目标文件夹的更新，回传文件至工作区" },
   { id: "cascade_notify", section: "work", kind: "toggle", key: "cascade_notify",
     needs: "cascade_enabled", label: "启用通知", note: "有文件回传至工作区时发出通知" },
-  // 「通知音量」暂时不做—— 原来这里是个 `notdone` 占位，
-  //    摆着一个永远点不动的开关只是在提醒"这里有洞"。声音通道真做了再加回来。
-  //    条目本身仍在待办里，这里只是不显示。
   { id: "cascade_auto", section: "work", kind: "toggle", key: "cascade_auto_start",
     needs: "cascade_enabled", label: "自启动监听", note: "启动框架时自动启动监听器" },
   // 监听器列表。
@@ -126,6 +125,12 @@ export const ROWS = [
   //   默认关：防休眠是"改机器行为"的那一类，不该替用户默认打开。
   { id: "keep_awake", section: "work", kind: "toggle", key: "keep_awake",
     label: "保持运行", note: "Crannia 运行期间保持电脑不休眠" },
+  // 「通知音量」—— 任务完成 / 有待回答的系统通知那一声（0 = 静音）。
+  //   它不是「级联动态」那个通知开关：那个管文件监听要不要报，这个只管音量。
+  //   改完当场生效并试听一次（`Settings.save` 那一支）。
+  { id: "notify_volume", section: "work", kind: "number", key: "notify_volume",
+    min: 0, max: 100, unit: "%",
+    label: "通知音量", note: "控制 Crannia 完成任务时的通知音量大小" },
 
   // ── 对话设置 ──────────────────────────────────────────────────────
   { id: "stream", section: "chat", kind: "toggle", key: "stream_output",

@@ -93,6 +93,11 @@ async function main() {
     const r = await m.serveWebDocument(new Request("crannia-app://app/index.html"), root);
     return [r.status === 200, r.status];
   });
+  await safe("serve_mp3_mime", async () => {
+    const r = await m.serveWebDocument(new Request("crannia-app://app/notify-ping.mp3"), root);
+    const type = r.headers.get("content-type") || "";
+    return [r.status === 200 && type.includes("audio/mpeg"), type];
+  });
   await safe("serve_missing_404", async () => {
     const r = await m.serveWebDocument(new Request("crannia-app://app/nope.js"), root);
     return [r.status === 404, r.status];
@@ -301,6 +306,8 @@ def _fixture():
     (root / "index.html").write_text(
         "<!doctype html><html><body><div id=\"root\">ROOT-MARKER</div></body></html>",
         encoding="utf-8")
+    #: 通知音效的靶子 —— MIME 表里有它，`<audio>` 才肯放。
+    (root / "notify-ping.mp3").write_bytes(b"ID3\x04\x00\x00\x00\x00\x00\x00")
     evil = base / "root-evil"
     evil.mkdir()
     (evil / "secret.txt").write_text("SECRET-MARKER", encoding="utf-8")
@@ -309,7 +316,7 @@ def _fixture():
 
 #: 夹具真的在跑（不是"零条检查也算通过"）。
 _MUST_BE_PRESENT = (
-    "serve_root_200", "serve_escape_403", "fwd_200", "fwd_bad_origin_403",
+    "serve_root_200", "serve_mp3_mime", "serve_escape_403", "fwd_200", "fwd_bad_origin_403",
     "fwd_bad_origin_no_upstream", "fwd_null_origin_ok", "fwd_post_body",
     "fwd_injected_fetch", "fwd_stream_not_buffered", "withheld_11", "stripped_req_4",
 )

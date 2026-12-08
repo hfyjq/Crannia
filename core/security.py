@@ -45,8 +45,8 @@ class WorkspacePerm(IntFlag):
 
 #: 系统目录的默认规避清单 —— 现在是空的。
 #:
-#: 判据（用户 2026-11-30 拍板）：新机不预置任何规避目录；修系统 / 清磁盘
-#: 被默认表挡住是用户反馈的原问题。生产里这张表本来也会被
+#: 判据：新机不预置任何规避目录；修系统 / 清磁盘
+#: 被默认表挡住是原问题。生产里这张表本来也会被
 #: `WorkspaceManager.load_from_settings` 整张替换（见 `forbidden_dirs` 的
 #: setter），所以这里清空之后，构造期与运行期是同一个答案。
 #:
@@ -123,7 +123,7 @@ DEFAULT_FRAMEWORK_READABLE_DIRS: list[str] = ["data/workdata"]
 #: 路径子串规避 —— 现在是空的。
 #:
 #: 这些是用户看不见的第二张表（`System32` / `SysWOW64` / `WinSxS` /
-#: `Windows Defender` / `Microsoft SDKs`）。用户 2026-11-30 拍板一起放开：
+#: `Windows Defender` / `Microsoft SDKs`）。这两类一起放开：
 #: 修系统 / 清磁盘是真实使用场景，而这里只放开了读——写仍然必须落在
 #: 工作区，命令仍然逐条过审批。
 _FORBIDDEN_SUBSTRINGS: list[str] = []

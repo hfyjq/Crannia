@@ -1,0 +1,17 @@
+Update notes - regular update (2026/12/09) v1.2.2
+
+Experience:
+1. Added a notification sound.
+
+Fixes:
+1. Fixed an issue where interruptions were not immediate.
+
+UI:
+1. Adjusted parts of the visual design.
+
+Performance & features:
+1. Added a privacy button to the right sidebar.
+2. Sent messages now have a copy button.
+3. Further improved the built-in terminal.
+4. Improved the step-flow display.
+5. Added "search with browser" to the right-click menu for selected text.

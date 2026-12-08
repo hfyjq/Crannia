@@ -56,7 +56,7 @@ EVT_TASK_START = "task.start"     # 收到一条用户消息，一轮开始
 EVT_TASK_END = "task.end"         # 一轮结束（含最终回复）
 #: 一条会话线程刚被打开 / 新建（名册里多了一条）。
 #: 前端靠它把「新建任务」的那一条立刻摆进左栏 —— 只靠 `task.end` 的话，
-#: 跑的过程中这一段整条失踪（2026-11-20 用户反馈）。
+#: 跑的过程中这一段整条失踪（实际出现过）。
 EVT_THREAD_OPENED = "thread.opened"
 EVT_STEP_START = "step.start"     # 计划执行的某一步开始
 EVT_STEP_END = "step.end"         # 某一步结束
