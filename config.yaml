@@ -3,9 +3,9 @@
 #
 # 改这个文件之后要重启框架才生效（它只在启动时读一次）。
 channel:
-  # 没指定通道时用哪一个。可选 feishu_channel / wechat_channel /
-  # telegram_channel / dingtalk_channel / cli_channel。
-  default: feishu_channel
+  # 出厂值不给任何一家厂商：首启引导会问一次，选完由
+  # `/api/channel/set-default` 写回这里。`cli_channel` = 还没有 IM 通道。
+  default: cli_channel
   dingtalk:
     app_key: ${DINGTALK_APP_KEY}
     app_secret: ${DINGTALK_APP_SECRET}
@@ -26,7 +26,6 @@ channel:
 chunking:
   max_chars: 1500
 memory:
-  # 上下文用到窗口的这个比例时开始压缩（0.85 = 85%）。
   compression:
     keep_recent_turns: 3
     token_threshold: 0.85
@@ -36,28 +35,38 @@ memory:
   short_term:
     max_history: 100
   storage_path: ./data/memory
-
-# 当前激活的模型。切换模型只改这三行，或者去桌面端的模型配置页。
+# 旧版有三个键已无消费者：long_term.chroma_path / semantic.db_path /
+# short_term.max_messages。副本里若还留着，启动时会打一行提示（不静默忽略）。
 model:
   api_key: ${DEEPSEEK_API_KEY}
   base_url: https://api.deepseek.com/v1
-  # 上下文窗口。不写这一行也可以：框架会按「声明 > 实测 > 查表 > 兜底」四层解析。
+  # ── 上下文窗口 ────────────────────────────────────────────────
+  # 这个模型在 API 上真正的上下文上限。压缩阈值 = 窗口 × 0.85，
+  # 填小了会让压缩过早触发。默认 1048576 是 DeepSeek 的上限。
   context_window: 1048576
-  model_name: deepseek-v4-flash
+  # 输出上限不在这里配：按模型能力自动定（查表，查不到兜底 8192）。
+  model_name: deepseek-flash
   provider: deepseek
-  # 关掉图片输入写：supports_vision: false
-  # 打开音频输入写：supports_audio: true
-  # 两个都是逐模型的，且必须是裸 true/false（带引号会被当成写错）。
+  # ── 这个模型能不能收图片 / 音频 ──────────────────────────────
   #
-  # 客户端限流：**不能删掉这一格**。框架按「字典非空」判断要不要建限流器，
-  # 删掉它等于让限流器按默认值重新生效。写 0 = 关闭。
+  # supports_vision：默认开（这一行注释着 = 开）。贴图会照常发给模型。
+  #   换纯文本模型时写 supports_vision: false —— 图片不会发出去，
+  #   但那一轮的正文里会多一句说明，模型知道"这里本来有图"。
+  # supports_audio：默认关。能收音频的聊天模型是少数，发错了最可能是上游 400。
+  #   换支持音频的模型时写 supports_audio: true；不打开也不会静默消失，
+  #   正文里会多一句说明。
+  #
+  # 两条都是逐模型的，值必须是真布尔：写 "true"（带引号）会被当成设置写错并出声。
+  # ── 客户端限流：不支持 ────────────────────────────────────────
+  # 两个键都写 0。不要删掉这一段 —— 删掉之后构造函数会用默认值把限流器
+  # 重新建起来。需要限流请依赖服务端返回的 429，而不是本地估算。
   rate_limit:
     rpm: 0
     tpm: 0
   request_timeout: 120
   temperature: 0.3
-
-# 备用模型。界面上切换时读这里的条目；不填也能用，只是没得选。
+# 下面这一节是旧版的模型条目，运行期不再读（现在在设置页的「端配置」里选模型）；
+# 里面的 context_window 是历史值，改它不会影响任何东西。
 models:
   anthropic:
     api_key: ${ANTHROPIC_API_KEY}
@@ -68,7 +77,7 @@ models:
     api_key: ${DEEPSEEK_API_KEY}
     base_url: https://api.deepseek.com/v1
     context_window: 65536
-    model_name: deepseek-v4-flash
+    model_name: deepseek-flash
     provider: deepseek
   deepseek-pro:
     api_key: ${DEEPSEEK_API_KEY}
@@ -113,10 +122,8 @@ models:
     model_name: qwen-max
     provider: qwen
 retrieval:
-  # 检索时回灌前几段（BM25 + 分词打分之后的 Top-K）。
   top_k: 3
 security:
-  # 框架自己的文件读写只允许落在这里；工作区之外一律走一次审批。
   allowed_directories:
   - ./workspace
   audit_log_path: ./logs/audit.log
@@ -125,11 +132,12 @@ security:
   - rm -rf
   - del /f
   - format
-  # 跨区：工作区之外的文件默认只读，写要走一次审批。
+  # ── v2: Cross-zone / work groups / cascade watcher ──
   cross_zone:
     enabled: true
     auto_approve: false
-    read_scope: auto
+    # `read_scope` 已移除：全仓没有代码读过它（同段另外三个键都接上了线）。
+    # 留着它会让人以为跨区读取有一个可调的边界。
     forbidden_directories:
     - C:/Windows
     - C:/Program Files
@@ -147,18 +155,21 @@ security:
 summarization:
   chunk_summary_max_chars: 200
   merge_batch_size: 3
-
-# 单个工具结果最多回灌多少字符。真正生效的是投入档里的那一格；
-# 这里设成同一个值只是免得启动时打一行「这个键不再生效」。
+# 已由设置页的投入档接管；这里保留同值只是免得每轮提示一次"这个键不再生效"。
 tool_result_max_chars: 50000
 
-# 自动更新。channel 是 "stable" | "beta"；两条 manifest 都是静态的 version.json，
-# 由 Release 流程写进 gh-pages 分支，与源码分支分开。
+# `agent:` 那一格已移除（连同 agent.mode）。它管的是"快速模式"的回复风格，
+# 那是用户口味而不是能力 —— 现在由对话风格那一段统一负责，不再单独开关。
+# 副本里若还留着这两个键，启动时会提示（不静默忽略）。
+
+# ── Auto-update ───────────────────────────────────────────────────────
+# 更新检查读的是两条静态 manifest（version.json）。
 update:
   enabled: true
-  channel: stable
-  manifest_urls:
-    stable: "https://hfyjq.github.io/Crannia/stable/version.json"
-    beta: "https://hfyjq.github.io/Crannia/beta/version.json"
+  channel: stable                           # "stable" | "beta"
+  # 清单地址不在这里写：默认值在 `core/updater.py::DEFAULT_MANIFEST_URLS`，
+  # 每渠道一组候选源（npm 主源 → GitHub Pages 备源）。
+  # 这里钉一条会把代码里的新默认值盖住，而这份文件装过一次就不再被覆盖。
   check_interval_hours: 24
-  auto_download: false
+  # 自动下载不需要单独的开关：查到新版本就下（与上面那个「自动更新」开关同一条），
+  # 下完在数据目录 `updates/pending.json` 留一个待安装标记，下次启动时装上。
