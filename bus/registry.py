@@ -1439,11 +1439,17 @@ def search_tools(query: str, limit: int = 5) -> dict:
     scored = _score_tools(terms)
 
     # 会话条件工具（`_SESSION_TOOLS`）
-    #   在这条会话拿不到时不许露出来。检索面扫的是全注册表，不设这道闸
-    #   就会造出「搜得到、调不动」——正是 `_SESSION_TOOLS` 那段注释里
-    #   ②那条假承诺，只不过载体从索引换成了 search_tools。
+    #   在这条会话拿不到时不许进 `tools`（那是"可执行"的名单）。
+    #   检索面扫的是全注册表，不设这道闸就会造出「搜得到、调不动」——
+    #   正是 `_SESSION_TOOLS` 那段注释里 ② 那条假承诺。
+    #
+    #   接管类是一个受控的例外：它们单独进 `gated` 那一格，带开启方式，
+    #   且不可被发现（`note_discovered` 第二道拒收）—— 于是模型知道了
+    #   "这条路存在、需要用户开接管"，而不会以为搜一下就能用。
     sid = _current_session_id()
     hidden = _hidden_session_tools(sid) | _gated_tools()
+    gated_rows = [row for row in scored
+                  if row[1] in hidden and row[1] in _TAKEOVER_TOOLS]
     if hidden:
         scored = [row for row in scored if row[1] not in hidden]
 
@@ -1462,6 +1468,13 @@ def search_tools(query: str, limit: int = 5) -> dict:
         "total": len(scored),
         "remaining": remaining,
     }
+    if gated_rows:
+        #: `tools` 那一格是"现在真能调"的名单；这些在另一边。
+        #: 不带分数、不占 top-5 —— 它们不是候选项，是给模型的一句告知。
+        result["gated"] = [
+            {"name": n, "summary": d[:140], "reason": TAKEOVER_GATED_REASON}
+            for _, n, d in gated_rows[:3]
+        ]
     hint = _external_search_hint(query, top)
     if hint:
         result["hint"] = hint
@@ -1746,6 +1759,46 @@ def register_workflow_tool() -> None:
 _SESSION_TOOLS: frozenset[str] = frozenset(
     {"ask_member", "run_workflow", "computer", "browser",
      "request_compaction"})
+
+#: 接管类工具 —— `_SESSION_TOOLS` 里"靠用户开接管才发"的那两个。
+#:   检索面拿它决定"哪些隐藏工具值得单独列出来"：其余成员缺的是群聊 /
+#:   档位 / 上下文压力，模型对它们做不了任何事，列出来只会造成"为什么
+#:   搜得到却调不动"的困惑。
+_TAKEOVER_TOOLS: frozenset[str] = frozenset({"computer", "browser"})
+
+#: 接管类工具的开启方式与开口判据。
+#:   一个来源，两个读者：检索结果的 `gated` 那一格，以及拒绝话术
+#:   （`core/agent_loop._SESSION_ONLY_REASONS`）。两处各写一份必然漂。
+TAKEOVER_GATED_REASON: str = (
+    "Takeover tools are not offered until the user switches this conversation "
+    "to full access and turns on takeover (`/takeover on`, or the desktop "
+    "button). Use run_command, file tools, or a dedicated skill first; ask the "
+    "user to enable takeover only when the task truly cannot be done another way."
+)
+
+
+def takeover_tools_note() -> str:
+    """给 `<tool_discovery>` 的那一段（名字由 `_TAKEOVER_TOOLS` 算出，不手抄）。
+
+    判据：模型要在没有搜索的时候也知道这条路存在 —— 用户卡住时
+    它未必会去搜。所以这段进每一条请求的 system prompt；代价是每条请求的
+    一小笔税，改措辞必须重量。
+    已经开着接管的会话也会看到它：措辞写的是"当它们不在本请求的工具里时"
+    这个条件句，两种情况都是真话。
+    """
+    names = sorted(n for n in _TAKEOVER_TOOLS if n in _registry["tools"])
+    if not names:
+        return ""
+    joined = " and ".join("`%s`" % n for n in names)
+    return (
+        "Some capabilities are gated by session state: %s act on the real "
+        "desktop or the user's real browser. When they are not among the tools "
+        "sent with this request, the user has not switched this conversation to "
+        "full access and enabled takeover (`/takeover on`, or the desktop "
+        "button). Prefer run_command, file tools, or a dedicated skill; ask the "
+        "user to enable takeover only when the task truly cannot be done "
+        "another way." % joined
+    )
 
 
 def register_group_tool() -> None:

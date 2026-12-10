@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from core import yaml_loader as _yaml
 
 from bus.registry import register_channel
 from channels.base import Channel
@@ -30,7 +31,7 @@ def load_channel(channel_dir: Path, config: dict | None = None, **deps: Any) -> 
         raise FileNotFoundError(f"Channel manifest not found: {manifest_path}")
 
     with open(manifest_path, "r", encoding="utf-8") as f:
-        manifest = yaml.safe_load(f)
+        manifest = _yaml.load(f)
 
     if manifest.get("kind") != "channel":
         raise ValueError(

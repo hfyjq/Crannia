@@ -58,12 +58,45 @@ def configure(lang: str | None, *, home: Path | None = None) -> None:
     *lang* 是 `core.i18n.current()` 的读数（或测试给的值）；认不出 / 空串 /
     `None` 都按源码语言处理（原文照常显示，不会出现裸键）。
     *home* 是 crannia 根：基表从 `home/locales/` 读。不传就只用补集。
+
+    ★ 语言码保留文件名的原样（`zh-TW`），不折成小写：`_files()` 拿它拼
+    文件名，而 Windows 文件系统大小写不敏感、Linux 敏感 —— 折小写会在
+    Linux 包上找不到 `zh-TW.json`（症状：繁中整片回落中文，且没有任何报错）。
+    大小写只用来比对，不用来拼路径。
     """
     global _lang, _home
-    _lang = str(lang or "").strip().lower() or SOURCE
     if home is not None:
         _home = Path(home)
+    raw = str(lang or "").strip().lower().replace("_", "-")
+    known = _stems()
+    hit = ""
+    if raw:
+        hit = known.get(raw) or known.get(raw.split("-")[0], "")
+    _lang = hit or SOURCE
     _packs.clear()
+
+
+def _dirs() -> list[Path]:
+    """基（crannia 根的 `locales/`）+ 补（本包 `locales/`），补集在前。"""
+    out: list[Path] = [_PACK_DIR]
+    if _home is not None:
+        out.append(Path(_home) / "locales")
+    return out
+
+
+def _stems() -> dict[str, str]:
+    """小写代码 → 目录里真实那个文件名（`zh-tw` → `zh-TW`）。"""
+    out: dict[str, str] = {}
+    for d in _dirs():
+        try:
+            for p in sorted(d.glob("*.json")):
+                if p.stem == "source" or p.stem.startswith("_"):
+                    continue
+                out.setdefault(p.stem.lower(), p.stem)
+        except OSError:
+            pass
+    out.setdefault(SOURCE, SOURCE)
+    return out
 
 
 def current() -> str:
@@ -78,14 +111,21 @@ def reload() -> None:
 
 
 def available() -> list[str]:
-    """真有补集的那几门（源码语言永远在）。"""
+    """真有包的那几门（源码语言永远在）。
+
+    基与补两份目录都算：一门语言可以只有基表（共用术语全在后面），
+    也可以只在补集里出现一条 —— 只要能查到，它就算可用。
+    """
     out = [SOURCE]
-    try:
-        for p in sorted(_PACK_DIR.glob("*.json")):
-            if p.stem not in out:
-                out.append(p.stem)
-    except OSError:
-        pass
+    for d in _dirs():
+        try:
+            for p in sorted(d.glob("*.json")):
+                if p.stem in ("source", SOURCE) or p.stem.startswith("_"):
+                    continue
+                if p.stem not in out:
+                    out.append(p.stem)
+        except OSError:
+            pass
     return out
 
 

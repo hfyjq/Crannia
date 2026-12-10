@@ -4,7 +4,7 @@ description: Parse Microsoft Office documents — Word (.docx), PowerPoint (.ppt
 metadata:
   kind: skill
   loader: manifest.yaml
-  tools: parse_docx, parse_pptx, parse_xlsx, extract_document_structure, create_document, add_block, add_slide, export_document, read_excel_data, write_excel_data, apply_formula, format_excel_range, create_excel_chart, create_excel_pivot, merge_excel_cells, copy_excel_range, get_document_text, copy_document, merge_documents, add_word_heading, add_word_paragraph, apply_table_of_contents, delete_paragraph, search_and_replace_text, insert_content_near_text, format_paragraph_text, format_word_table, set_table_cell_shading, apply_table_alternating_rows, highlight_table_header, merge_table_cells, set_table_cell_alignment, set_table_width, format_table_cell_text, set_table_cell_padding, add_footnote, convert_to_pdf, convert_from_pdf, mock_image, create_svg_slide, svgs_to_pptx, set_slide_design, get_design_context, set_excel_conditional_format, add_excel_data_validation, profile_excel_data, find_excel_value, sort_excel_range, filter_excel_data, remove_excel_duplicates, export_excel_to_csv, merge_excel_workbooks, recalculate_excel_formulas, plot_excel_data, set_excel_print_setup, set_excel_outline, set_word_page_setup, add_word_section, set_word_header_footer, set_ppt_background, crop_ppt_picture, add_ppt_audio, set_ppt_master_text_style, extract_pptx_identity, pptx_to_outline, add_word_caption, add_word_cross_reference, replace_manual_captions, insert_excel_cells, delete_excel_cells, manage_worksheet, add_table_cells, delete_table_cells, delete_worksheet
+  tools: parse_docx, parse_pptx, parse_xlsx, extract_document_structure, create_document, add_block, add_slide, convert_pdf, convert_document, read_excel_data, write_excel_data, apply_formula, excel_format, create_excel_chart, create_excel_pivot, excel_structure, get_document_text, copy_document, merge_documents, add_word_heading, add_word_paragraph, apply_table_of_contents, delete_paragraph, search_and_replace_text, insert_content_near_text, format_paragraph_text, word_table_format, add_footnote, mock_image, create_svg_slide, svgs_to_pptx, ppt_design, get_design_context, profile_excel_data, find_excel_value, sort_excel_range, filter_excel_data, remove_excel_duplicates, recalculate_excel_formulas, plot_excel_data, set_word_page_setup, add_word_section, set_word_header_footer, extract_pptx_identity, pptx_to_outline, word_captions, delete_excel_cells, add_table_cells, delete_table_cells, delete_worksheet
   mcp_note: >
     Directory name is office_parser (underscore) for Python import compatibility.
     SKILL.md name uses office-parser (hyphen) per agentskills.io standard.
@@ -57,9 +57,13 @@ images; whole-text documents go through `create_document(content=...)`. Max 20 b
 ### add_slide
 Append a slide to a PowerPoint presentation under construction.
 
-### export_document
-Rename the Word working file to its final name, or render an SVG-PPT session into a
-native .pptx.
+### convert_pdf
+Convert an Office file to PDF (`op=to_pdf`) or a PDF to Word / Excel (`op=from_pdf`).
+
+### convert_document
+Export a session to its final file (`op=export`: rename the Word working file, or render
+an SVG-PPT session into a native .pptx), export a sheet to CSV (`op=to_csv`), or merge
+workbooks (`op=merge`).
 
 ## Shared tools
 After parsing with any tool above, use these shared tools (from file-parser skill):

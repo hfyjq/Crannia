@@ -471,6 +471,22 @@ def test_it_is_registered_core_and_write_tier():
     print("  [ok] 常驻 + write 档 + 两处接线都在")
 
 
+def test_spec_pointer_is_a_real_absolute_path():
+    """安装版的 cwd 是数据根 —— 相对路径指不到 `SKILL_SPEC.md`。
+
+    提示里必须是运行时算出来的绝对路径，而且那个文件真的在（随包白名单
+    也得带上它，否则装出来的包照旧没有）。
+    """
+    from core import skill_factory as SF
+
+    assert SF._SPEC_PATH.is_absolute(), SF._SPEC_PATH
+    assert SF._SPEC_PATH.is_file(), SF._SPEC_PATH
+    assert "\\" not in SF._spec_path_text(), SF._spec_path_text()
+    assert SF._spec_path_text() in SF.CREATE_SKILL_SCHEMA["description"]
+    assert SF._spec_path_text() in SF._spec_read_hint()
+    print("  [ok] 规范提示指向一个真实存在的绝对路径")
+
+
 def test_activity_line_does_not_fall_back():
     from core.activity import describe_tool
 

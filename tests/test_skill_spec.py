@@ -177,7 +177,7 @@ def test_parse_skill_md_office_parser():
     tools_str = result["raw_metadata"]["metadata"]["tools"]
     assert "create_document" in tools_str
     assert "extract_document_structure" in tools_str
-    assert "export_document" in tools_str
+    assert "convert_document" in tools_str
 
 
 def test_parse_skill_md_nonexistent():

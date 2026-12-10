@@ -195,11 +195,12 @@ def test_substitution_of_project_dir():
 
 
 def test_user_prompt_submit():
+    why = "别写这个"
     with _Lab() as lab:
-        lab.global_hooks(_hooks("UserPromptSubmit", "echo 别写这个 >&2; exit 2"))
+        lab.global_hooks(_hooks("UserPromptSubmit", "echo %s >&2; exit 2" % why))
         r = H.user_prompt_submit("s", "帮我删库")
         check("UserPromptSubmit 可以拦", r["blocked"] is True, r)
-        check("理由来自 stderr", "别写这个" in r["reason"], r)
+        check("理由来自 stderr", why in r["reason"], r)
 
     payload = json.dumps({"hookSpecificOutput": {
         "hookEventName": "UserPromptSubmit",
@@ -249,10 +250,11 @@ def test_ask_becomes_pending_approval():
         那一步已经做完了）；
       · 载荷带得动重放需要的东西（`subject` + 改过的 `arguments`）。
     """
+    why = "这条命令要先确认"
     payload = json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "ask",
-        "permissionDecisionReason": "这条命令要先确认",
+        "permissionDecisionReason": why,
         "updatedInput": {"text": "改过的参数"},
     }})
     called = []
@@ -266,7 +268,7 @@ def test_ask_becomes_pending_approval():
                                 "cat >/dev/null; echo '%s'" % payload))
         r = H.pre_tool("s", "probe_tool", {"text": "原参数"})
         check("ask 不是拦下", r["blocked"] is False and r["ask"] is True, r)
-        check("理由带得出来", "确认" in r["reason"], r)
+        check("理由带得出来", why in r["reason"], r)
 
         from core import agent_loop as AL
         _result, content, eff = AL._dispatch_generic_tool(
@@ -282,7 +284,7 @@ def test_ask_becomes_pending_approval():
         check("★ 改过的参数随载荷走（重放要用它）",
               json.loads(data.get("arguments") or "{}") == {"text": "改过的参数"},
               data.get("arguments"))
-        check("正文里有人话理由", "确认" in str(data.get("body")), data.get("body"))
+        check("正文里有人话理由", why in str(data.get("body")), data.get("body"))
 
         # 子 agent 里不许挂起 —— 那一轮不存在，挂起 = 父子一起卡死。
         from core import subagent as SA
@@ -290,9 +292,13 @@ def test_ask_becomes_pending_approval():
             _r2, content2, _eff2 = AL._dispatch_generic_tool(
                 {"id": "call_2"}, handler, {"text": "原参数"}, {}, [],
                 "probe_tool", session_id="s")
+        from core import approval as AP
+        head2 = content2.split(AP.APPROVAL_HEAD, 1)
         check("★★ 子在循环里碰到 ask => 拒 + 给路线（不是挂起）",
               "pending_hook_ask_approval" not in content2
-              and "[审批结果] unavailable" in content2, content2[:120])
+              and len(head2) == 2
+              and head2[1].split("（", 1)[0].strip() == "unavailable",
+              content2[:120])
         check("★ 那一支同样没跑 handler", called == [], called)
 
 
@@ -300,9 +306,10 @@ def test_permission_request_can_answer_for_the_user():
     """`PermissionRequest`：弹窗之前问一次，`allow` / `deny` 都能答。"""
     allow = json.dumps({"hookSpecificOutput": {
         "hookEventName": "PermissionRequest", "permissionDecision": "allow"}})
+    deny_why = "这条不行"
     deny = json.dumps({"hookSpecificOutput": {
         "hookEventName": "PermissionRequest", "permissionDecision": "deny",
-        "permissionDecisionReason": "这条不行"}})
+        "permissionDecisionReason": deny_why}})
 
     with _Lab() as lab:
         lab.global_hooks(_hooks("PermissionRequest",
@@ -317,7 +324,7 @@ def test_permission_request_can_answer_for_the_user():
         r = H.permission_request("s", "probe_tool", {},
                                  kind="command", subject="ls")
         check("也可以 deny（带理由）",
-              r["deny"] is True and "不行" in r["reason"], r)
+              r["deny"] is True and deny_why in r["reason"], r)
 
     with _Lab() as lab:
         lab.global_hooks(_hooks("PermissionRequest", "exit 2"))
@@ -363,10 +370,14 @@ def test_hook_ask_settles_without_granting():
               granted == [], granted)
         check("挂起状态清空", pend == {}, pend)
 
+        from core import approval as AP
         c2 = _C()
         PP._settle_hook_ask("2", _pend(), c2)
+        _head2 = (c2.user_message or "").split(AP.APPROVAL_HEAD, 1)
         check("不同意 => 带 rejected 头",
-              "[审批结果] rejected" in (c2.user_message or ""), c2.user_message)
+              len(_head2) == 2
+              and _head2[1].split("（", 1)[0].strip() == "rejected",
+              c2.user_message)
         check("不同意 => 不重放（是 deny，不是 name/arguments）",
               "deny" in (c2.approval_replay or {})
               and "name" not in (c2.approval_replay or {}), c2.approval_replay)

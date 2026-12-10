@@ -60,15 +60,30 @@ FREE_TEXT_NOTE = (
 
 
 class AskUserError(ValueError):
-    """参数不合法。消息点得出是哪一条判据（模型照着改就能过）。"""
+    """参数不合法。消息点得出是哪一条判据（模型照着改就能过）。
+
+    `code` 是稳定的机器判据（测试与上层按它分流），不随文案改：
+    同一件事换一种说法，`code` 不变；判据变了，`code` 才变。
+
+    取值：`args_type` / `question_empty` / `question_too_long` /
+    `header_too_long` / `options_type` / `options_count` /
+    `multiselect_type` / `option_type` / `label_empty` /
+    `label_too_long` / `description_too_long` / `duplicate_label`。
+    """
+
+    def __init__(self, message: str, code: str = "invalid") -> None:
+        super().__init__(message)
+        self.code = code
 
 
-def _text(raw, limit: int, what: str, *, required: bool = False) -> str:
+def _text(raw, limit: int, what: str, *, required: bool = False,
+          code: str = "text") -> str:
     s = str(raw if raw is not None else "").strip()
     if required and not s:
-        raise AskUserError("%s不能空" % what)
+        raise AskUserError("%s不能空" % what, code + "_empty")
     if len(s) > limit:
-        raise AskUserError("%s太长（%d 字 > 上限 %d 字）" % (what, len(s), limit))
+        raise AskUserError("%s太长（%d 字 > 上限 %d 字）" % (what, len(s), limit),
+                           code + "_too_long")
     return s
 
 
@@ -79,39 +94,45 @@ def validate(args) -> dict:
     不合规，`AskUserError`（拒，不静默夹取）。
     """
     if not isinstance(args, dict):
-        raise AskUserError("参数要是对象（收到 %s）" % type(args).__name__)
+        raise AskUserError("参数要是对象（收到 %s）" % type(args).__name__,
+                           "args_type")
 
-    question = _text(args.get("question"), MAX_QUESTION, "问题", required=True)
-    header = _text(args.get("header"), MAX_HEADER, "标题（header）")
+    question = _text(args.get("question"), MAX_QUESTION, "问题", required=True,
+                     code="question")
+    header = _text(args.get("header"), MAX_HEADER, "标题（header）", code="header")
     raw_options = args.get("options")
     if not isinstance(raw_options, (list, tuple)):
-        raise AskUserError("options 要是数组（2–%d 项）" % MAX_OPTIONS)
+        raise AskUserError("options 要是数组（2–%d 项）" % MAX_OPTIONS,
+                           "options_type")
     if not (MIN_OPTIONS <= len(raw_options) <= MAX_OPTIONS):
         raise AskUserError("选项要给 %d–%d 个（收到 %d 个）"
-                           % (MIN_OPTIONS, MAX_OPTIONS, len(raw_options)))
+                           % (MIN_OPTIONS, MAX_OPTIONS, len(raw_options)),
+                           "options_count")
 
     multi = args.get("multiSelect", False)
     #: 只收真布尔（`"true"` / `1` / `yes` 都不算）。
     if not isinstance(multi, bool):
-        raise AskUserError("multiSelect 要是 true / false（收到 %r）" % (multi,))
+        raise AskUserError("multiSelect 要是 true / false（收到 %r）" % (multi,),
+                           "multiselect_type")
 
     options: list[dict] = []
     seen: set[str] = set()
     for i, raw in enumerate(raw_options):
         if not isinstance(raw, dict):
             raise AskUserError("第 %d 个选项不是对象（收到 %s）"
-                               % (i + 1, type(raw).__name__))
+                               % (i + 1, type(raw).__name__), "option_type")
         label = _text(raw.get("label"), MAX_LABEL, "第 %d 个选项的 label" % (i + 1),
-                      required=True)
+                      required=True, code="label")
         if label in seen:
             raise AskUserError("选项重复：%r（两个选项长得一样，用户分不出该点哪个）"
-                               % label)
+                               % label, "duplicate_label")
         seen.add(label)
         options.append({
             "key": str(i + 1),
             "label": label,
             "description": _text(raw.get("description"), MAX_DESCRIPTION,
-                                 "第 %d 个选项的 description" % (i + 1)),
+                                 "第 %d 个选项的 description" % (i + 1),
+                                 code="description"),
         })
 
     return {"question": question, "header": header, "options": options,

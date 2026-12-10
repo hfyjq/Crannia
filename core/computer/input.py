@@ -92,6 +92,19 @@ class InputError(RuntimeError):
         self.detail = detail
 
 
+def _x11():
+    """当前是 X11 后端就返回 `x11_input` 模块，否则 None。
+
+     分发放在每个公开注入函数的开头，而不是散在内部 —— 内部那些
+    （`_send` / `_legacy_*`）是 Windows 的 ctypes 实现，X11 根本不该走到那里。
+    """
+    from .backend import backend
+    if backend.name != "x11":
+        return None
+    from .backends import x11_input
+    return x11_input
+
+
 # 两条后端 / 两种输入方式
 #
 # （微信）：`SendInput` 的绝对坐标点击
@@ -273,6 +286,9 @@ def _abs_xy(x: int, y: int) -> tuple[int, int]:
 # 公开动作
 @win32.dpi_wrapped
 def move_to(x: int, y: int) -> None:
+    _x = _x11()
+    if _x is not None:
+        return _x.move_to(x, y)
     nx, ny = _abs_xy(int(x), int(y))
     _send([_mouse_event(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
                         nx, ny)])
@@ -295,11 +311,17 @@ def _button_flags(button: str) -> tuple[int, int, int]:
 
 def button_down(button: str) -> None:
     """只按下鼠标键，不松开。供脚本的 down/up 与多键拖用。"""
+    _x = _x11()
+    if _x is not None:
+        return _x.button_down(button)
     down, _up, data = _button_flags(button)
     _send([_mouse_event(down, data=data)])
 
 
 def button_up(button: str) -> None:
+    _x = _x11()
+    if _x is not None:
+        return _x.button_up(button)
     _down, up, data = _button_flags(button)
     _send([_mouse_event(up, data=data)])
 
@@ -338,6 +360,17 @@ def held_keys(combo: str, *, settle: float = KEY_SETTLE,
     tokens = parse_combo(combo)
     if not tokens:
         yield []
+        return
+    _x = _x11()
+    if _x is not None:
+        # X11：按下 → yield → 逆序松开（异常也走 finally）
+        _x.held_keys(combo, settle=settle)
+        try:
+            yield tokens
+        finally:
+            if release_settle > 0:
+                time.sleep(release_settle)
+            _x.release_keys(combo)
         return
     vks = [(_vk_of(t)) for t in tokens]
     for vk, ext in vks:
@@ -404,6 +437,10 @@ def click(x: int, y: int, *, button: str = "left", count: int = 1,
         raise InputError("pointer 只认 auto / sendinput / legacy（收到 %r）"
                          % (backend,))
     n = max(1, min(3, int(count or 1)))
+    _x = _x11()
+    if _x is not None:
+        # X11 没有 sendinput/legacy 之分，统一走 XTest；返回值说清走的是哪条。
+        return _x.click(x, y, button=button, count=n)
     if req == "legacy":
         _legacy_click(x, y, button=button, count=n)
         return "legacy"
@@ -426,6 +463,9 @@ def click(x: int, y: int, *, button: str = "left", count: int = 1,
 @win32.dpi_wrapped
 def scroll(x: int, y: int, *, vertical: int = 0, horizontal: int = 0) -> None:
     """在 (x, y) 滚动。正数 = 向下/向右（内部换算成 Windows 的负 wheel）。"""
+    _x = _x11()
+    if _x is not None:
+        return _x.scroll(x, y, vertical=vertical, horizontal=horizontal)
     move_to(x, y)
     events: list["INPUT"] = []
     steps = int(vertical or 0)
@@ -441,6 +481,9 @@ def scroll(x: int, y: int, *, vertical: int = 0, horizontal: int = 0) -> None:
 def drag(x1: int, y1: int, x2: int, y2: int, *, duration: float = 0.3,
          button: str = "left") -> None:
     """两点间拖拽。button 换成中键/右键就是 3D 软件的平移/旋转导航。"""
+    _x = _x11()
+    if _x is not None:
+        return _x.drag(x1, y1, x2, y2, duration=duration, button=button)
     down, up, data = _button_flags(button)
     move_to(x1, y1)
     _send([_mouse_event(down, data=data)])
@@ -462,6 +505,9 @@ def type_text(text: str) -> None:
     """
     if not text:
         return
+    _x = _x11()
+    if _x is not None:
+        return _x.type_text(text)
     events: list[INPUT] = []
     text = str(text)
     i = 0
@@ -567,6 +613,9 @@ def press_key(combo: str, *, backend: str = "auto") -> list[str]:
     tokens = parse_combo(combo)
     if not tokens:
         raise InputError("没有按键")
+    _x = _x11()
+    if _x is not None:
+        return _x.press_key(combo)
     req = str(backend or "auto").strip().lower()
     if req not in ("", "auto") + POINTER_BACKENDS:
         raise InputError("pointer 只认 auto / sendinput / legacy（收到 %r）"
@@ -910,6 +959,16 @@ def english_layout_guard(hwnd: int, active: bool):
 def paste_text(text: str, *, backend: str = "auto") -> None:
     """写剪贴板 + Ctrl+V（中文 / 输入法场景）。"""
     if not text:
+        return
+    _x = _x11()
+    if _x is not None:
+        # X11：剪贴板靠 xclip/xsel；没有就如实拒绝（不静默打一半）。
+        if not _x.set_clipboard(str(text)):
+            raise InputError(
+                "X11 下写剪贴板需要 xclip 或 xsel（装一个再试）；"
+                "否则中文只能用 keymap 重映射，本版未实现")
+        time.sleep(0.05)
+        press_key("ctrl+v", backend=backend)
         return
     _set_clipboard_text(str(text))
     time.sleep(0.05)                         # 给目标一点时间看到剪贴板变化

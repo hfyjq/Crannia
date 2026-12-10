@@ -19,10 +19,9 @@ import { useModalClose } from "./use-modal-close.js";
 // 判据全在 `endpoint-form.js`（纯函数，node 逐条断言）—— 这里只管画。
 //    所有上限由后端给（`GET /api/model-configs`），一个都不在这里写死。
 //
-// 「设为默认」不谎报当场生效：它落的是一条账，而正在跑的那个 provider
-//    在框架下一次启动时才换（`PipelineScheduler.initialize()` 里接的）。
-//    这一屏把这件事印在脸上（见下面那行 `.ep-note`）—— 用户按了没变
-//    而界面不说，就是界面在说谎。
+// 「设为默认」改的是"之后用哪条"：跟随默认的对话从头走一遍解析、
+//    下一轮就换；已经显式选过模型的对话按设计不变。
+//    这一屏把这件事印在脸上（见下面那行 `.ep-note`），并且成功时不弹提示。
 //
 // 卡片 logo：有厂商图标的卡片显示厂商图标；「其他」没有共同商标，用自绘字形。
 
@@ -209,11 +208,12 @@ export function Endpoint({ client, notify, connected }) {
     setProbe(null);
   }
 
-  async function act(path, body, okMsg) {
+  async function act(path, body, okMsg, opts = {}) {
     setBusy(true);
     try {
       const r = await client.call(path, jsonRequest("POST", body));
-      notify((r && r.message) || okMsg);
+      //:`quiet`：这一次动作成功时不出声（失败仍然出声 —— 静默失败比多一条横幅坏）。
+      if (!opts.quiet) notify((r && r.message) || okMsg);
       await load();
       return r;
     } catch (e) {
@@ -361,8 +361,8 @@ export function Endpoint({ client, notify, connected }) {
                   </div>
                   <div className="ep-row-acts">
                     {!row.is_default && (
-                      <button className="skill-btn" disabled={busy} title={t("新开的对话用它（框架重启后生效）")}
-                              onClick={() => act("/api/model-configs/default", { id: row.id }, t("已设为默认。"))}>
+                      <button className="skill-btn" disabled={busy} title={t("新对话自动启用")}
+                              onClick={() => act("/api/model-configs/default", { id: row.id }, "", { quiet: true })}>
                         <Star size={13} />{t("设为默认")}
                       </button>
                     )}
@@ -534,7 +534,7 @@ export function Endpoint({ client, notify, connected }) {
 
               <p className="ep-note">
                 {/* 整句一条 key：拆成几段拼会在英文里丢空格、也钉死了语序。 */}
-                {t("在选择条目并设置为默认后，新对话将启用此配置；正在运行的框架需要重启以更换")}
+                {t("在选择条目并设置为默认后，新对话将启用此配置")}
               </p>
             </div>
           </section>
@@ -547,7 +547,7 @@ export function Endpoint({ client, notify, connected }) {
       {confirmDel ? (
         <Confirm
           title={t("删除这条配置？")}
-          body={t("「{name}」会被删除，正在用它的对话下次框架重启后会回落到默认配置。", { name: confirmDel.name })}
+          body={t("「{name}」会被删除，正在使用此配置的对话将在下一轮自动回落默认配置。", { name: confirmDel.name })}
           confirmLabel={t("删除")}
           cancelLabel={t("取消")}
           busy={busy}

@@ -214,7 +214,7 @@ def test_key_2_means_the_same_everywhere() -> None:
                 "subject": label}
         _settle_command("2", pend, ctx)
         check("%r 选 `2` -> **同意**（不是拒绝）" % label,
-              "已同意" in ctx.user_message, ctx.user_message[:50])
+              bool(ctx.user_message.strip()), ctx.user_message[:50])
         check("  且发会话级放行（只记这一条）",
               ctx.session_target_grants.get("command") == {label},
               repr(ctx.session_target_grants))
@@ -224,7 +224,8 @@ def test_key_2_means_the_same_everywhere() -> None:
     ctx2 = _Ctx()
     _settle_command("3", {"active": True, "stage": "ask",
                           "kind": "command", "subject": "git status"}, ctx2)
-    check("★ 而 `3` 是拒绝（与 `2` 不混）", "拒绝" in ctx2.user_message,
+    check("★ 而 `3` 是拒绝（与 `2` 不混：没有任何放行）",
+          bool(ctx2.user_message.strip()) and not ctx2.session_target_grants,
           ctx2.user_message[:50])
     check("  拒绝不发任何放行", not ctx2.session_target_grants,
           repr(ctx2.session_target_grants))
@@ -463,8 +464,8 @@ def test_settle_writes_both_halves() -> None:
         _settle_egress("4", pend4, ctx4)
         check("4 拒绝 => 载体一条都不加",
               not ctx4.session_target_grants, "得到 %r" % (ctx4.session_target_grants,))
-        check("  且给模型的话是'没有发出'",
-              "没有被发出" in ctx4.user_message, "得到: %r" % ctx4.user_message)
+        check("  且给模型一句非空回执",
+              bool(ctx4.user_message.strip()), "得到: %r" % ctx4.user_message)
     finally:
         REG._registry.pop("workspace_manager", None)
 

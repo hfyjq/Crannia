@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 import yaml
+from core import yaml_loader as _yaml
 
 from bus.registry import register_tool
 
@@ -163,7 +164,7 @@ def _parse_skill_md(skill_dir: Path, *, on_problem=None) -> dict | None:
         return None
 
     try:
-        frontmatter = yaml.safe_load(frontmatter_match.group(1))
+        frontmatter = _yaml.load(frontmatter_match.group(1))
     except yaml.YAMLError as e:
         _say("yaml", f"[bus] WARNING: {skill_md_path} YAML parse error: {e}")
         return None
@@ -509,7 +510,7 @@ def load_skill(skill_dir: Path, security_guard=None) -> None:
         raise FileNotFoundError(f"Skill manifest not found: {manifest_path}")
 
     with open(manifest_path, "r", encoding="utf-8") as f:
-        manifest = yaml.safe_load(f)
+        manifest = _yaml.load(f)
 
     if manifest.get("kind") != "skill":
         raise ValueError(
@@ -611,7 +612,7 @@ def load_skill_lazy(skill_dir: Path, security_guard=None, *,
         raise FileNotFoundError(f"Skill manifest not found: {manifest_path}")
 
     with open(manifest_path, "r", encoding="utf-8") as f:
-        manifest = yaml.safe_load(f)
+        manifest = _yaml.load(f)
 
     if manifest.get("kind") != "skill":
         raise ValueError(
@@ -734,7 +735,7 @@ def reload_skills(skills_dir=("skills"), security_guard=None) -> dict:
             continue
         try:
             with open(manifest_path, "r", encoding="utf-8") as f:
-                manifest = yaml.safe_load(f) or {}
+                manifest = _yaml.load(f) or {}
         except Exception as exc:  # noqa: BLE001
             out["failed"].append((entry.name, "%s: %s" % (type(exc).__name__, exc)))
             continue

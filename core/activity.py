@@ -21,7 +21,7 @@ from core.i18n import t as tr
 
 #: 按优先级取第一个命中的字段。覆盖了本仓库工具的参数命名习惯。
 #:
-#: `output_name` 必须在表里：`create_document` / `export_document`
+#: `output_name` 必须在表里：`create_document` / `convert_document`
 #: 用它命名产物。缺了它，界面上最重要的那一步只显示
 #: "正在新建文档"、没有文件名（事件日志里 `"arg_hint": ""`），
 #: 而旁边每个读文件都带文件名。它放在 `filename` 之后：产出类工具里
@@ -106,29 +106,27 @@ _FILE_TOOLS = frozenset({
     "write_file", "edit_file", "deliver_file", "copy_to_workspace",
     "delete_files", "extract_archive", "search_and_replace_text", "git_write",
     # 文档 / 表格 / 幻灯片 / PDF / 图片的写侧
-    "add_block", "add_excel_data_validation", "add_footnote", "add_ppt_audio",
-    "add_slide", "add_table_cells", "add_word_caption",
-    "add_word_cross_reference", "add_word_heading", "add_word_paragraph",
-    "add_word_section", "apply_formula", "apply_table_alternating_rows",
-    "apply_table_of_contents", "convert_from_pdf", "convert_to_pdf",
-    "copy_document", "copy_excel_range", "create_document",
+    "add_block", "add_footnote",
+    "add_slide", "add_table_cells", "add_word_heading",
+    "add_word_paragraph", "word_captions",
+    "add_word_section", "apply_formula",
+    "apply_table_of_contents", "convert_pdf", "convert_document",
+    "copy_document", "create_document",
     "create_excel_chart", "create_excel_pivot", "create_flowchart",
-    "create_mindmap", "create_svg_slide", "crop_ppt_picture",
+    "create_mindmap", "create_svg_slide",
     "delete_excel_cells", "delete_paragraph", "delete_table_cells",
-    "delete_worksheet", "encrypt_pdf", "export_document",
-    "export_excel_to_csv", "filter_excel_data", "format_excel_range",
-    "format_paragraph_text", "format_table_cell_text", "format_word_table",
-    "generate_image", "highlight_table_header", "image_edit",
-    "insert_content_near_text", "insert_excel_cells", "manage_worksheet",
-    "merge_documents", "merge_excel_cells", "merge_excel_workbooks",
-    "merge_table_cells", "mock_image", "pdf_edit", "pdf_to_images",
+    "delete_worksheet", "encrypt_pdf",
+    "excel_format", "filter_excel_data",
+    "format_paragraph_text",
+    "word_table_format",
+    "generate_image", "image_edit",
+    "insert_content_near_text", "excel_structure",
+    "merge_documents",
+    "mock_image", "pdf_edit", "pdf_to_images",
     "pdf_watermark", "plot_excel_data", "recalculate_excel_formulas",
-    "remove_excel_duplicates", "render_diagram", "replace_manual_captions",
-    "set_excel_conditional_format", "set_excel_outline",
-    "set_excel_print_setup", "set_ppt_background",
-    "set_ppt_master_text_style", "set_slide_design",
-    "set_table_cell_alignment", "set_table_cell_padding",
-    "set_table_cell_shading", "set_table_width", "set_word_header_footer",
+    "remove_excel_duplicates", "render_diagram",
+    "ppt_design",
+    "set_word_header_footer",
     "set_word_page_setup", "sort_excel_range", "svgs_to_pptx",
     "write_excel_data",
 })
@@ -279,7 +277,7 @@ _VERBS: dict[str, str] = {
     "add_word_paragraph":        "正在撰写段落",
     "add_footnote":              "正在添加脚注",
     "format_paragraph_text":     "正在调整段落格式",
-    "format_word_table":         "正在调整表格格式",
+    "word_table_format":         "正在调整 Word 表格样式",
 
     # PPT
     # 措辞兼顾显示与检索 —— 这张表也参与
@@ -293,46 +291,26 @@ _VERBS: dict[str, str] = {
     #   `set_ppt_*` 天生赢 4 倍。它买的是"至少能被搜到"，不是"排第一"。
     #   真正让模型接上的是工具描述里那句"我不生成"。
     "create_svg_slide":          "正在绘制 PPT 版面（演示文稿）",
-    "set_slide_design":          "正在设计 PPT 版面",
     "svgs_to_pptx":              "正在合成 PPT 演示文稿",
     "get_design_context":        "正在准备设计素材",
 
     # 表格 / Excel
     "create_excel_chart":        "正在生成图表",
-    # 这一批 11 件一个前缀兜底都落不到
+    # 这一批一个前缀兜底都落不到
     #   （`set_excel_` / `set_word_` / `set_ppt_` / `add_word_` / `crop_ppt_` /
     #    `add_ppt_` 全不在 `_PREFIX_VERBS` 里），不给精确条目就会掉到第四级
     #   把注册表里的英文摘要当活动描述（同一形状本文件已出现两次）。
     #   `crop_ppt_picture` 连 `add_` / `set_` 都没有，是这一批里唯一
     #   彻底没有前缀的一个（`test_activity_hints` 会盯这一类）。
     #   措辞同时服务显示与中文检索：打印/页眉/母版/音频这些词都要能命中。
-    "set_excel_print_setup":     "正在设置打印选项",
-    "set_excel_outline":         "正在设置分级显示",
     "set_word_page_setup":       "正在设置页面",
     "add_word_section":          "正在插入分节符",
     "set_word_header_footer":    "正在设置页眉页脚",
-    # 题注 + 交叉引用（手写 SEQ/REF 域）—— 见 `word_tools.py` 那段 docstring
-    "add_word_caption":          "正在插入题注 {arg}",
-    "add_word_cross_reference":  "正在插入交叉引用 {arg}",
-    # 把已有的手写编号换成题注域。
-    #   刻意不带 `{arg}` —— 它取的是文件名，而这里真正要找的是
-    #   「题注 / 编号 / 替换 / 图目录」这几个中文词（`search_tools` 的中文面）。
-    "replace_manual_captions":   "正在把图表的编号替换成题注",
-    "set_ppt_background":        "正在设置幻灯片背景 {arg}",
-    "crop_ppt_picture":          "正在裁剪幻灯片图片 {arg}",
-    "add_ppt_audio":             "正在插入音频 {arg}",
-    "set_ppt_master_text_style": "正在设置母版文字样式",
     # 读侧两件 —— "重排用户给的那份 pptx"缺的入口
     "extract_pptx_identity":     "正在读取 PPT 的配色与字体",
     "pptx_to_outline":           "正在摊开 PPT 的逐页内容",
     "create_excel_pivot":        "正在生成透视表",
-    "format_excel_range":        "正在设置单元格格式",
 
-    # 产出 / 交付
-    # 只写「正在导出 {arg}」时，中文面只有"导出"一个词（+2 分），
-    # 拼不过同查询里名字命中的工具，「把文档导出成 docx 文件」搜不到它。
-    # 补上描述里本来就有的话（文档 / 文件），不另造同义词。
-    "export_document":           "正在把文档导出成文件 {arg}",
     "deliver_file":              "正在交付 {arg}",
     "summarize_document":        "正在总结 {arg}",
     "summarize_emails":          "正在总结邮件",
@@ -395,16 +373,9 @@ _VERBS: dict[str, str] = {
     "pdf_to_images":             "正在把 PDF 转成图片",
     "pdf_watermark":             "正在给 PDF 加水印 {arg}",
     "encrypt_pdf":               "正在给 PDF 加密 {arg}",
-    "convert_from_pdf":          "正在把 PDF 转成 Office 文档 {arg}",
-    "convert_to_pdf":            "正在把文档转成 PDF {arg}",
     "write_excel_data":          "正在写入 Excel 数据 {arg}",
-    "insert_excel_cells":        "正在插入行或列",
     "delete_excel_cells":        "正在删除行或列",
-    "manage_worksheet":          "正在管理工作表 {arg}",
     "apply_formula":             "正在应用 Excel 公式",
-    "set_table_width":           "正在调整表格宽度",
-    "highlight_table_header":    "正在高亮表头",
-    "apply_table_alternating_rows": "正在设置表格斑马纹",
     "add_table_cells":           "正在给表格加行或列",
     "delete_table_cells":        "正在删除表格的行或列",
     # 这一行同时收图目录 / 表目录（`TOC \c` 域）——
@@ -430,8 +401,6 @@ _VERBS: dict[str, str] = {
     "sort_excel_range":             "正在给表格排序（{arg}）",
     "filter_excel_data":            "正在筛选表格数据（挑出符合条件的行 / 挂筛选器）",
     "remove_excel_duplicates":      "正在按列删除表格里的重复行",
-    "export_excel_to_csv":          "正在把表格导出成 CSV 文件",
-    "merge_excel_workbooks":        "正在合并多个 Excel 工作簿",
     "recalculate_excel_formulas":   "正在重算 Excel 公式（LibreOffice）",
     "plot_excel_data":              "正在给表格画图（走势图 / 折线 / 柱状 / 饼图）",
 
@@ -451,17 +420,6 @@ _VERBS: dict[str, str] = {
     "create_mindmap":               "正在画思维导图（脑图 / 目录树 / 组织架构）",
     "render_diagram":               "正在把图转成 PNG 图片",
 
-    # Excel 收尾两件 + Word 表格行列
-    # 同样一个前缀都落不到（`delete_table_` 不在 `_PREFIX_VERBS`；
-    # `add_table_` 会落到 `("add_", "正在编辑 {arg}")`，而两件都是
-    # 表格行列、同族不同事，还是要精确条目，否则界面上分不出在做什么）。
-    # 这一行的措辞同时是检索面（`search_tools` 的 `cn_l` 命中给 +2）：
-    # 只写「正在设置条件格式」时，「分数大于60的标红」搜不到它
-    # —— 用户真会打的词是「大于 / 标红」，而那两个词在英文描述与这行里都没有。
-    # 这是「工具在，但按真实话术找不到」的典型形状，
-    # 所以补的是用户真会打的词，不是同义词表的发明。
-    "set_excel_conditional_format":  "正在设置条件格式（大于/小于某个数就标红标绿）",
-    "add_excel_data_validation":     "正在添加数据验证",
 }
 
 # ------------------------------------------------------------------
@@ -486,7 +444,7 @@ _VERBS: dict[str, str] = {
 # ## 什么时候要写
 #
 # 当 `_VERBS` 那句话换一种说法就说不到时。反例：
-# `format_excel_range` 的活动行是「正在设置单元格格式」，而用户会说
+# `excel_format` 的活动行是「正在设置单元格格式」，而用户会说
 # 「把这列居中」—— `居中` 这两个字在中文面和英文面里都不存在，
 # 于是它掉到 93 / 158 名（`search_tools` 只回前 5）。
 #判据：写完拿用户的真话术量一次名次，别照着自己想的词填。
@@ -510,11 +468,15 @@ _SEARCH_HINTS: dict[str, str] = {
         "查看后台任务、查询任务状态 / 进度、等它跑完、取消后台任务、读任务输出",
 
     # Excel：写侧 / 分析侧（检索缺口最先暴露的一族）
-    "format_excel_range":
+    "excel_format":
         "把表格的单元格区域设置成居中、把这一列居中、水平/垂直对齐、加边框、"
         "填底色背景色、改字体字号颜色、字号调大调小、调行高列宽、"
         "把这一列调宽调窄、列宽调大调小、行高调高调低、"
-        "设数字格式（小数位数 / 百分比 / 日期 / 货币）",
+        "设数字格式（小数位数 / 百分比 / 日期 / 货币）、合并单元格、自动换行；"
+        "条件格式：数字大于 / 小于多少就标红标绿、数据条、色阶、突出显示重复值；"
+        "数据验证：给单元格加下拉列表 / 下拉选项、限制只能填某几个值、限制数字范围；"
+        "打印：打印区域、页边距、纸张方向、打印标题行、页眉页脚、缩放页数；"
+        "分级显示：把若干行折叠成一组、展开收起",
     "sort_excel_range":
         "给表格排序：按某一列从高到低 / 从低到高、按成绩排名、按日期先后排",
     "filter_excel_data":
@@ -527,32 +489,17 @@ _SEARCH_HINTS: dict[str, str] = {
         "生成图表：柱状图、折线图、饼图、条形图、散点图",
     "plot_excel_data":
         "给表格里的数据画图看走势：走势图、折线、柱状、饼图",
-    "set_excel_conditional_format":
-        "条件格式：数字大于 / 小于多少就标红标绿、数据条、色阶、突出显示重复值",
-    "add_excel_data_validation":
-        "给单元格加下拉列表 / 下拉选项、限制只能填某几个值、限制数字范围",
     "recalculate_excel_formulas":
         "重算表格里的公式、把公式算出的值求出来（VLOOKUP / SUM 这类）",
     "apply_formula":
         "往单元格里写公式（VLOOKUP / IF / SUMIF 这类）",
-    "merge_excel_cells":
-        "把几个单元格合并成一个、合并居中、取消合并 / 拆开合并区",
-    "merge_excel_workbooks":
-        "多个 Excel 表格合并成一个 / 多张 sheet 并起来",
-    "set_excel_outline":
-        "设置分级显示、把若干行折叠成一组、展开收起",
-    "set_excel_print_setup":
-        "设置打印区域、页边距、纸张方向、打印标题行",
-    "export_excel_to_csv":
-        "导出成 CSV / 逗号分隔的文本",
-    "insert_excel_cells":
-        "在表格里插入一行 / 几行、加一行、插入一列 / 几列",
+    "excel_structure":
+        "把几个单元格合并成一个、合并居中、取消合并 / 拆开合并区；"
+        "复制一块单元格区域（连格式一起）、把这块复制到另一张表；"
+        "在表格里插入一行 / 几行、加一行、插入一列 / 几列；"
+        "复制工作表、复制一个 sheet、给工作表 / sheet 改名",
     "delete_excel_cells":
         "删掉表格里的某几行、删除某一列 / 几列",
-    "copy_excel_range":
-        "复制一块单元格区域（连格式一起）",
-    "manage_worksheet":
-        "复制工作表、复制一个 sheet、给工作表 / sheet 改名",
     "delete_worksheet":
         "删掉一张工作表 / sheet",
     "write_excel_data":
@@ -566,8 +513,7 @@ _SEARCH_HINTS: dict[str, str] = {
     # Word / PPT：同一族的写法（表格行列、页眉页脚、页码）
     "add_table_cells":     "给 Word 表格加一行 / 几行、加一列 / 几列",
     "delete_table_cells":  "删掉 Word 表格里的某几行、某一列 / 几列",
-    "highlight_table_header": "把表格的表头高亮 / 加底色",
-    "set_table_width":     "让表格列宽自适应、把列宽调合适、表格宽度",
+    "word_table_format": "把 Word 表格样式调一下：边框、表头加粗 / 高亮、斑马纹、底纹、合并单元格、对齐、列宽、内边距",
     "extract_document_structure":
         "看看这个文档的大纲结构、标题层级、PPT 每页标题",
     # PDF / 文件那一族
@@ -626,17 +572,30 @@ _SEARCH_HINTS: dict[str, str] = {
                 "压缩 pdf、把 pdf 压小一点、减小 pdf 的体积、"
                 "把几张图片做成一个 pdf、图片合成一份 pdf",
     "pdf_to_images": "把 pdf 的每一页导成图片文件、pdf 拆成一张张图",
-    "convert_to_pdf": "把 word / excel / ppt 转成 pdf",
-    "convert_from_pdf": "把 pdf 转成 word 或 excel",
     "encrypt_pdf": "给 pdf 加密码、把 pdf 加密",
     "parse_csv":  "解析 csv 表格、读一下这个 csv 里有什么",
     "extract_archive": "解压这个压缩包、把 zip / rar / 7z 解开",
     "copy_to_workspace": "把文件复制到工作区、从桌面或下载目录拿文件进来",
-    "export_document": "把文档保存成文件、导出成 docx 或 pdf",
     "add_slide":  "加一页幻灯片、新增一页 ppt",
-    "set_ppt_background":
+    "convert_pdf":
+        "把 word / excel / ppt 转成 pdf；把 pdf 转成 word 或 excel、"
+        "PDF 转 Word 文档、PDF 转 Excel 表格",
+    "convert_document":
+        "把文档导出成文件、保存成 docx 或 pptx；导出成 csv / 逗号分隔的文本；"
+        "多个 Excel 表格合并成一个 / 多张 sheet 并起来、合并多个工作簿",
+    "ppt_design":
         "换幻灯片的背景、纯色背景、渐变背景、图片背景、"
-        "隐藏母版上的 logo、标题页不显示背景图形、母版背景图形",
+        "隐藏母版上的 logo、标题页不显示背景图形、母版背景图形；"
+        "裁剪幻灯片里的图片、把图片裁成圆形；往幻灯片里插背景音乐 / 音频；"
+        "改母版的标题 / 正文字体字号颜色、统一整套 PPT 的视觉风格与配色",
+    "browser":
+        "看看网页的控制台报什么错、页面里的 JS 报错、某个请求为什么失败、"
+        "看网络请求的返回状态、在页面里执行一段 JS 取值、读网页正文、"
+        "在网页里查找文字、开关标签页、往页面上传文件、填表单、调整窗口大小",
+    "preview":
+        "打开预览看看这个页面、本地网页效果怎么样、截图核对排版和样式、"
+        "改完前端重新加载页面、看看页面的控制台报错、读页面结构和正文、"
+        "dev server 起好了预览一下",
     "read_file":  "读一下这个文件的内容、把文件打开看看",
     "git_read":   "看看 git 状态、改了哪些文件、看一下 diff、看提交历史、"
                   "这行代码是谁改的（blame）、仓库现在什么状态",
@@ -671,7 +630,7 @@ _SEARCH_HINTS: dict[str, str] = {
 }
 
 
-#: `pdf_edit` / `image_edit` 的 op 分支 —— 同一个工具做多件事，
+#: 按 `op` 派发的工具，各 op 一句 —— 同一个工具做多件事，
 #: 只报"正在编辑 PDF"会让步骤流分不出合并与拆分（同 `computer` 那条判据：
 #: 四个动作都渲染成同一句，用户分不出它是在看还是在点）。
 #: `{arg}` 的有无与原来那件工具逐条一致。
@@ -691,6 +650,64 @@ _EDIT_OPS_VERBS: dict[str, dict[str, str]] = {
         "convert":  "正在转换图片格式 {arg}",
         "rotate":   "正在旋转图片 {arg}",
     },
+    "excel_format": {
+        "format":      "正在设置单元格格式",
+        "conditional": "正在设置条件格式",
+        "validation":  "正在添加数据验证",
+        "print":       "正在设置打印选项",
+        "outline":     "正在设置分级显示",
+    },
+    "excel_structure": {
+        "merge":     "正在合并单元格",
+        "copy":      "正在复制单元格区域",
+        "insert":    "正在插入行或列",
+        "duplicate": "正在复制工作表",
+        "rename":    "正在给工作表改名",
+    },
+    "word_captions": {
+        "caption":   "正在插入题注 {arg}",
+        "reference": "正在插入交叉引用 {arg}",
+        "replace":   "正在把图表的编号替换成题注",
+    },
+    "ppt_design": {
+        "design":      "正在设计 PPT 版面",
+        "background":  "正在设置幻灯片背景 {arg}",
+        "crop":        "正在裁剪幻灯片图片 {arg}",
+        "audio":       "正在插入音频 {arg}",
+        "master_text": "正在设置母版文字样式",
+    },
+    "convert_pdf": {
+        "to_pdf":   "正在把文档转成 PDF {arg}",
+        "from_pdf": "正在把 PDF 转成 Office 文档 {arg}",
+    },
+    "convert_document": {
+        "export": "正在把文档导出成文件 {arg}",
+        "to_csv": "正在把表格导出成 CSV 文件",
+        "merge":  "正在合并多个 Excel 工作簿",
+    },
+    "preview": {
+        "start":        "正在打开预览页面",
+        "stop":         "正在关闭预览页面",
+        "list":         "正在列出预览会话",
+        "screenshot":   "正在截图预览页面",
+        "snapshot":     "正在读预览页面的结构",
+        "reload":       "正在重新加载预览页面",
+        "console_logs": "正在读预览页面的控制台消息",
+    },
+}
+
+#: 上面那张表在"拿不到 op"时的兜底句（检索面按无参调用取它）。
+#: 它同时是中文检索词面，所以把用户会打的词写全。
+_OPS_FALLBACK: dict[str, str] = {
+    "pdf_edit": "正在编辑 PDF {arg}",
+    "image_edit": "正在编辑图片 {arg}",
+    "excel_format": "正在设置单元格格式、条件格式、数据验证或打印选项",
+    "excel_structure": "正在调整表格结构：合并单元格、插入行列、复制区域或工作表",
+    "word_captions": "正在插入题注、交叉引用，或把图表的手写编号替换成题注",
+    "ppt_design": "正在美化幻灯片：背景、母版文字、图片裁剪、配乐或整体视觉风格",
+    "convert_pdf": "正在把文档转成 PDF，或把 PDF 转成 Word / Excel",
+    "convert_document": "正在导出文件：保存成 docx / pptx、导出 CSV、合并多个工作簿",
+    "preview": "正在预览本地网页：打开页面、截图、读页面结构或控制台报错",
 }
 
 
@@ -757,6 +774,8 @@ def describe_tool(name: str, args: dict | None = None) -> str:
             "set_value": tr("写入内容"),
             "activate_window": tr("切换窗口"),
             "launch_app": tr("启动应用"),
+            "app_ax_find": tr("查找界面元素"),
+            "switch_display": tr("切换显示器"),
         }
         return (tr("正在操作电脑（%s）") % verbs[act]) if act in verbs else tr("正在操作电脑")
 
@@ -775,15 +794,28 @@ def describe_tool(name: str, args: dict | None = None) -> str:
             "scroll": tr("滚动页面"),
             "screenshot": tr("截图"),
             "wait": tr("等待加载"),
+            "console": tr("看控制台报错"),
+            "network": tr("看网络请求"),
+            "eval": tr("在页面里执行代码"),
+            "get_text": tr("读取页面正文"),
+            "find": tr("在页面里查找"),
+            "tabs_create": tr("新开标签页"),
+            "tabs_close": tr("关闭标签页"),
+            "tabs_context": tr("查看标签页"),
+            "file_upload": tr("上传文件到页面"),
+            "resize": tr("调整页面视口"),
+            "form_input": tr("填写页面表单"),
+            "list_browsers": tr("列出浏览器"),
+            "select_browser": tr("切换浏览器"),
         }
         return (tr("正在操作浏览器（%s）") % verbs[act]) if act in verbs else tr("正在操作浏览器")
 
-    # PDF / 图片编辑 —— 按 `op` 分句（见 `_EDIT_OPS_VERBS`）。
+    # 按 `op` 分句的工具（见 `_EDIT_OPS_VERBS`）。
     if name in _EDIT_OPS_VERBS:
         op = str((args or {}).get("op") or "").strip().lower()
-        tpl = _EDIT_OPS_VERBS[name].get(op)
+        tpl = _EDIT_OPS_VERBS[name].get(op) or _OPS_FALLBACK.get(name)
         if tpl is None:
-            return tr("正在编辑 PDF" if name == "pdf_edit" else "正在编辑图片")
+            return tr("正在处理")
         tpl = tr(tpl)
         hint = arg_hint(args)
         return tpl.format(arg=hint) if hint else tpl.replace(" {arg}", "")

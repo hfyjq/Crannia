@@ -363,6 +363,9 @@ def _web_search(query: str, max_results: int = 5) -> dict:
         "error": "没有一条搜索后端跑成。",
         "hint": hint,
         "tried": tried,
+        #: 是否含「换查询也没用」的那一类（被指纹拦）。调用方据此决定
+        #: 要不要原样重试 —— 别让它只能从 hint 的措辞里猜。
+        "permanent": any_permanent,
     }
 
 

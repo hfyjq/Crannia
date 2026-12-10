@@ -1,6 +1,6 @@
 {
   "//": "自带 Python 运行时的**锁**（G13，2026-10-14）。★ 这里是**唯一**记着'随包发的是哪一个解释器'的地方 —— 换版本只改这个文件，不改代码。",
-  "format": 1,
+  "format": 2,
   "target": "win-x64",
   "//flavor": "install_only_stripped = 没有测试套件那份（21MB vs 全量 45MB）。随包分发只需要能跑。",
   "pythonVersion": "3.13.16",

@@ -63,16 +63,13 @@ _PERMISSIVE = re.compile(
 
 #: 不是 Python 包、但确实随安装包分发的东西。
 #:
-#: 为什么手写而不是扫：它们的版本不在 `dist-info` 里 —— CPython 与 Tcl/Tk 在
-#: `runtime.json` / 目录名里，Electron/Chromium 在 `release/version` 与
+#: 为什么手写而不是扫：它们的版本不在 `dist-info` 里 —— CPython 在
+#: `runtime.json` 里，Electron/Chromium 在 `release/version` 与
 #: `LICENSES.chromium.html` 里，FFmpeg 在 DLL 文件名里，Rust core 在二进制里。
 #:一处声明，由 `tests/test_licenses.py` 在产物存在时对账（见 `--check` 的注释）。
 NON_PYTHON = (
     {"type": "framework", "name": "CPython", "version": "3.13.16",
      "licenses": ["PSF-2.0"], "note": "python/LICENSE.txt"},
-    {"type": "library", "name": "Tcl/Tk", "version": "8.6",
-     "licenses": ["Tcl/Tk license (BSD-style)"],
-     "note": "python/tcl/tk8.6/license.terms"},
     {"type": "framework", "name": "Electron", "version": "44.7.0",
      "licenses": ["MIT"], "note": "release/win-unpacked/LICENSE.electron.txt"},
     {"type": "framework", "name": "Chromium", "version": "bundled with Electron 44.7.0",

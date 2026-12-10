@@ -462,6 +462,99 @@ def virtual_screen() -> tuple[int, int, int, int]:
                 user32.GetSystemMetrics(SM_CYVIRTUALSCREEN))
 
 
+# 显示器
+@dataclass(frozen=True)
+class Monitor:
+    index: int
+    name: str
+    rect: tuple[int, int, int, int]    # 整块屏（物理像素）
+    work: tuple[int, int, int, int]    # 去掉任务栏的可用区
+    primary: bool
+
+    @property
+    def width(self) -> int:
+        return max(0, self.rect[2] - self.rect[0])
+
+    @property
+    def height(self) -> int:
+        return max(0, self.rect[3] - self.rect[1])
+
+
+class _MONITORINFOEXW(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD),
+                ("rcMonitor", RECT),
+                ("rcWork", RECT),
+                ("dwFlags", wintypes.DWORD),
+                ("szDevice", wintypes.WCHAR * 32)]
+
+
+_MONITORINFOF_PRIMARY = 0x1
+
+
+def monitors() -> list[Monitor]:
+    """枚举显示器，按左上角排序后编号（1 起）。
+
+    编号是这一份列表的序号，不是系统的显示器 id —— 每次调用都可能一样，
+    但别把它当持久标识（拔插显示器会变）。
+    """
+    _require_windows()
+    found: list[Monitor] = []
+    with dpi_aware():
+        proto = ctypes.WINFUNCTYPE(wintypes.BOOL, ctypes.c_void_p,
+                                   ctypes.c_void_p, ctypes.POINTER(RECT),
+                                   ctypes.c_void_p)
+
+        def _cb(hmon, _hdc, _lprc, _data):
+            mi = _MONITORINFOEXW()
+            mi.cbSize = ctypes.sizeof(_MONITORINFOEXW)
+            if user32.GetMonitorInfoW(ctypes.c_void_p(hmon), ctypes.byref(mi)):
+                found.append(Monitor(
+                    index=0, name=str(mi.szDevice or ""),
+                    rect=(int(mi.rcMonitor.left), int(mi.rcMonitor.top),
+                          int(mi.rcMonitor.right), int(mi.rcMonitor.bottom)),
+                    work=(int(mi.rcWork.left), int(mi.rcWork.top),
+                          int(mi.rcWork.right), int(mi.rcWork.bottom)),
+                    primary=bool(mi.dwFlags & _MONITORINFOF_PRIMARY)))
+            return True
+
+        user32.EnumDisplayMonitors(0, 0, proto(_cb), 0)
+    found.sort(key=lambda m: (m.rect[1], m.rect[0]))
+    return [Monitor(index=i + 1, name=m.name, rect=m.rect, work=m.work,
+                    primary=m.primary) for i, m in enumerate(found)]
+
+
+def move_window(hwnd: int, x: int, y: int, width: int, height: int, *,
+                maximize: bool = False) -> tuple[bool, str]:
+    """把窗口搬到指定矩形（物理像素）。返回 (成功, 失败原因)。
+
+    最大化的窗口先还原再摆 —— 对最大化窗口直接 SetWindowPos 会被系统
+    忽略掉尺寸那半（真机上表现为"搬过去了但还是铺满原来那块"）。
+    """
+    _require_windows()
+    SWP_NOZORDER = 0x0004
+    SWP_NOACTIVATE = 0x0010
+    SW_RESTORE = 9
+    SW_MAXIMIZE = 3
+    try:
+        with dpi_aware():
+            h = wintypes.HWND(hwnd)
+            try:
+                zoomed = bool(user32.IsZoomed(h))
+            except Exception:                        # noqa: BLE001
+                zoomed = False
+            if zoomed:
+                user32.ShowWindow(h, SW_RESTORE)
+            ok = user32.SetWindowPos(h, 0, int(x), int(y), int(width),
+                                     int(height), SWP_NOZORDER | SWP_NOACTIVATE)
+            if maximize:
+                user32.ShowWindow(h, SW_MAXIMIZE)
+            if not ok:
+                return False, "Windows 拒绝了这个位置（错误码 %d）" % ctypes.get_last_error()
+            return True, ""
+    except Exception as exc:                         # noqa: BLE001
+        return False, "%s: %s" % (type(exc).__name__, exc)
+
+
 # 窗口信息
 @dataclass(frozen=True)
 class WindowInfo:

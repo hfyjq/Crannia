@@ -4313,24 +4313,6 @@
     },
     {
       "type": "library",
-      "name": "Tcl/Tk",
-      "version": "8.6",
-      "licenses": [
-        {
-          "license": {
-            "name": "Tcl/Tk license (BSD-style)"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "crannia:license-file",
-          "value": "python/tcl/tk8.6/license.terms"
-        }
-      ]
-    },
-    {
-      "type": "library",
       "name": "texttable",
       "version": "1.7.0",
       "purl": "pkg:pypi/texttable@1.7.0",

@@ -64,7 +64,15 @@ SYSTEM = "system"
 DEFAULT_LANG = "zh"
 
 #: 给人看的名字。以后加 `ja` 时在这里加一行；没登记的包用代码当名字。
-NAME_OF: dict[str, str] = {"zh": "简体中文", "en": "English"}
+NAME_OF: dict[str, str] = {
+    "zh": "简体中文",
+    "en": "English",
+    # 五常补齐：繁中按 zh-TW 独立包口径（zh-Hant 只作解析别名）；
+    #   ru / fr 用短代码，与现有 en / zh 风格一致。
+    "zh-TW": "繁體中文",
+    "ru": "Русский",
+    "fr": "Français",
+}
 
 #: 语言包目录。开发树里是相对路径（`tests/_sandbox.py::sandbox()` 靠 chdir 生效），
 #:   安装版按安装根解析（`core.paths.asset_dir`，与 providers / skills 同一条）。
@@ -167,19 +175,25 @@ def _os_locale() -> str:
     return ""
 
 
+def _known_map() -> dict[str, str]:
+    """`小写代码 -> 规范代码`。包名带大小写（`zh-TW.json`），而系统标签
+    一律小写（`zh-tw`）—— 不折一下就永远对不上，繁中会被当成简体。"""
+    return {c.lower(): c for c, _n in available()}
+
+
 def _map_locale(raw: str) -> str:
     """语言标签 → 我们真有包的那一门；认不出，空串。"""
     tag = str(raw or "").strip().lower().replace("_", "-")
     if not tag:
         return ""
-    known = {c for c, _n in available()}
+    known = _known_map()
     base = tag.split("-")[0]
     for cand in (tag, base):
         if cand in known:
-            return cand
-    # 中文的变体很多（`zh-cn` / `zh-hans` / `zh-tw`）—— 源码语言兜到这里。
+            return known[cand]
+    # 中文的变体很多（`zh-cn` / `zh-hans` / `zh-tw`）—— 认不出的兜到源码语言。
     if base == "zh" and "zh" in known:
-        return "zh"
+        return known["zh"]
     return ""
 
 
@@ -221,8 +235,10 @@ def configured() -> str | None:
     val = raw.get(SETTING_KEY)
     if val is None:
         return None
-    code = str(val).strip().lower()
-    if not code or code == SYSTEM:
+    code = str(val).strip()
+    #: 存的是事实（用户写过的那一笔），大小写原样保留 —— 设置页下拉的
+    #:   value 是 `zh-TW` 这种规范码，折成小写会让它选不回去（真 bug）。
+    if not code or code.lower() == SYSTEM:
         return None
     return code
 
@@ -232,9 +248,9 @@ def current() -> str:
     # 环境变量优先（`CRANNIA_INTERFACE_LANGUAGE`）：测试要确定性 ——
     #   否则"开发机把界面切成英文"会让一批断言中文的测试当场变红
     #   生产里没人设它。
-    forced = os.environ.get("CRANNIA_INTERFACE_LANGUAGE", "").strip().lower()
-    if forced and forced in {c for c, _n in available()}:
-        return forced
+    forced = os.environ.get("CRANNIA_INTERFACE_LANGUAGE", "").strip()
+    if forced and forced.lower() in _known_map():
+        return _known_map()[forced.lower()]
     try:
         mtime = _SETTINGS.stat().st_mtime_ns
     except OSError:
@@ -247,8 +263,8 @@ def current() -> str:
     code = configured()
     if code is None:
         lang = system_language()
-    elif code in {c for c, _n in available()}:
-        lang = code
+    elif code.lower() in _known_map():
+        lang = _known_map()[code.lower()]
     else:
         # 写坏了 ≠ 没设过：用户明确写过一笔（哪怕是错字），
         #    就不该被我们的系统探测顶掉 —— 回落源码语言，并喊一次。

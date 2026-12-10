@@ -3,173 +3,200 @@
 <head>
 <meta charset="utf-8">
 <title>Crannia</title>
-<!-- 深色在首屏之前定下来（同 `index.html` 那条）：
-     这个窗口是 `transparent:true`，底色是 `.win` 自己画的 —— 晚一步就会先闪一帧白。
-     这里跟的是系统（`prefers-color-scheme`）：启动窗与主窗不同 origin，
-     读不到主窗的 `lv.theme` 覆盖。 -->
-<script>
-  (function () {
-    try {
-      if (window.matchMedia
-          && window.matchMedia("(prefers-color-scheme: dark)").matches) {
-        document.documentElement.dataset.theme = "dark";
-      }
-    } catch (e) { /* 读不到就按浅色 */ }
-  })();
-</script>
 <!--
   启动小窗 —— 浏览器直接打开就能看。
 
-  浏览器预览模式下它只是个壳：不连后端、不读真状态，两个开关都是假的
-  （`?demo=ready` / `?demo=fail`）。启动窗的观感只能靠目视验收。
+  版面：一块居中的方窗，底色跟着系统深浅走（深色 `#191919` / 浅色 `#f7f9f6`，
+  与主界面同一个底色）；中间一棵线树（深色白线 / 浅色反相成黑线），
+  树上一道斜向掠影扫过；树下方一行状态字。浏览器预览模式下不连后端，
+  用 `?demo=ok|slow|fail` 看三种状态。
 
-  版面：一块竖排的小窗 —— 上面是拼豆画（两棵树 + 中间长起来的那棵），
-  地面下方居中一行状态字。没有右侧引文栏（随机句已去掉）。
-
-  素材：`splash-data.js`（由 `scripts/extract_beads.py` 从七张拼豆图抠出来的
-  像素数据）。用经典脚本 + 全局变量，不是 ESM —— 判据是这个页面要在
-  `file://` 下打开，而 `file://` 上的 `<script type="module">` 读同级 .js
-  会被浏览器当跨源挡掉。
+  素材：`splash-tree.png`（白线树，透明底）—— 与页面同目录、相对引用。
+  `img` 负责显示，CSS 的 `mask-image` 拿同一张图的 alpha 把掠影
+  限制在树身上。
 -->
 <style>
   * { box-sizing: border-box; }
-  /* 尺寸只有这一处。写死在 `.win` 上的话，改一次要同时动 HTML、预览脚本、
-     以及 Electron 那个 `BrowserWindow` 的宽高 —— 三处，必然漂。
-     改这两个数必须同时改 `main.cjs` 的 `SPLASH_W` / `SPLASH_H`，
-     否则症状是窗口比画布大一圈、内容被切或者多一条空白。 */
+  /* 画布尺寸跟着**窗口**走：壳里由 `main.cjs` 经 `?w=&h=` 带进来（主窗与
+     小窗同一个来路 —— 恢复的上次尺寸，或按工作区比例现算），页面再把这两个
+     变量设成它。这里的 600×600 只是**浏览器直接打开**时的预览默认值，
+     壳里永远带参数（读者 `tests/test_splash_layout.py` 量的是"页面听参数"）。
+     内部版面按 `--win-h` 等比缩放，见下面 .stage / .tree-wrap / .status。 */
   :root {
-    --win-w: 420px;    /* 窗宽 */
-    --win-h: 272px;    /* 窗高 */
-    --art-h: 220px;    /* 画布高；地面在这一块底部往上 10px（见 GROUND_PAD） */
+    --win-w: 600px;
+    --win-h: 600px;
+    /* 启动窗跟着系统深浅走（主进程在开小窗前塞好的 `nativeTheme.themeSource`）：
+       深色 = `#191919` + 白线树；浅色 = `#f7f9f6` + 黑线树（`invert`）。
+       两档底色与主界面的 `--th-app-bg` 同值。 */
+    --splash-bg: #191919;
+    --tree-filter: drop-shadow(0 0 9px rgba(255, 255, 255, .22));
+    --tree-opacity: .6;
+    --sheen-peak: rgba(255, 255, 255, .98);
+    --sheen-glow: rgba(255, 255, 255, .45);
+    --status-fg: #aab3ac;
+    --fail-title: #e59a80;
+    --fail-fg: #b7c2b9;
+    --fail-why: #e8f0e9;
+    --fail-border: #33403a;
+    --fail-btn-bg: #1b1f1c;
+    --fail-btn-fg: #dbe4dc;
   }
-  /* 背景默认透明 —— Electron 那个窗口是 `transparent: true` +
-     `frame: false`，圆角与阴影是靠 CSS 画出来的，底子必须透。
-     而在浏览器里预览时要有个灰底（不然白窗贴在白页面上看不出边），
-     所以那个灰底挂在 `.preview` 上，由 `?shell` 没带时加上。 */
+  @media (prefers-color-scheme: light) {
+    :root {
+      --splash-bg: #f7f9f6;
+      /* 白线 → 黑线：同一张 PNG，整张反相。 */
+      --tree-filter: invert(1) drop-shadow(0 0 9px rgba(0, 0, 0, .10));
+      --tree-opacity: .78;
+      /* 浅底上白光不再是"点亮"，压一点，免得把黑线整段洗成白色。 */
+      --sheen-peak: rgba(255, 255, 255, .62);
+      --sheen-glow: rgba(0, 0, 0, .06);
+      --status-fg: #6b7a70;
+      --fail-title: #b4553c;
+      --fail-fg: #4f5d54;
+      --fail-why: #24322a;
+      --fail-border: #c8d3cb;
+      --fail-btn-bg: #eef3ef;
+      --fail-btn-fg: #2c3a31;
+    }
+  }
+  /* 窗口是 `transparent: true` + `frame: false`：圆角要靠 `.win` 自己画，
+     所以 body 必须透。浏览器预览时给一块灰底，才看得出窗口边界。 */
   html, body {
     margin: 0; height: 100%; background: transparent;
     display: grid; place-items: center;
     font-family: -apple-system, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
   }
-  body.preview { background: #e9ebe6; }
-  /* ── 那张"居中的白色长方形小窗" ───────────────────────────────── */
-  /*: 圆角半径 —— 窗口是透明无边框的，形状靠这一行 + `overflow: hidden`；
-     窗口那一层还会被 `main.cjs::setShape` 裁成同样的圆角（Windows 上
-     透明合成不一定可信，形状裁剪是兜底 —— 两层都做才"一定看得见"）。 */
+  body.preview { background: #20241f; }
+
+  /* 方窗底色 = 主界面的 app 底色（深浅两档见上面的变量）：深色 #191919 /
+     浅色 #f7f9f6 —— 启动窗→主窗的交接不会跳色。 */
   .win {
     width: var(--win-w); height: var(--win-h);
-    background: #fff; border-radius: 28px;
-    box-shadow: 0 18px 60px rgba(24, 40, 20, .22), 0 2px 6px rgba(0, 0, 0, .06);
+    background: var(--splash-bg); border-radius: 32px;
+    box-shadow: 0 24px 80px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .4);
     overflow: hidden; position: relative;
     display: flex; flex-direction: column;
-    /* 拖动整窗：Electron 里用 `-webkit-app-region: drag`。
-       浏览器里没这个属性（点着没反应是正常的）。 */
+    /* 拖动整窗：Electron 里用 `-webkit-app-region: drag`。 */
     -webkit-app-region: drag;
   }
-  .art { position: relative; width: 100%; height: var(--art-h); flex: none; }
-  .art canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 
-  /* ── 状态行 ─────────────────────────────────────────────────── */
-  /* 地面下方居中一行。它是这条流程里唯一会变的字（初始化 / 更新 / 就绪），
-     所以按文字宽度自适应、必要时折行 —— 不再需要躲避右侧引文。 */
+  /* 树在状态行以上的区域里水平垂直居中。树宽是 600 高时的那一档
+     按比例折出来的 —— 窗口变大变小，树跟着一起缩，比例不变。 */
+  .stage {
+    flex: 1; min-height: 0;
+    display: grid; place-items: center;
+    padding: 0 28px;
+  }
+  .tree-wrap {
+    position: relative;
+    /* 320 × 0.7 × 0.95 = 212.8（600 高）：两轮收 30% / 5%。 */
+    width: min(92%, calc(var(--win-h) * 0.3546));
+    aspect-ratio: 1200 / 1169;     /* 与 splash-tree.png 的像素比一致 */
+  }
+  /* 底图刻意压暗：掠影是白光，压暗之后那道光才看得见。
+     静态时是银灰线稿，扫过时点亮。 */
+  .tree {
+    display: block; width: 100%; height: 100%;
+    object-fit: contain;
+    opacity: var(--tree-opacity);
+    filter: var(--tree-filter);
+    user-select: none; -webkit-user-drag: none;
+  }
+  /* 斜向掠影：一条白光带在树身上斜着走一遍，1.75 秒一轮。
+     `mask-image` 用同一张树的 alpha 裁形状 —— 光不会落在树外面的黑底上。 */
+  .sheen {
+    position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(115deg,
+      transparent 40%, var(--sheen-peak) 50%, transparent 60%);
+    background-size: 220% 220%;
+    background-repeat: no-repeat;
+    -webkit-mask-image: url("splash-tree.png");
+    -webkit-mask-size: 100% 100%;
+    -webkit-mask-repeat: no-repeat;
+    mask-image: url("splash-tree.png");
+    mask-size: 100% 100%;
+    mask-repeat: no-repeat;
+    animation: sheen 1.75s linear infinite;
+    filter: drop-shadow(0 0 7px var(--sheen-glow));
+  }
+  @keyframes sheen {
+    from { background-position: 120% 120%; }
+    to   { background-position: -20% -20%; }
+  }
+
+  /* 状态行：树下方一行，唯一会变的字（初始化 / 更新 / 就绪）。 */
   .status {
-    flex: 1; display: flex; align-items: center; justify-content: center;
-    padding: 0 24px 12px;
+    flex: none; height: calc(var(--win-h) * 0.1067);
+    display: flex; align-items: center; justify-content: center;
+    padding: 0 32px 10px;
     -webkit-app-region: no-drag;
   }
-  /* 三颗珠子与文字作为一整行居中（整体往右一点更对称）。
-     珠子参与排版、不再绝对定位 —— 整行的视觉重心落在窗宽正中。 */
   .status-line {
     position: relative; display: flex; align-items: center; gap: 10px;
-    /* 「正在更新…」那句英文比这扇窗宽 —— 必须让它按窗宽折行，
-       而不是把文字顶出右边缘（flex 子项的默认最小宽度是内容宽）。 */
     max-width: 100%; min-width: 0;
   }
-  /* 三颗珠子在弹 —— 用拼豆的颜色（`#A5D279` 绿 · `#D29D79` 浅棕），
-     这样它和上面那棵树的材质是同一套，不是两个世界的东西。 */
   .dots { display: inline-flex; gap: 5px; flex: none; }
   .dots i {
-    width: 7px; height: 7px; border-radius: 2px; background: #A5D279;
+    width: 6px; height: 6px; border-radius: 2px; background: #8fbf6a;
     animation: hop 1.05s ease-in-out infinite;
   }
-  .dots i:nth-child(2) { background: #D29D79; animation-delay: .13s; }
-  .dots i:nth-child(3) { background: #6BBF40; animation-delay: .26s; }
+  .dots i:nth-child(2) { background: #c9a07b; animation-delay: .13s; }
+  .dots i:nth-child(3) { background: #6bbf40; animation-delay: .26s; }
   @keyframes hop {
-    0%, 60%, 100% { transform: translateY(0); opacity: .45; }
+    0%, 60%, 100% { transform: translateY(0); opacity: .4; }
     30%           { transform: translateY(-4px); opacity: 1; }
   }
   .status b {
-    font-size: 13px; font-weight: 500; color: #4a5645; letter-spacing: .03em;
-    text-align: center; min-width: 0; overflow-wrap: break-word;
+    font-size: 12.5px; font-weight: 500; color: var(--status-fg);
+    letter-spacing: .04em; text-align: center;
+    min-width: 0; overflow-wrap: break-word;
   }
 
-  /* ── 失败态 ────────────────────────────────────────────────────
-     判据：加载失败要有兜底，并给出报错提醒。
-     没有这一屏时，这种情形是没有窗口、没有托盘、进程静默消失（30 秒后 reject 无人接）
-     —— 用户看到的是"点了没反应"。这一屏就是把它换成人话。 */
+  /* 失败态：启动失败时整扇窗换成这一屏。
+     没有它就是"没有窗口、没有托盘、进程静默消失"，用户看到的是点了没反应。 */
   .fail {
     display: none; position: absolute; inset: 0;
     flex-direction: column; justify-content: center; align-items: center;
-    text-align: center; padding: 0 30px;
-    /* 它是 `.win` 的直接子节点，而 `.win` 整块是可拖动区 ——
-       不写这一行，『重试 / 退出』按不动（点击被当成拖窗口）。 */
+    text-align: center; padding: 0 54px;
+    background: var(--splash-bg);
     -webkit-app-region: no-drag;
   }
-  .fail h3 { margin: 0 0 8px; font-size: 14px; color: #a8543f; font-weight: 600; }
-  .fail p  { margin: 0 0 6px; font-size: 12.5px; line-height: 1.7; color: #6a7265; }
-  /* 原因那一行是这一屏唯一有用的信息 —— 加粗、加深、允许换行。
-     小字浅灰在深色底上读不清楚。 */
+  .fail h3 { margin: 0 0 10px; font-size: 15px; color: var(--fail-title); font-weight: 600; }
+  .fail p  { margin: 0 0 8px; font-size: 12.5px; line-height: 1.7; color: var(--fail-fg); }
   .fail .why {
-    font-size: 13px; font-weight: 650; color: #3d4a3a;
-    white-space: pre-wrap; word-break: break-word; max-height: 40vh; overflow: auto;
+    font-size: 13px; font-weight: 650; color: var(--fail-why);
+    white-space: pre-wrap; word-break: break-word;
+    max-height: 40vh; overflow: auto;
   }
-  .fail .row { margin-top: 14px; display: flex; gap: 8px; }
+  .fail .row { margin-top: 16px; display: flex; gap: 10px; }
   .fail button {
-    font: inherit; font-size: 12.5px; padding: 6px 14px; border-radius: 7px;
-    border: 1px solid #cdd8c6; background: #f4f8f1; color: #46523f; cursor: pointer;
+    font: inherit; font-size: 12.5px; padding: 6px 16px; border-radius: 8px;
+    border: 1px solid var(--fail-border); background: var(--fail-btn-bg); color: var(--fail-btn-fg); cursor: pointer;
   }
-  .fail button.primary { background: #7fb356; border-color: #7fb356; color: #fff; }
-  body.is-fail .art, body.is-fail .status { display: none; }
+  .fail button.primary { background: #5f9a4c; border-color: #5f9a4c; color: #fff; }
+  body.is-fail .stage, body.is-fail .status { display: none; }
   body.is-fail .fail { display: flex; }
 
-  /* ── 调试条（只在 `?demo=` 时出现；出货版没有它）──────────────── */
+  /* 调试条（只在 `?demo=` 时出现；出货版没有它）。 */
   .dbg {
     position: fixed; left: 12px; bottom: 12px; display: none; gap: 6px;
     font-size: 11.5px; z-index: 9;
   }
   .dbg button {
-    font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid #ccc;
-    background: #fff; cursor: pointer;
+    font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid #444;
+    background: #222; color: #ddd; cursor: pointer;
   }
   body.dbg-on .dbg { display: flex; }
-
-  /* ── 深色 ────────────────────────────────────────────────────────
-     只换底色与文字：左边那幅拼豆画（画布上的珠子）一个颜色都不动 ——
-     它是素材，不是界面。判据同 `styles.css` 那条：令牌给界面，素材归素材。
-     窗口底色取自主界面的「侧栏」那一格（深色 `#1F1F1F`）。 */
-  :root[data-theme="dark"] body.preview { background: #171717; }
-  :root[data-theme="dark"] .win {
-    background: #1F1F1F;
-    box-shadow: 0 18px 60px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .35);
-  }
-  :root[data-theme="dark"] .status b { color: #cfd9d1; }
-  :root[data-theme="dark"] .fail h3 { color: #e59a80; }
-  :root[data-theme="dark"] .fail p { color: #b7c2b9; }
-  :root[data-theme="dark"] .fail .why { color: #e8f0e9; }
-  :root[data-theme="dark"] .fail button {
-    border-color: #33403a; background: #2a2a2a; color: #dbe4dc;
-  }
-  :root[data-theme="dark"] .fail button.primary {
-    background: #5f9a4c; border-color: #5f9a4c; color: #fff;
-  }
-  :root[data-theme="dark"] .dbg button {
-    border-color: #33403a; background: #2a2a2a; color: #dbe4dc;
-  }
 </style>
 </head>
 <body>
   <div class="win">
-    <div class="art"><canvas id="c"></canvas></div>
+    <div class="stage">
+      <div class="tree-wrap">
+        <img class="tree" src="splash-tree.png" alt="" draggable="false">
+        <span class="sheen" aria-hidden="true"></span>
+      </div>
+    </div>
     <div class="status">
       <div class="status-line">
         <span class="dots"><i></i><i></i><i></i></span>
@@ -195,7 +222,46 @@
     <button onclick="demo('fail')">失败</button>
   </div>
 
-<script src="splash-data.js"></script>
+<!-- 小窗自己的文案表：它在后端起来之前就要画，读不到 `/api/i18n`。
+     键 = 中文原文（与全仓 i18n 同一条约定）。zh 是源码语言，不需要表。
+     放成 JSON 块是为了让测试能逐键核对（页面 `JSON.parse` 它）。 -->
+<script type="application/json" id="splash-i18n">
+{
+  "en": {
+    "正在初始化…": "Initializing…",
+    "正在更新，请稍后。完成后我们将为您重新启动。": "Updating, please wait. We'll restart the app for you when it's done.",
+    "准备就绪": "Ready",
+    "启动失败": "Startup failed",
+    "重试": "Retry",
+    "退出": "Quit"
+  },
+  "fr": {
+    "正在初始化…": "Initialisation…",
+    "正在更新，请稍后。完成后我们将为您重新启动。": "Mise à jour, veuillez patienter. Nous redémarrerons l'application une fois terminé.",
+    "准备就绪": "Prêt",
+    "启动失败": "Échec du démarrage",
+    "重试": "Réessayer",
+    "退出": "Quitter"
+  },
+  "ru": {
+    "正在初始化…": "Инициализация…",
+    "正在更新，请稍后。完成后我们将为您重新启动。": "Обновление, подождите. По завершении мы перезапустим приложение.",
+    "准备就绪": "Готово",
+    "启动失败": "Не удалось запустить",
+    "重试": "Повторить",
+    "退出": "Выйти"
+  },
+  "zh-tw": {
+    "正在初始化…": "正在初始化…",
+    "正在更新，请稍后。完成后我们将为您重新启动。": "正在更新，請稍後。完成後我們將為您重新啟動。",
+    "准备就绪": "準備就緒",
+    "启动失败": "啟動失敗",
+    "重试": "重試",
+    "退出": "退出"
+  }
+}
+</script>
+
 <script>
 "use strict";
 /** 启动轨迹：每走到一步报一声，主进程打到终端（`[splash] boot: <步>`）。
@@ -205,226 +271,84 @@ function boot(tag) {
 }
 boot("script-start");
 
-// ── 界面语言（`?lang=zh|en|…`，由 `main.cjs::openSplash()` 带进来）──────────
-// 小窗自己那几句话（「正在初始化…」/ 失败屏）用哪种语言。
-// 没带参数（浏览器里直接打开预览），按中文（源码语言）。
-const PAGE_LANG = (new URLSearchParams(location.search).get("lang") || "zh").toLowerCase();
-const SHOW_ZH = PAGE_LANG.startsWith("zh");
-//: 英文文案表 —— 键是中文原文（与全仓 i18n 同一条约定：键就是源码里那句话）。
-//: 这个页面不接 `locales/en.json`：它在后端起来之前就要画，
-//:   读不到 `/api/i18n`。所以这几句住在这里，只有这一份。
-const T_EN = {
-  "正在初始化…": "Initializing…",
-  "正在更新，请稍后。完成后我们将为您重新启动。":
-    "Updating, please wait. We'll restart the app for you when it's done.",
-  "准备就绪": "Ready",
-  "启动失败": "Startup failed",
-  "重试": "Retry",
-  "退出": "Quit",
-  "启动素材没读到（splash-data.js）—— 见终端 [splash] 那几行":
-    "Startup artwork failed to load (splash-data.js) — see the [splash] lines in the terminal",
-};
-function L(text) { return SHOW_ZH ? text : (T_EN[text] || text); }
+// 画布尺寸（`?w=&h=`，由 `main.cjs::openSplash()` 带进来，与窗口同一份数）。
+// 浏览器直接打开时没有这两个参数 —— 落回 CSS 里的 600×600 预览默认值。
+// 壳里这两参数**必须有**：缺了就是"窗口比画布大一圈"，黑块外面多一圈透明。
+const PAGE_PARAMS = new URLSearchParams(location.search);
+for (const [q, v] of [["w", "--win-w"], ["h", "--win-h"]]) {
+  const n = Number(PAGE_PARAMS.get(q));
+  if (Number.isFinite(n) && n > 200) {
+    document.documentElement.style.setProperty(v, n + "px");
+  }
+}
+
+// 界面语言（`?lang=zh|en|fr|ru|zh-TW`，由 `main.cjs::openSplash()` 带进来）。
+//: 标签 → 我们真有表的那一门。`zh-Hant` / `zh-HK` 归到繁中；
+//: 认不出的非中文回英文（比中文更可能看得懂）；空 = 源码语言。
+//: ⚠️ 这里与 `main.cjs::interfaceLanguageOf()` 是同一条归一化 ——
+//: 两边都收窄成 `zh / en / fr / ru / zh-tw` 五个码，谁也别再发明第六种写法。
+function normLang(raw) {
+  const t = String(raw || "").toLowerCase().replace(/_/g, "-");
+  if (!t) return "zh";
+  if (/^zh-(tw|hk|mo|hant)/.test(t)) return "zh-tw";
+  if (t.startsWith("zh")) return "zh";
+  if (t.startsWith("fr")) return "fr";
+  if (t.startsWith("ru")) return "ru";
+  return "en";
+}
+const PAGE_LANG = normLang(PAGE_PARAMS.get("lang") || "zh");
+const PACKS = JSON.parse(document.getElementById("splash-i18n").textContent);
+
+function L(text) {
+  if (PAGE_LANG === "zh") return text;
+  const pack = PACKS[PAGE_LANG] || PACKS.en;
+  return (pack && pack[text]) || text;
+}
 /** 把带 `data-i18n` 的静态节点换成当前语言（启动时跑一次）。 */
 function applyLang() {
-  if (SHOW_ZH) return;
+  try { document.documentElement.lang = PAGE_LANG; } catch (e) { /* 只是元数据 */ }
+  if (PAGE_LANG === "zh") return;
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     const key = (el.textContent || "").trim();
-    if (T_EN[key]) el.textContent = T_EN[key];
+    const to = L(key);
+    if (to && to !== key) el.textContent = to;
   });
 }
-//: 定义完立刻用一次 —— 脚本在 body 末尾，静态节点已经在了。
-//:   不能放在 `boot("script-start")` 那一行下面：那时 `SHOW_ZH` 还在 TDZ 里，
-//:   抛出来会被 catch 吞掉，文案静默不换（"没换"长得像"不需要换"）。
 try { applyLang(); } catch (e) { /* 换文案失败不该拦着启动 */ }
-// 素材读不到时，必须当场出声。
-//    症状长这样：画布全空（没有地面、没有动画）、状态永远停在「正在初始化…」、
-//    而终端里一个字都没有 —— 因为脚本死在 `D.palette` 那一行，
-//    后面「收主进程消息」和「开动画」两件事都没注册。
-//    这一段只能用静态 DOM（不能碰下面那些 `let`，它们还在 TDZ 里）。
-const D = window.CRANNIA_BEADS;
-if (!D || !D.frames || !D.palette) {
-  document.body.classList.add("is-fail");
-  const why = document.getElementById("f-why");
-  if (why) why.textContent = L("启动素材没读到（splash-data.js）—— 见终端 [splash] 那几行");
-  throw new Error("[splash] splash-data.js 没加载上：window.CRANNIA_BEADS = " + String(D));
-}
-const PAL = D.palette;
-boot("data-ok");
 
-// ── 素材 → 画布坐标 ──────────────────────────────────────────────
-// (1)-(6) 是逐帧的长树（32x32 格，图纸格距 30px）；
-// (7) 是常驻背景（27x18 格，格距 27px）—— 两者不在同一张画布上，
-// 所以这里由我们自己定"一格画多少像素"，对齐是由构造保证的。
-const BG_PX = 13;      // 背景一格
-const TREE_PX = 9;     // 生长树一格
-//: 地面（每帧最下面那一行棕色珠子）离画布底部多远。
-//: 状态行在画布下面，这两个数一起决定"文字离地面多近"。
-const GROUND_PAD = 10;
-
-/** 「最后一帧里最下面那一行珠子」= 那条棕色地面。 */
-function groundRowOf(fr) {
-  let g = 0;
-  for (let i = 0; i < fr.cells.length; i++) if (fr.cells[i]) g = Math.max(g, i / fr.w | 0);
-  return g;
-}
-
-function drawBead(ctx, x, y, s, fill) {
-  const pad = Math.max(0.6, s * 0.09);
-  const r = Math.max(1, s * 0.22);
-  ctx.beginPath();
-  const X = x + pad, Y = y + pad, Wd = s - pad * 2, Ht = s - pad * 2;
-  ctx.moveTo(X + r, Y);
-  ctx.arcTo(X + Wd, Y, X + Wd, Y + Ht, r);
-  ctx.arcTo(X + Wd, Y + Ht, X, Y + Ht, r);
-  ctx.arcTo(X, Y + Ht, X, Y, r);
-  ctx.arcTo(X, Y, X + Wd, Y, r);
-  ctx.closePath();
-  ctx.fillStyle = fill;
-  ctx.fill();
-}
-
-/** 背景（常驻，一次画好）。左右居中；底边贴着地面。 */
-function drawBg(ctx, g) {
-  const bg = D.background, w = bg.w;
-  const total = w * BG_PX, totalH = bg.h * BG_PX;
-  const ox = (g.cw - total) / 2;
-  const oy = g.groundY - totalH + BG_PX / 2;
-  for (let i = 0; i < bg.cells.length; i++) {
-    const v = bg.cells[i];
-    if (!v) continue;
-    drawBead(ctx, ox + (i % w) * BG_PX, oy + ((i / w) | 0) * BG_PX, BG_PX, PAL[v - 1]);
-  }
-}
-
-// ── 动画 ────────────────────────────────────────────────────────
-const cvs = document.getElementById("c");
-// `getContext("2d")` 可能返回 null（画布上下文拿不到，GPU/合成那一层的事）
-//    —— 那时下面每一句 `ctx.xxx` 都会抛，而抛在起手、看起来就像"页面没反应"。
-//    所以拿不到就带着原因进失败屏（判据：`__ready` 里那次 `redraw()` 必须有画布）。
-const ctx = cvs && cvs.getContext("2d");
-//: 一帧 1 秒。
-//: 6 帧，走完是 6 秒。就绪早于 6 秒时直接跳到最后一帧、不等动画放完
-//: —— 用户已经在等了，不该为了看动画再让他等（这个取舍写死在 `play()` 里）。
-const FRAME_MS = 1000;
-let frame = 0;                 // 正在画第几帧（0 起）
-let ready = false;             // 后端就绪
+//: 状态。`ready` 只给预览模式的假 demo 用；壳里由主进程单向下命令。
+let ready = false;
 let failed = false;
 
-function resize() {
-  const box = cvs.parentElement.getBoundingClientRect();
-  const dpr = window.devicePixelRatio || 1;
-  cvs.width = box.width * dpr; cvs.height = box.height * dpr;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  redraw();
-}
-
-function redraw() {
-  const g = treeGeom();
-  ctx.clearRect(0, 0, g.cw, g.ch);
-  drawBg(ctx, g);
-  // 生长树：居中（"在背景那两棵树中间"）。
-  // 直接画第 `frame` 帧 —— 颜色与形状就是图上那一张。
-  //    而那条棕色地面在每一帧里都有（连第 1 帧都有），所以它
-  //    "一开始就在"，不需要额外画一遍、也不该由动画把它长出来。
-  const F = D.frames[frame];
-  for (let i = 0; i < F.cells.length; i++) {
-    const v = F.cells[i];
-    if (!v) continue;
-    drawBead(ctx, g.ox + (i % F.w) * g.px, g.oy + ((i / F.w) | 0) * g.px,
-             g.px, PAL[v - 1]);
-  }
-}
-
-/** 画与背景共用的几何 —— 一处算。
- *
- *  若拆成两处算（`redraw()` 里一份、背景又一份），以后改格距或窗高，
- *     只会动到一处，而症状是树与背景的地面差几像素 —— 不报错、只觉得有点歪。
- */
-function treeGeom() {
-  const cw = cvs.width / (window.devicePixelRatio || 1);
-  const ch = cvs.height / (window.devicePixelRatio || 1);
-  const px = TREE_PX;
-  const groundY = ch - GROUND_PAD;
-  const ox = (cw - 32 * px) / 2;
-  const oy = groundY - (groundRowOf(D.frames[D.frames.length - 1]) * px + px / 2);
-  return { cw, ch, ox, oy, px, groundY };
-}
-
-/** 一帧一帧地把树长出来（1 秒一帧）。
- *
- *  用 `setInterval`，不用 `requestAnimationFrame`。
- *  判据：`rAF` 在被遮挡/非前台的窗口里根本不触发（Chromium 的
- *  遮挡节流），而小窗刚建出来时常常正是那个状态，动画、「正在初始化…」的推进、
- *  「准备就绪」的落地三件事一起停，看起来像三个 bug。
- *  主进程那边同时给了 `backgroundThrottling: false` —— 两条都要：
- *  只关节流的话，"窗口还没被系统算作可见"那一小段仍然可能吞掉 rAF；
- *  只换定时器的话，被节流时它一样会被拉长到秒级。
- */
-let timer = null;
-function play() {
-  const t0 = Date.now();
-  boot("playing");
-  if (timer) clearInterval(timer);
-  timer = setInterval(() => {
-    const last = D.frames.length - 1;
-    const k = Math.min(last, Math.floor((Date.now() - t0) / FRAME_MS));
-    if (k !== frame) { frame = k; redraw(); }
-    if (ready) { clearInterval(timer); timer = null; }
-  }, 100);
-}
-
 function done() {
-  // 「准备就绪」保留。它显示多久由主进程管
-  //   —— 那边等 `MIN_HOLD_MS = 500` 之后才关小窗、显示主窗。
-  //   时长写在主进程而不是这里：这里再写一个 `setTimeout` 就是两处真相，
-  //      而"到底等了多久"这件事要能在一个地方读出来。
-  document.getElementById("st").textContent = L("准备就绪");
-  document.body.classList.add("done");
+  const st = document.getElementById("st");
+  if (st) st.textContent = L("准备就绪");
 }
-
 function fail(why) {
   failed = true;
   boot("fail: " + (why || "").slice(0, 80));
   document.body.classList.add("is-fail");
-  document.getElementById("f-why").textContent = why || "";
+  const el = document.getElementById("f-why");
+  if (el) el.textContent = why || "";
 }
 
-// ── 给主进程的两个"喊话口" ──────────────────────────────────
-//
-// 主进程用 `webContents.executeJavaScript("window.__ready()")` 调它们。
-// 没有走 IPC / preload —— 这个窗口不需要任何特权，只要能被单向指挥。
-//    走 IPC 就得再写一个 preload 文件、再配一次 `contextBridge`，
-//    而那半面（渲染进程 → 主进程）这里一个字都用不上。
-// 主进程永远只在前两个之一恰好一次地调：就绪 or 失败。
-//
-// 它们直接把结果画出来，不等任何循环。
-//   只把 `ready` 置真、指望 `play()` 那一圈来收尾是不够的 —— 那一圈可能是 rAF、
-//   可能被节流吞掉，「准备就绪」永远不出现，而数据早就到了。
-//   判据：收到消息就该看得见结果，中间不许再依赖"下一个 tick"。
+// 给主进程的三个"喊话口"（`main.cjs` 通过 `splash:state` 发过来）。
+//  它们直接把结果画出来，不依赖任何循环。
 window.__ready = function () {
   ready = true;
-  if (timer) { clearInterval(timer); timer = null; }
-  frame = D.frames.length - 1;
-  redraw();                       // 直接画最后一帧
-  done();                         // 直接落到「准备就绪」
+  done();
   boot("ready");
 };
 window.__fail = function (why) {
-  ready = true;                   // 让动画循环退出（否则它一直转）
-  if (timer) { clearInterval(timer); timer = null; }
+  ready = true;
   fail(why || "");
 };
 
 /** 「正在更新」—— 壳在开小窗之后、起后端之前发现了待安装的更新包。
- *
- *  它与 `__ready` / `__fail` 是同一族：直接把结果画出来，不等任何循环
- *  （动画可能被节流吞掉，而这一句是用户唯一能看到的东西）。
- *  动画继续跑：它还要看 1 到 2 秒，停住反而像卡死。
- */
+ *  树与掠影继续跑，只换那一行字；停住反而像卡死。 */
 window.__updating = function () {
-  document.getElementById("st").textContent =
-    L("正在更新，请稍后。完成后我们将为您重新启动。");
+  const st = document.getElementById("st");
+  if (st) st.textContent = L("正在更新，请稍后。完成后我们将为您重新启动。");
   boot("updating");
 };
 
@@ -433,57 +357,33 @@ window.__updating = function () {
 function retryApp() { window.shell ? window.shell.retry() : location.reload(); }
 function quitApp()  { window.shell ? window.shell.quit()  : window.close(); }
 
+/** 浏览器预览：不连后端，按参数演一遍三种状态。 */
 function demo(mode) {
   ready = false; failed = false;
   document.body.classList.remove("is-fail");
-  document.getElementById("st").textContent = L("正在初始化…");
-  frame = 0; redraw();
+  const st = document.getElementById("st");
+  if (st) st.textContent = L("正在初始化…");
   if (mode === "fail") { setTimeout(() => fail("backend did not become ready (demo)"), 1800); return; }
-  play();
-  // `ok` 那条要晚于 1 帧（1 秒），否则一点就跳完，看不出它是逐帧的。
-  setTimeout(() => { ready = true; }, mode === "slow" ? 9000 : 2600);
+  setTimeout(() => { ready = true; done(); }, mode === "slow" ? 9000 : 2600);
 }
 
 const PARAMS = new URLSearchParams(location.search);
-//: 主进程建这个窗口时会带 `?shell=1`（见 `main.cjs` 的 `openSplash()`）。
-//: 它同时管两件事：① 页面底色透明（壳里那个窗口是 transparent + 无边框）；
-//: ② 不挂那个调试条、不自动跑假的 demo —— 只等主进程喊话。
+//: 主进程建这个窗口时会带 `?shell=1`（见 `main.cjs` 的 `openSplash()`）：
+//:   没有调试条、不自动跑假 demo，只等主进程喊话。
 const IN_SHELL = PARAMS.has("shell");
 if (!IN_SHELL) document.body.classList.add("preview");
 
-try {
-  // `resize()` 必须在 try 里面：它一进来就 `ctx.setTransform(...)`，
-  //    而上下文可能是 null，抛在 try 外面就没人接，整个脚本静默死掉
-  //    （症状与"素材没读到"逐字相同：画布空、字样不变、收不到主进程消息）。
-  if (!ctx) throw new Error("拿不到 2d 画布上下文（getContext 返回 null）");
-  boot("ctx-ok");
-  window.addEventListener("resize", resize);
-  resize();
-  boot("first-paint");     // ← 到这里画布上就该有东西了（第一帧 = 地面 + 小芽）
-
-  if (IN_SHELL) {
-    // 主进程喊话的唯一入口（见 `splash-preload.cjs`）。
-    //   判据是 `window.shell` 在不在，不是 `IN_SHELL` —— 万一 preload 没挂上
-    //   （打包路径写错之类），这里会安静地不动，而动画会一直转下去；
-    //   接不上时至少要能在控制台看见（`main.cjs` 把渲染进程的 console 也转出来）。
-    if (!window.shell) console.error("[splash] preload 没挂上：收不到主进程的消息");
-    else window.shell.onState((s) => {
-      if (s && s.updating) window.__updating();
-      else if (s && s.ok) window.__ready();
-      else window.__fail(s && s.reason);
-    });
-    boot(window.shell ? "listening" : "NO-preload");
-    play();
-  } else {
-    // 浏览器里预览：调试条常驻（只在带 `?demo=` 时加 `dbg-on` 的话，
-    // 双击打开没有参数，就看不见按钮）。
-    document.body.classList.add("dbg-on");
-    demo(PARAMS.get("demo") || "ok");
-  }
-} catch (e) {
-  // 起手任何一步炸了，进失败屏，别留一个"看着像还在加载"的空壳。
-  console.error("[splash] 初始化失败:", e);
-  fail((e && e.message) || String(e));
+if (IN_SHELL) {
+  if (!window.shell) console.error("[splash] preload 没挂上：收不到主进程的消息");
+  else window.shell.onState((s) => {
+    if (s && s.updating) window.__updating();
+    else if (s && s.ok) window.__ready();
+    else window.__fail(s && s.reason);
+  });
+  boot(window.shell ? "listening" : "NO-preload");
+} else {
+  document.body.classList.add("dbg-on");
+  demo(PARAMS.get("demo") || "ok");
 }
 </script>
 </body>

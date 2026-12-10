@@ -159,7 +159,7 @@ def switch(python: Path, home: Path, ref: str, *, ep: dict | None = None,
     reason = str(data.get("reason") or "")
     if reason:
         return False, t("此配置暂无法使用，未设为默认。原因：%s") % reason
-    return True, (t("已设为默认：「%s」。新对话生效；当前这个需重启。")
+    return True, (t("已设为默认：「%s」。新对话生效")
                   % hit["name"])
 
 

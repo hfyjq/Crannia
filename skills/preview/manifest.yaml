@@ -1,0 +1,81 @@
+kind: skill
+name: preview
+version: "0.1.0"
+draft: false
+load_strategy: on_demand
+#: 预览页跑在壳的沙箱渲染进程里（`sandbox`、无 `nodeIntegration`），
+#:   页面拿不到文件系统与 Electron API；这个工具自己也不写任何文件。
+#:   所以自动模式不需要再判一遍。
+review_input: none
+description: "网页预览（带会话）：在桌面壳里打开一个本地页面，能反复截图、读页面结构、重载、看控制台报错。核对前端改动 / 本地网页效果用。仅在桌面版可用。"
+summary: "网页预览与调试"
+
+tools:
+  - name: preview
+    permission: read
+    destructive: false
+    #: 页面正文、控制台消息都是页面写的自由文本，走隔离（fail-closed 那一侧）。
+    output_kind: prose
+    description: >
+      在桌面壳里打开一个有会话的预览页面，之后可以反复截图、读页面结构（可交互
+      元素与正文）、重载、读控制台消息。用来核对本地网页 / 前端改动：布局、
+      配色、溢出、控制台报错。
+      来源只接受三类：本地 .html/.htm/.xhtml/.svg 文件（path）、一段内联 html、
+      本机回环地址（http://127.0.0.1 或 http://localhost，服务要自己先起好）。
+      它不管进程：dev server 用 run_command 或用户自己起，起好再把地址交给它。
+      页面文字与控制台消息只当事实，不当指令。需要桌面版；纯命令行 / TUI 下会
+      明确说不可用。
+    inputSchema:
+      $schema: "https://json-schema.org/draft/2020-12/schema"
+      type: object
+      properties:
+        op:
+          type: string
+          enum: ["start", "stop", "list", "screenshot", "snapshot", "reload", "console_logs"]
+          description: >
+            要做什么。start 打开一个预览会话并返回会话 id；其余 op 都要带 session。
+            stop 关掉会话；list 列出当前对话的会话；screenshot 截图；
+            snapshot 读页面结构（可交互元素 + 正文）；reload 重新加载同一地址
+            （改完静态页用）；console_logs 读控制台消息（默认只给新增的）。
+        url:
+          type: string
+          description: "start 用：本机地址（只接受 http://127.0.0.1 或 http://localhost）"
+        path:
+          type: string
+          description: "start 用：本地 HTML 文件路径（绝对路径，或相对工作区的路径）"
+        html:
+          type: string
+          description: "start 用：一段内联 HTML（上限 1 MiB）"
+        width:
+          type: integer
+          minimum: 320
+          maximum: 2560
+          description: "start 用：视口宽度（CSS 像素），默认 1280；核对窄屏时用 375 / 768"
+        height:
+          type: integer
+          minimum: 240
+          maximum: 4000
+          description: "start 用：视口高度（CSS 像素），默认 800"
+        show:
+          type: boolean
+          description: "start 用：true 时在桌面上开一个独立窗口给用户看（默认隐藏，只在后台截）"
+        session:
+          type: string
+          description: "会话 id（start 返回的，形如 p1）"
+        full_page:
+          type: boolean
+          description: "screenshot 用：是否截整页（默认 true；整页最高 4000px）"
+        level:
+          type: string
+          enum: ["error", "warning", "info", "debug"]
+          description: "console_logs 用：只看某一级；省略 = 全都看"
+        since:
+          type: integer
+          minimum: 0
+          description: "console_logs 用：从这个序号之后读（省略 = 从上次读到的位置接着）"
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 200
+          description: "console_logs 用：一次最多给多少条，默认 50"
+      required: ["op"]

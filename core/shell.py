@@ -80,7 +80,7 @@ from core.approval import command_subject
 from core.i18n import t as tr
 from core.i18n import tr_fmt as trf
 from core.command_policy import (
-    TIER_ALLOW, TIER_DENY, TIER_GUARDED, classify_command, linger_reason,
+    TIER_ALLOW, TIER_DENY, TIER_GUARDED, classify_command_ex, linger_reason,
     no_ask_reason,
 )
 
@@ -1512,8 +1512,8 @@ def run_command(command: str = "", cwd: str = "", timeout_ms: int = 0,
     relax = effective_approval(
         APPROVAL_RELAX if relax else APPROVAL_REMEMBER, spec) >= APPROVAL_RELAX
 
-    tier, reason = classify_command(raw, relax_guarded=relax,
-                                    extra_protected=extra_protected)
+    tier, reason, classify_rule = classify_command_ex(
+        raw, relax_guarded=relax, extra_protected=extra_protected)
 
     if tier == TIER_DENY:
         # 权限解禁（完全权限 + 设置里那个开关），`deny` 档也放行。
@@ -1532,6 +1532,7 @@ def run_command(command: str = "", cwd: str = "", timeout_ms: int = 0,
                 "success": False,
                 "denied": True,
                 "tier": "deny",
+                "classify_rule": classify_rule,
                 "error": reason,
                 "hint": "要用网络请调 `web_fetch`（它走的是出网地板 + 审批闸门）。",
             }
@@ -1558,10 +1559,14 @@ def run_command(command: str = "", cwd: str = "", timeout_ms: int = 0,
     # 现在放行它的门槛比默认低。再算一次严格档（纯函数、零 IO）只为
     # 如实报告，不参与任何判定。
     relaxed_from = ""
+    relaxed_rule = ""
     if relax and tier == TIER_ALLOW:
-        strict, _ = classify_command(raw, extra_protected=extra_protected)
+        strict, _, relaxed_rule = classify_command_ex(
+            raw, extra_protected=extra_protected)
         if strict == TIER_GUARDED:
             relaxed_from = tr(_RELAX_NOTE)
+        else:
+            relaxed_rule = ""
 
     # 免问集：只读 + 简单的那一类不弹窗
     #
@@ -1634,7 +1639,9 @@ def run_command(command: str = "", cwd: str = "", timeout_ms: int = 0,
             + _cmd_auto_note(),
             ask_index=ask_index, footer=True,
             subject=subject, detail=reason or relaxed_from,
-            cwd=str(work_dir), tier=tier, relaxed_from=relaxed_from,
+            cwd=str(work_dir), tier=tier,
+            classify_rule=classify_rule, relaxed_rule=relaxed_rule,
+            relaxed_from=relaxed_from,
             # 选项 2 会记成哪条规则（空串 = 只能整条精确匹配）。
             #    它一路带到两条通道上（文本那份进 `prompt`、浮窗那份进
             #    `build_payload` 的选项标签）—— 把规则给用户看，

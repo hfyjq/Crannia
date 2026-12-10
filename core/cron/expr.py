@@ -68,7 +68,14 @@ _HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
 class RuleError(ValueError):
-    """规则不合法。消息里必须带路线（不承诺兑现不了的事、也不空手拒）。"""
+    """规则不合法。消息里必须带路线（不承诺兑现不了的事、也不空手拒）。
+
+    `code` 是稳定的机器判据：改措辞不变，改判据才变。
+    """
+
+    def __init__(self, message: str, code: str = "invalid") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 # ------------------------------------------------------------------
@@ -111,38 +118,42 @@ def _tzinfo(name: Optional[str]) -> Optional[Any]:
         return None
     if ZoneInfo is None:
         raise RuleError("这台机器上没有 zoneinfo，不能按时区名解析；"
-                        "去掉 tz 字段按本机时区走，或升级 Python")
+                        "去掉 tz 字段按本机时区走，或升级 Python",
+                        "zoneinfo_missing")
     try:
         return ZoneInfo(name)
     except Exception as exc:  # noqa: BLE001
         raise RuleError("认不出时区 %r（要 IANA 名，如 Asia/Shanghai）：%s"
-                        % (name, exc)) from exc
+                        % (name, exc), "tz_unknown") from exc
 
 
 def _hhmm(raw: Any) -> tuple:
     if not isinstance(raw, str) or not _HHMM.match(raw):
-        raise RuleError("at 要是 24 小时制的 \"HH:MM\"（例 \"08:30\"），收到 %r" % (raw,))
+        raise RuleError("at 要是 24 小时制的 \"HH:MM\"（例 \"08:30\"），收到 %r" % (raw,),
+                        "at_format")
     hh, mm = raw.split(":")
     return int(hh), int(mm)
 
 
 def _values(sel_type: str, values: Any) -> tuple:
     if not isinstance(values, (list, tuple)) or not values:
-        raise RuleError("selectors 里 type=%r 的 values 要是非空数组" % sel_type)
+        raise RuleError("selectors 里 type=%r 的 values 要是非空数组" % sel_type,
+                        "selector_values")
     if sel_type == "weekdays":
         out = []
         for v in values:
             if not isinstance(v, int) or isinstance(v, bool) or not (1 <= v <= 7):
                 raise RuleError(
                     "weekdays 用 **ISO 口径 1=周一 … 7=周日**（不是 cron 的 0=周日）；"
-                    "收到 %r" % (v,))
+                    "收到 %r" % (v,), "weekday_iso")
             out.append(v)
         return tuple(sorted(set(out)))
     if sel_type == "month_days":
         out = []
         for v in values:
             if not isinstance(v, int) or isinstance(v, bool) or not (1 <= v <= 31):
-                raise RuleError("month_days 要是 1..31 的整数（每月几号），收到 %r" % (v,))
+                raise RuleError("month_days 要是 1..31 的整数（每月几号），收到 %r" % (v,),
+                                "month_day_range")
             out.append(v)
         return tuple(sorted(set(out)))
     # dates: [[月, 日], …]
@@ -150,13 +161,15 @@ def _values(sel_type: str, values: Any) -> tuple:
     for v in values:
         if (not isinstance(v, (list, tuple)) or len(v) != 2
                 or not all(isinstance(x, int) and not isinstance(x, bool) for x in v)):
-            raise RuleError("dates 要是 [[月, 日], …]（例 [[4,21],[6,1]]），收到 %r" % (v,))
+            raise RuleError("dates 要是 [[月, 日], …]（例 [[4,21],[6,1]]），收到 %r" % (v,),
+                            "date_shape")
         m, d = int(v[0]), int(v[1])
         if not (1 <= m <= 12) or not (1 <= d <= 31):
-            raise RuleError("dates 的月要 1..12、日要 1..31，收到 [%d, %d]" % (m, d))
+            raise RuleError("dates 的月要 1..12、日要 1..31，收到 [%d, %d]" % (m, d),
+                            "date_range")
         if d > calendar.monthrange(2000, m)[1] and d != 29:
             # 2000 是闰年，monthrange 给的是该月上限。【不拒 2/29】
-            raise RuleError("%d 月没有 %d 日" % (m, d))
+            raise RuleError("%d 月没有 %d 日" % (m, d), "date_not_exist")
         out.append((m, d))
     return tuple(sorted(set(out)))
 
@@ -167,12 +180,14 @@ def parse_rule(raw: Any) -> Rule:
     错误消息带路线（写错星期几是最常见的一种，所以那一条专门点名 ISO 口径）。
     """
     if not isinstance(raw, dict):
-        raise RuleError("rule 要是一个对象（dict），收到 %r" % (type(raw).__name__,))
+        raise RuleError("rule 要是一个对象（dict），收到 %r" % (type(raw).__name__,),
+                        "rule_type")
 
     kind = raw.get("kind")
     if kind not in _KINDS:
         raise RuleError("kind 要是 %s 之一，收到 %r"
-                        % (" / ".join(repr(k) for k in _KINDS), kind))
+                        % (" / ".join(repr(k) for k in _KINDS), kind),
+                        "kind_unknown")
 
     tz_name = raw.get("tz") or None
     _tzinfo(tz_name)          # 早失败：非法时区名在这里就拒
@@ -181,11 +196,11 @@ def parse_rule(raw: Any) -> Rule:
         at = raw.get("at")
         if not isinstance(at, str) or not at.strip():
             raise RuleError("kind=once 要有 at（ISO 时刻，**带偏移**最好，"
-                            "例 \"2026-10-20T09:00:00+08:00\"）")
+                            "例 \"2026-10-20T09:00:00+08:00\"）", "once_at_missing")
         try:
             when = datetime.fromisoformat(at.strip())
         except ValueError as exc:
-            raise RuleError("at 不是合法 ISO 时刻：%r" % (at,)) from exc
+            raise RuleError("at 不是合法 ISO 时刻：%r" % (at,), "once_at_iso") from exc
         if when.tzinfo is None:
             # 宽松收下（模型容易漏偏移），按任务的 tz / 本机解释 —— 但要说出来
             when = when.replace(tzinfo=_tzinfo(tz_name) or datetime.now().astimezone().tzinfo)
@@ -194,25 +209,29 @@ def parse_rule(raw: Any) -> Rule:
     if kind == "every":
         secs = raw.get("seconds")
         if not isinstance(secs, int) or isinstance(secs, bool):
-            raise RuleError("kind=every 要有 seconds（整数秒），收到 %r" % (secs,))
+            raise RuleError("kind=every 要有 seconds（整数秒），收到 %r" % (secs,),
+                            "every_seconds_type")
         if secs < MIN_INTERVAL_SECONDS:
             raise RuleError("固定间隔最短 %d 秒（%d 分钟）；收到 %d 秒"
-                            % (MIN_INTERVAL_SECONDS, MIN_INTERVAL_SECONDS // 60, secs))
+                            % (MIN_INTERVAL_SECONDS, MIN_INTERVAL_SECONDS // 60, secs),
+                            "interval_too_short")
         return Rule(kind="every", seconds=secs, tz=tz_name)
 
     # kind == "repeat"
     hour, minute = _hhmm(raw.get("at"))
     sels_raw = raw.get("selectors") or []
     if not isinstance(sels_raw, (list, tuple)):
-        raise RuleError("selectors 要是数组（给空数组 = 每天）")
+        raise RuleError("selectors 要是数组（给空数组 = 每天）", "selectors_type")
     sels = []
     for item in sels_raw:
         if not isinstance(item, dict):
-            raise RuleError("selectors 的每一项要是对象，收到 %r" % (type(item).__name__,))
+            raise RuleError("selectors 的每一项要是对象，收到 %r" % (type(item).__name__,),
+                            "selector_item_type")
         st = item.get("type")
         if st not in _SELECTOR_TYPES:
             raise RuleError("selector 的 type 要是 %s 之一，收到 %r"
-                            % (" / ".join(repr(t) for t in _SELECTOR_TYPES), st))
+                            % (" / ".join(repr(t) for t in _SELECTOR_TYPES), st),
+                            "selector_type")
         if st == "daily":
             sels.append(Selector("daily"))
         else:
@@ -227,7 +246,8 @@ def parse_rule(raw: Any) -> Rule:
 
 def _aware_now(now: datetime, tzinfo: Optional[Any]) -> datetime:
     if now.tzinfo is None:
-        raise RuleError("now 必须是**带时区**的 datetime（裸的本地时间没有唯一解释）")
+        raise RuleError("now 必须是**带时区**的 datetime（裸的本地时间没有唯一解释）",
+                        "now_naive")
     return now.astimezone(tzinfo) if tzinfo is not None else now
 
 

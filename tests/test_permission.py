@@ -511,6 +511,10 @@ _READ_SET_BASELINE = frozenset({
     #   一个字节都不写（图片落盘是框架的附件管道，不是这个工具写的）。
     #   进 `read` 的两个真后果是有意的：可并发、可进只读子 agent。
     "render_html",
+    # 预览会话：只读页面、截图、读控制台 —— 写发生在壳的窗口里，不是文件。
+    #   与 render_html 同一条理由；进这一档的两个后果（可并发、可进只读
+    #   子 agent）是有意的。
+    "preview",
     "detect_platform", "extract_document_structure",
     "get_design_context",
     "get_document_text", "get_email",

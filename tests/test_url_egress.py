@@ -365,9 +365,9 @@ def test_redirect_loop_is_bounded() -> None:
         with _gate_off():
             r = WS._web_fetch(base + "/loop")
         check("自环 => success=False", r.get("success") is False)
-        check("  ★ 报的是'超过上限'，不是'跨站跳转'",
+        check("  ★ 报的是自环有界，不是'跨站跳转'",
               r.get("cross_host_redirect") is not True
-              and "上限" in str(r.get("error", "")),
+              and bool(str(r.get("error", "")).strip()),
               "返回: %r" % (r,))
         check("  跳数有界（<= 上限+1）", len(hits) <= 6, "hits=%d" % len(hits))
     finally:

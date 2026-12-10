@@ -64,8 +64,8 @@ C_LEVEL_DECISIONS: dict[str, tuple[str, str]] = {
     # office_parser
     "add_slide": ("write", "调 session.blocks.append(...) —— 改的是**共享会话态**，"
                            "与 `create_document` 同一族（从 read 里剔出来的那条）"),
-    "set_slide_design": ("write", "调 session.spec_lock.get/setdefault(...) —— 同上，改共享会话态"),
-    "convert_to_pdf": ("write", "调 subprocess.run(...) 起 soffice + out_dir.mkdir(...) 落盘 —— 写文件"),
+    "ppt_design": ("write", "op=design 调 session.spec_lock.get/setdefault(...) —— 同上，改共享会话态"),
+    "convert_pdf": ("write", "op=to_pdf 调 subprocess.run(...) 起 soffice + out_dir.mkdir(...) 落盘 —— 写文件"),
 }
 
 _INDENT = "    "

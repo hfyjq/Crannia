@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from . import win32
+from .backend import LockState, backend
 
 
 class TakeoverError(RuntimeError):
@@ -113,6 +114,11 @@ class Takeover:
     #: 用途：`list_windows` 把它们剔出去，`window_decision` 也据此拒绝 ——
     #: 用户绝不该把"控制 Crannia 自己"授权出去（那等于把急停按钮交出去）。
     our_pids: set[int] = field(default_factory=set)
+    #: 启用那一刻的锁屏状态（`locked / unlocked / unknown`）—— 只作读数。
+    lock_state_at_enable: str = ""
+    #: 锁屏检测不可用时，用户是否已在启用那一刻知情并继续。
+    #: 只有 `True` 才允许注入前放行；否则 `UNKNOWN` 一律拒注入（观察不受影响）。
+    allow_unknown_lock: bool = False
 
 
 _lock = threading.RLock()
@@ -130,27 +136,47 @@ _enable_lock = threading.Lock()
 def enable(owner: str) -> tuple[bool, str]:
     """开启接管。模式校验在调用方（这里不 import `core.modes`，避免循环）。"""
     global _state
-    if not win32.IS_WINDOWS:
+    if backend.name == "unsupported":
         #: 这条会出现在按钮旁的提示里 —— 跟着界面语言走，与别的消息同一处取。
         from core import i18n
         return False, i18n.t("接管模式只支持 Windows 桌面（当前系统 %s）") % sys.platform
     if not owner:
         return False, "拿不到当前会话"
-    if win32.is_locked():
+    #: 锁屏状态是三态（见 `backend.LockState`）：`UNKNOWN` 不是「没锁」。
+    #: 启用这一刻用户正坐在机器前点按钮 —— `UNKNOWN` 允许继续，但要把风险
+    #: 说出来，并把「已知情」记进会话，注入前才放行（见 `guard.preflight`）。
+    try:
+        lock = backend.permission.lock_state()
+    except Exception:                                   # noqa: BLE001
+        lock = LockState.UNKNOWN
+    if lock is LockState.LOCKED:
         return False, "桌面已锁屏 —— 先解锁再启用接管"
+    warn = ""
+    if lock is LockState.UNKNOWN:
+        from core import i18n
+        warn = i18n.t("锁屏检测当前不可用，请在锁屏前手动终止接管")
+    # 后端选到了、但底层通道不通时不许启用。
+    #   Wayland 就是这种情况：有会话，但 portal 和 uinput 都没配好时"看"和"动"
+    #   都做不了。启用一个什么都干不了的后端，比明确说"缺什么"更糟。
+    try:
+        _inj_ok, _inj_why = backend.permission.can_inject()
+    except Exception as _exc:                           # noqa: BLE001
+        _inj_ok, _inj_why = False, "%s: %s" % (type(_exc).__name__, _exc)
+    if not _inj_ok:
+        return False, "注入通道不可用 —— %s" % (_inj_why or "后端没有报告原因")
     # 整段串行：两个通道同时按「启用」不能装出两套钩子 / 两半状态。
     with _enable_lock:
         with _lock:
             if _state is not None:
                 if _state.owner == owner:
-                    return True, "接管已经开着"
+                    return True, ""       # 第二个分量只装「启用时的提醒」
                 return False, "另一个对话正在接管这台电脑 —— 先在那里退出再启用"
         # 急停钩子是启用的一部分，不是可选项：装不起来就不许启用
         #   （否则"用户一碰键鼠就退出"这条承诺是空的）。
         #   在发布状态之前装 —— 不能出现"已经算开着、但钩子还没起来"的窗口。
         try:
             from . import watch
-            ours = win32.our_pids()
+            ours = backend.permission.our_pids()
             ok, why = watch.start(ours)
             if not ok:
                 return False, why
@@ -158,8 +184,10 @@ def enable(owner: str) -> tuple[bool, str]:
             return False, "急停钩子装不起来（%s: %s）—— 拒绝启用接管" % (
                 type(exc).__name__, exc)
         with _lock:
-            _state = Takeover(owner=owner, our_pids=set(ours))
-        return True, ""
+            _state = Takeover(owner=owner, our_pids=set(ours),
+                              lock_state_at_enable=lock.value,
+                              allow_unknown_lock=(lock is LockState.UNKNOWN))
+        return True, warn
 
 
 def disable(reason: str = "") -> str:
@@ -260,16 +288,30 @@ def enabled_for(session_id: str) -> bool:
         return bool(_state is not None and session_id and _state.owner == session_id)
 
 
+def unknown_lock_allowed() -> bool:
+    """这一次接管是否在「锁屏检测不可用」下由用户确认开启。
+
+    只给 `guard.preflight` 用：`UNKNOWN` 时它决定注入是否放行。
+    没启用 / 不是那一次确认过的会话 -> False（危险侧默认停）。
+    """
+    with _lock:
+        return bool(_state is not None and _state.allow_unknown_lock)
+
+
 def status() -> dict:
     with _lock:
         if _state is None:
             return {"enabled": False, "owner": "", "started_at": 0,
                     "authorized": [], "stop_reason": "", "armed": False,
+                    "lock_state": "", "allow_unknown_lock": False,
                     "last_stop": dict(_last_stop)}
         return {"enabled": True, "owner": _state.owner,
                 "started_at": _state.started, "authorized": sorted(_state.authorized),
                 "stop_reason": _state.stop_reason, "armed": bool(_state.armed),
-                "armed_at": _state.armed_at, "last_stop": dict(_last_stop)}
+                "armed_at": _state.armed_at,
+                "lock_state": _state.lock_state_at_enable,
+                "allow_unknown_lock": bool(_state.allow_unknown_lock),
+                "last_stop": dict(_last_stop)}
 
 
 def _require(session_id: str) -> Takeover:

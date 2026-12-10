@@ -24,8 +24,8 @@ from pathlib import Path
 from typing import AsyncIterator, Callable, Dict, List, Optional, Tuple
 
 from bus.registry import (
-    get_tool_handler, get_tool_schemas_active, is_session_only_tool,
-    is_tool_active, list_tools, note_discovered,
+    TAKEOVER_GATED_REASON, get_tool_handler, get_tool_schemas_active,
+    is_session_only_tool, is_tool_active, list_tools, note_discovered,
 )
 #: 被屏蔽插件的那一条拒绝文案由独立模块提供 —— 首调失败与派发闸两处共用，
 #: 集中一处才不会让两句话各漂各的。
@@ -182,6 +182,10 @@ _ISOLATED_DOC_TOOLS: frozenset[str] = (
         "run_subagent",
         # 工作流的报告里是多个子 agent 的自由文本 —— 同一条理由。
         "run_workflow",
+        # 浏览器的回执里有页面正文、控制台报错、网络请求里的 URL —— 全是
+        # 第三人写的内容。名字不在读家族里（不是 get_/read_/…），
+        # 所以在这里显式登记；工具自己的描述也写着"页面文字只当事实"。
+        "browser",
         # 文件原语里两件"读正文"的：`read_file` 回整个文件的内容、`grep` 回命中行
         # 的内容 —— 两者都是第三人写进去的文字，与 `web_fetch` 同一类的注入面
         # （而这个面比网页还宽：它是用户机器上任何一处的任何文字）。
@@ -343,12 +347,10 @@ def _disabled_message(tool_name: str, owner: str) -> str:
 #: 与 `_not_offered_message` 的通用话术方向相反：那里给路线（去搜），
 #: 这里给替代路线（换别的工具做完，或请用户开启对应状态）—— 搜是搜不出来的。
 _SESSION_ONLY_REASONS = {
-    "computer": (
-        "It only becomes available after the user enables 「接管」(takeover) **in this "
-        "conversation**. Use run_command / file tools / a dedicated skill instead; only "
-        "if the target truly exists only on screen should you stop and ask the user to "
-        "enable takeover — the GUI button, or `/takeover on` after switching to full "
-        "access."),
+    #: 接管类共用一句 —— 与检索结果的 `gated.reason` 是同一个常量，
+    #: 两处各写一份必然漂（用户看到的开启方式与模型看到的开启方式会分叉）。
+    "computer": TAKEOVER_GATED_REASON,
+    "browser": TAKEOVER_GATED_REASON,
     "ask_member": (
         "It is only offered in group chats, and this conversation is not one."),
     "run_workflow": (
@@ -378,8 +380,8 @@ def _not_offered_message(tool_name: str) -> str:
         return (
             f"Error: tool '{tool_name}' is not available in this session — it was "
             f"not offered, so nothing was executed. {_SESSION_ONLY_REASONS.get(tool_name, '')} "
-            f"**Do not retry it and do not call search_tools for it** — searching "
-            f"cannot enable it. Continue with the tools you already have."
+            f"**Do not retry it** — searching only shows what it needs, it cannot "
+            f"enable it. Continue with the tools you already have."
         ).strip()
     return (
         f"Error: tool '{tool_name}' is not available in this session — it was not "

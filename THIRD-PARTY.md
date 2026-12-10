@@ -208,7 +208,6 @@ MPL-2.0 是**文件级** copyleft：未修改的文件随包分发并保留声�
 | 组件 | 版本 | 许可 | 许可文件 |
 |---|---|---|---|
 | **CPython**（自带解释器） | 3.13.16 | **PSF-2.0** | `python/LICENSE.txt` |
-| **Tcl/Tk** | 8.6 | **Tcl/Tk license（BSD 风格）** | `python/tcl/tk8.6/license.terms` |
 | **Electron** | 44.7.0 | **MIT** | `release/win-unpacked/LICENSE.electron.txt` |
 | **Chromium**（Electron 内置） | 随 Electron 44.7.0 | **BSD-3-Clause + 第三方声明** | `release/win-unpacked/LICENSES.chromium.html` |
 | **FFmpeg**（`opencv_videoio_ffmpeg500_64.dll`） | 5.0 | **LGPL-2.1** | `cv2/LICENSE-3RD-PARTY.txt` |

@@ -288,6 +288,12 @@ def capture_window(hwnd: int, *, allow_screen_fallback: bool = True) -> CaptureR
       "左边一张小图、右边一大片黑"，而它按图里的像素算出来的坐标会整体偏小
       （本机 150% 缩放下实际偏 1.46 倍）。
     """
+    #: X11 走自己的实现（XGetImage，零授权）；Windows 走下面的 PrintWindow/BitBlt。
+    #:   分发点放在入口而不是散在每个调用方 —— 调用方只认 `capture_window`。
+    from .backend import backend as _be
+    if _be.name == "x11":
+        from .backends import x11_capture
+        return x11_capture.capture_window(hwnd, allow_screen_fallback=allow_screen_fallback)
     if not win32.IS_WINDOWS:
         raise CaptureError("接管模式只支持 Windows 桌面（当前系统 %s）" % sys.platform)
     info = win32.window_info(hwnd)

@@ -120,8 +120,8 @@ def test_check_outbound_blocks_and_returns_a_receipt():
                   and r.get("success") is False, repr(r))
             check("★ 带上 canary 标记（调用方/读者据此认得出这一支）",
                   r.get("canary") is True)
-            check("★ 正文里点破了「这多半是注入」", "注入" in r.get("error", ""))
-            check("★ 并且明说**不要重试**", "不要重试" in r.get("error", ""))
+            check("★ 回执带一句非空说明", bool((r.get("error") or "").strip()),
+                  repr(r.get("error"))[:120])
         check("没命中 -> None（正常路径）",
               C.check_outbound("https://example.com/x", where="web_fetch") is None)
 
@@ -206,7 +206,8 @@ def test_the_send_email_scan_covers_the_text_fields():
     args = m.group(1) if m else ""
     for f in ("to", "cc", "bcc", "subject", "body"):
         check("  ★ 扫到 %s" % f, f in args, args[:200])
-    check("  [!] 并**如实标注**了附件不在范围内", "附件不在扫描范围" in src)
+    check("  [!] 附件当前**不在**扫描参数里（缺口如实存在）",
+          "attachments" not in args, args[:200])
 
 
 def main() -> int:

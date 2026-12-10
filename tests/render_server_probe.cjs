@@ -53,8 +53,27 @@ function request(port, { method = "POST", path = "/render", token = TOKEN, body 
       failed_requests: [{ url: "file:///missing.png", error: "ERR_FILE_NOT_FOUND" }],
     };
   };
-  const srv = createRenderServer({ token: TOKEN, render, logger: { warn() {} } });
+  //: 预览端点：同一套鉴权 / body 上限，结果原样回（Buffer 转 base64）。
+  let previewSeen = null;
+  const preview = async (payload) => {
+    previewSeen = payload;
+    if (payload && payload.op === "BOOM") throw new Error("boom-preview");
+    if (payload && payload.op === "png") {
+      return { png: PNG, width: 10, height: 20, id: "p1" };
+    }
+    return { op: payload && payload.op, echo: payload && payload.owner };
+  };
+  const srv = createRenderServer({
+    token: TOKEN, render, preview, logger: { warn() {} },
+  });
   const port = await srv.listen(0);
+
+  //: 没注入 preview 的服务器上，/preview 应当和陌生路径一样是 404。
+  const bare = createRenderServer({ token: TOKEN, render, logger: { warn() {} } });
+  const barePort = await bare.listen(0);
+  const rb = await request(barePort, { path: "/preview", body: "{}" });
+  check("no preview hook -> /preview is 404", rb.status === 404, String(rb.status));
+  await bare.close();
 
   const r1 = await request(port, { method: "GET" });
   check("GET is 404 (only POST /render)", r1.status === 404, String(r1.status));
@@ -86,6 +105,34 @@ function request(port, { method = "POST", path = "/render", token = TOKEN, body 
   check("render() throwing becomes 500 + the message",
         r6.status === 500 && r6.json && r6.json.ok === false
         && /boom-render/.test(String(r6.json.error || "")), r6.raw.slice(0, 160));
+
+  const p1 = await request(port, { path: "/preview",
+    body: JSON.stringify({ op: "list", owner: "w:private" }) });
+  check("valid preview call is 200 + ok + passthrough",
+        p1.status === 200 && p1.json && p1.json.ok === true
+        && p1.json.op === "list" && p1.json.echo === "w:private",
+        p1.raw.slice(0, 160));
+  check("preview() received the payload verbatim",
+        previewSeen && previewSeen.op === "list" && previewSeen.owner === "w:private",
+        JSON.stringify(previewSeen));
+
+  const p2 = await request(port, { path: "/preview", token: "" });
+  check("preview shares the token check", p2.status === 403, String(p2.status));
+
+  const p3 = await request(port, { path: "/preview",
+    body: JSON.stringify({ op: "png" }) });
+  check("a Buffer png is base64-encoded",
+        p3.status === 200 && p3.json && p3.json.png === PNG.toString("base64")
+        && p3.json.id === "p1", p3.raw.slice(0, 120));
+
+  const p4 = await request(port, { path: "/preview",
+    body: JSON.stringify({ op: "BOOM" }) });
+  check("preview() throwing becomes 500 + the message",
+        p4.status === 500 && p4.json && p4.json.ok === false
+        && /boom-preview/.test(String(p4.json.error || "")), p4.raw.slice(0, 160));
+
+  const p5 = await request(port, { path: "/preview", method: "GET" });
+  check("GET /preview is 404 (POST only)", p5.status === 404, String(p5.status));
 
   await srv.close();
   console.log("");

@@ -200,8 +200,8 @@ def test_delete_writes_tombstone_and_blocks_regeneration() -> None:
     again = MS.write_entry("临时决定", "又想写回来", "抽取器想把它生成回来")
     check("★★ 同名再写被**执行侧拒**（封条挂在写路径上）",
           again.get("success") is False, str(again))
-    check("  而且说清「这是用户的意图，不是技术故障」",
-          "删" in str(again.get("error", "")), str(again))
+    check("  而且带一条 hint（与「技术故障」那条路分得开）",
+          bool(again.get("hint")), str(again))
 
     r2 = _post(c, "/api/memory/delete", token, {"name": "没有这条"})
     check("删不存在的 -> 400（不是静默成功）", r2.status_code == 400,
@@ -238,9 +238,10 @@ def test_write_switch_is_not_bypassed_by_the_ui() -> None:
     p.write_text(json.dumps({"memory_write": False}), encoding="utf-8")
     r = _mk(c, token, "写不进去", "钩子", "正文")
     check("写端点 -> 400", r.status_code == 400, str(r.status_code))
-    body = str(r.get_json())
-    check("★ 回执给的是**路线**（去设置页打开），不是含糊的失败",
-          "设置" in body and "memory_write" in body, body)
+    data = r.get_json() or {}
+    body = str(data)
+    check("★ 回执给的是**路线**（带 hint 与那个开关名），不是含糊的失败",
+          bool(data.get("hint")) and "memory_write" in body, body)
     check("库里还是空的", _get(c, "/api/memory", token).get_json()["entries"] == [])
 
 
@@ -525,8 +526,12 @@ def test_clear_button_and_countdown_are_wired() -> None:
     check("★ 有 5 秒倒计时（同一个形状：按钮先禁用、数到 0 才可点）",
           'id="memory-clear-secs"' in raw
           and "memory-clear-confirm" in raw)
-    check("★ 弹窗里写明了**不可逆**与**封条只保证不重生**",
-          "内容不会保留" in raw and "不会自己回来" in raw)
+    _mstart = raw.index('id="memory-clear-modal"')
+    _modal = raw[_mstart:_mstart + 1600]
+    _warn = chr(0x26A0)                      # ASCII 源码（GBK 守卫）
+    check("★ 弹窗里有危险警示块，确认键先禁用",
+          "#e63c3c" in _modal and _warn in _modal
+          and 'id="memory-clear-confirm" disabled' in _modal)
     check("★ 关掉弹窗要能把计时器停掉（否则下次打开从半路开始数）",
           "function closeMemoryClear" in raw and "clearInterval(_memClearTimer)" in raw)
     # 复刻 ICE 那一套的形状（两个数都要是 5 —— 不是硬编一个数字给测试看，

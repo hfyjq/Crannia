@@ -33,11 +33,15 @@ from __future__ import annotations
 import ctypes
 import sys
 import threading
-from ctypes import wintypes
 
 from . import guard, win32
 
 IS_WINDOWS = sys.platform == "win32"
+#: `ctypes.wintypes` 在 Linux 上 import 就抛 —— 这一句必须留在平台判断里。
+#: 修前它写在顶层：Linux 上导入 watch 就失败，而 `session.enable()` 把
+#: "装急停钩子"当启用的硬前置 -> 整个接管在 Linux 上永远启不来（评审 B1）。
+if IS_WINDOWS:
+    from ctypes import wintypes
 
 WH_KEYBOARD_LL = 13
 WH_MOUSE_LL = 14
@@ -62,27 +66,25 @@ WPARAM = ctypes.c_size_t
 LPARAM = ctypes.c_ssize_t
 
 
-class KBDLLHOOKSTRUCT(ctypes.Structure):
-    _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD),
-                ("flags", wintypes.DWORD), ("time", wintypes.DWORD),
-                ("dwExtraInfo", ctypes.c_size_t)]
+if IS_WINDOWS:                                       # pragma: no cover - 平台分支
+    class KBDLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD),
+                    ("flags", wintypes.DWORD), ("time", wintypes.DWORD),
+                    ("dwExtraInfo", ctypes.c_size_t)]
 
+    class POINT(ctypes.Structure):
+        _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
 
-class POINT(ctypes.Structure):
-    _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
+    class MSLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [("pt", POINT), ("mouseData", wintypes.DWORD),
+                    ("flags", wintypes.DWORD), ("time", wintypes.DWORD),
+                    ("dwExtraInfo", ctypes.c_size_t)]
 
-
-class MSLLHOOKSTRUCT(ctypes.Structure):
-    _fields_ = [("pt", POINT), ("mouseData", wintypes.DWORD),
-                ("flags", wintypes.DWORD), ("time", wintypes.DWORD),
-                ("dwExtraInfo", ctypes.c_size_t)]
-
-
-class MSG(ctypes.Structure):
-    _fields_ = [("hwnd", wintypes.HWND), ("message", wintypes.UINT),
-                ("wParam", WPARAM), ("lParam", LPARAM),
-                ("time", wintypes.DWORD), ("pt", POINT),
-                ("lPrivate", wintypes.DWORD)]
+    class MSG(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("message", wintypes.UINT),
+                    ("wParam", WPARAM), ("lParam", LPARAM),
+                    ("time", wintypes.DWORD), ("pt", POINT),
+                    ("lPrivate", wintypes.DWORD)]
 
 
 if IS_WINDOWS:                                       # pragma: no cover - 平台分支
@@ -259,12 +261,24 @@ def _do_disable(reason: str) -> None:
 
 
 def start(our_pids: set[int]) -> tuple[bool, str]:
+    """装急停钩子。Linux 走 `backends/linux_watch.py`（X11 = XRecord；
+    Wayland 观察不到全局输入 -> 如实拒绝 —— 见评审 B1）。"""
+    if not IS_WINDOWS:
+        from .backends import linux_watch
+        return linux_watch.start(our_pids)
     return _w.start(our_pids)
 
 
 def stop() -> None:
+    if not IS_WINDOWS:
+        from .backends import linux_watch
+        linux_watch.stop()
+        return
     _w.stop()
 
 
 def running() -> bool:
+    if not IS_WINDOWS:
+        from .backends import linux_watch
+        return linux_watch.running()
     return bool(_w.thread and _w.thread.is_alive())

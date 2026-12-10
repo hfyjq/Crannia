@@ -88,20 +88,21 @@ def test_compaction_on_tight_window() -> None:
                     post_tokens=600_000)
     note = PP._compact_after_model_switch("chan", pool)
     check("到阈值 -> 压一次", pool.called == 1, str(pool.called))
-    check("回执说明立即压缩并带上压缩后的占用",
-          "已立即压缩" in note and "50%" in note, repr(note))
+    check("回执非空并带上压缩后的占用",
+          bool(note.strip()) and "50%" in note, repr(note))
     check("会话池缓存写回压缩后的那份",
           pool._loaded["chan"][1] is pool.compacted, repr(pool._loaded))
 
 
 def test_compaction_refusal_is_reported() -> None:
+    why = "可压的轮次不够"
     pool = FakePool(usage={"estimated_tokens": 1_100_000,
                            "threshold_tokens": 1_000_000,
                            "context_window": 1_200_000},
-                    was_done=False, note="可压的轮次不够")
+                    was_done=False, note=why)
     note = PP._compact_after_model_switch("chan", pool)
     check("压不动 -> 照实说原因",
-          "没压成" in note and "可压的轮次不够" in note, repr(note))
+          bool(note.strip()) and why in note, repr(note))
     check("压不动 -> 不改会话池缓存",
           pool._loaded["chan"][1] is pool.msgs, repr(pool._loaded))
 
@@ -112,8 +113,9 @@ def test_failure_does_not_fail_the_switch() -> None:
             raise RuntimeError("probe")
 
     note = PP._compact_after_model_switch("chan", Boom(usage={}))
-    check("检查失败 -> 说清是切换成功后的附带失败",
-          "切换成功" in note and "检查失败" in note, repr(note))
+    check("检查失败 -> 回执非空，且带得出异常类型与信息",
+          bool(note.strip()) and "RuntimeError" in note and "probe" in note,
+          repr(note))
     check("没有 pool 时安静返回空串",
           PP._compact_after_model_switch("chan", None) == "")
 

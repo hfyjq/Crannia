@@ -412,9 +412,13 @@ URL 那几条只能在 `raw` 上查。
                 "loadURL(`${SCHEME}://app/`)" in raw, ""))
     # 新增 `lang=` 参数，非中文界面不显示引文的中文译文。
     #:   它走查询串而不是 IPC —— 首屏就要用，IPC 是异步的。
+    #: `loadURL` 的实参是两行拼起来的（尺寸那半截是后来加的），所以按
+    #:   「同一段表达式里两样都在」判，不钉某一种排版 —— 钉排版会在
+    #:   下一次加参数时变成一条自己误报的护栏。
     out.append(("小窗 `loadURL` 走 `${SCHEME}://shell/`（并带上界面语言）",
-                "loadURL(`${SCHEME}://shell/splash.html?shell=1&lang=${encodeURIComponent(lang)}`)"
-                in raw, ""))
+                re.search(r"loadURL\(`\$\{SCHEME\}://shell/splash\.html\?shell=1`"
+                          r"[\s\S]{0,200}?lang=\$\{encodeURIComponent\(lang\)\}",
+                          raw) is not None, ""))
     # `loadFile` 整类退场 —— 它就是那个"页面在 `file://` 上"的根。
     #    判据落在去注释之后的源码上：注释里写着历史不算数。
     out.append(("两个窗口都不再 `loadFile`（`file://` 整类退场）",
@@ -488,11 +492,8 @@ def test_the_structure_guard_can_go_red():
          good_raw.replace("else mainWindow.loadURL(`${SCHEME}://app/`);",
                           'else mainWindow.loadFile(path.join(__dirname, "dist/index.html"));', 1),
          "主窗 `loadURL` 走 `${SCHEME}://app/`"),
-        ("小窗改回 `loadFile`（只剩查询串那半截）",
-         good_raw.replace(
-             "splash.loadURL(`${SCHEME}://shell/splash.html?shell=1&lang=${encodeURIComponent(lang)}`);",
-             'splash.loadFile(path.join(__dirname, "splash.html"), '
-             '{ query: { shell: "1" } });', 1),
+        ("小窗不带界面语言（`lang=` 整个消失）",
+         good_raw.replace("&lang=${encodeURIComponent(lang)}", "", 1),
          "小窗 `loadURL` 走 `${SCHEME}://shell/`（并带上界面语言）"),
         # 注入那一格被填成 `undefined`，悄悄退回全局 fetch（300 秒上限回来）。
         ("转发不再注入 `net.fetch`（退回全局 fetch）",

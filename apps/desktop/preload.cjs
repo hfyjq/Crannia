@@ -132,14 +132,49 @@ contextBridge.exposeInMainWorld("crannia", {
     ipcRenderer.on("terminal:exit", handler);
     return () => ipcRenderer.removeListener("terminal:exit", handler);
   },
+  //: 主窗第一次真正显示的信号（`main.cjs::revealMainWindow` 在 `show()`
+  //:   之后发）。骨架屏的 0.75 秒从这一刻起算。
+  //:   为什么不用 `visibilitychange`：Electron 里 `show:false` 的窗口，页面
+  //:   照样报 `document.visibilityState === "visible"`（2026-12-10 真机探针实测）
+  //:   —— 按"可见"或"挂载"计时都会在窗口还藏着的时候把 0.75 秒走完。
+  //:   与 `onTerminalData` 同一条形状：只给订阅、返回取消函数。
+  onShellReveal: (cb) => {
+    if (typeof cb !== "function") return () => {};
+    const handler = () => {
+      try { cb(); } catch { /* 渲染侧出错不拖垮 preload */ }
+    };
+    ipcRenderer.on("shell:reveal", handler);
+    return () => ipcRenderer.removeListener("shell:reveal", handler);
+  },
+  //: 托盘右键「新建对话」（`main.cjs::newChatFromTray`）。只订阅一个具名
+  //:   频道，返回取消函数 —— 与 `onShellReveal` 同一条最小白名单形状。
+  onNewChat: (cb) => {
+    if (typeof cb !== "function") return () => {};
+    const handler = () => {
+      try { cb(); } catch { /* 渲染侧出错不拖垮 preload */ }
+    };
+    ipcRenderer.on("shell:new-chat", handler);
+    return () => ipcRenderer.removeListener("shell:new-chat", handler);
+  },
+  //: 骨架屏用：整页重载（换语言 / 手动刷新）后问一句"窗口是不是已经显示"。
+  //:   `shell:reveal` 只在第一次 `show()` 时发一次，重载后不会再来 ——
+  //:   没有这一问，骨架会一直盖着（真机现场：一换语言就卡在骨架屏）。
+  //:   只回一个布尔，判据同 `onShellReveal`：具名动作、不给裸 `ipcRenderer`。
+  isShellRevealed: () => ipcRenderer.invoke("shell:is-revealed"),
   // 主题模式（浅色 / 深色 / 跟随系统）—— 主进程据此设
   //   `nativeTheme.themeSource`：窗口底色、以及启动小窗（另一个 origin、
   //   读不到这里的 localStorage）都跟着用户的显式选择走。
   //   同一条最小白名单：只给这个具名动作，不收任意字符串以外的参数。
   setThemeMode: (mode) => ipcRenderer.send("theme:mode", String(mode || "")),
-  // 装技能时选目录：只回一个绝对路径（空串 = 用户取消）。
+  // 选目录（工作区 / 技能安装共用）：只回一个绝对路径（空串 = 用户取消）。
   //   与上面同一条最小白名单：只给具名动作，不给 `ipcRenderer` 裸句柄。
-  pickSkillDir: () => ipcRenderer.invoke("dialog:pick-skill-dir"),
+  //   `opts` 只收两个字符串：标题（渲染侧按当前语言给）与起始目录。
+  //   走主进程的 `dialog.showOpenDialog` —— 系统原生对话框，不是后端那套
+  //   tkinter 自绘的（缩放屏上糊、打开慢）。
+  pickFolder: (opts) => ipcRenderer.invoke("dialog:pick-dir", {
+    title: String((opts && opts.title) || ""),
+    defaultPath: String((opts && opts.defaultPath) || ""),
+  }),
   // 写剪贴板：主进程写，绕开渲染进程的权限/焦点不确定性（Windows/Linux 同一条）。
   //   只收一个字符串、只回布尔；主进程那侧同样按最小白名单与来源核对。
   copyToClipboard: (text) => ipcRenderer.invoke("clipboard:write", String(text == null ? "" : text)),

@@ -928,6 +928,9 @@ def api_status():
                                     if _frozen_mode is not None else None)
     except Exception:
         pass
+    #: 这一段实际用哪条模型配置 —— 与上面那个 `model`（默认那条）是两个问题。
+    #:   顶栏那枚 chip 读这一格；看历史那一屏另走 `/api/session-model`。
+    out["session_model"] = _session_model_of(session_key_for(_web_session()))
     return jsonify(out)
 
 
@@ -2010,12 +2013,12 @@ def api_model_configs_delete():
 def api_model_configs_default():
     """设为「默认启用」。
 
-    它不热插拔正在跑的那个 provider —— `config.yaml` 那一套的既有语义
-      就是"改了要重启"（`_switch_model` 的 docstring 逐字记着这条），
-      而 `MemoryManager._provider` 是实时读的 + 并发上限 3
-      所以运行期换实例会让跑着的那几轮半新半旧（压缩阈值与估算同时换口径）。
-      本进程的接法在 `PipelineScheduler.initialize()`（`_apply_configured_model`），
-      `/api/restart` 会重跑它，回执里明说这一点，别让用户以为按了就换了。
+    它改的是"之后用哪条"，不是热插拔某个进程级字段：每轮开头的
+      `PipelineScheduler._resolve_turn_model` 现读当前默认并取实例
+      （`instance_for` 按条目的 `updated_at` 失效）。
+      跟随默认的对话下一轮就换；已经显式选过模型的对话按设计不变。
+      `config.yaml` 那条老路（没有默认条目 / 没有会话身份的调用）
+      仍在 `PipelineScheduler.initialize()` 里接一次，那一半要重启。
     """
     if not _check_token():
         return jsonify({"error": "unauthorized"}), 403
@@ -2036,7 +2039,7 @@ def api_model_configs_default():
                                      % reason}), 400
         entry = _mc.set_default(cid)
         return jsonify({"ok": True, "entry": entry, "default": cid,
-                        "message": tr("已设为默认：「%s」。新对话生效；当前这个需重启。")
+                        "message": tr("已设为默认：「%s」。新对话生效")
                                    % entry["name"]})
     except KeyError:
         return jsonify({"ok": False, "error": tr("没有这条配置：%s") % cid}), 404
@@ -2296,7 +2299,12 @@ def api_session_model_get():
     try:
         from core import model_configs as _mc
         from core import session_model as _sm
-        opts = [{"id": cid, "name": name, "card_label": label, "model": model}
+        #: `card` 也要给：顶栏那个下拉要在每一条前面放厂商图标，
+        #:   而图标是按卡片 id 查的（`provider-icons.js`）。按显示名反查
+        #:   会造出第二份"标签 → id"的表 —— 那个表没有理由存在。
+        opts = [{"id": cid, "name": name, "card_label": label,
+                 "card": ((_mc.get(cid) or {}).get("card") or ""),
+                 "model": model}
                 for name, cid, label, model in _mc.list_names()]
         info = _sm.describe(sid) if sid else {"config_id": "", "frozen": False,
                                               "source": "none"}
@@ -2314,6 +2322,8 @@ def api_session_model_get():
             "model": (cur or {}).get("model") or "",
             "card_label": _mc.CARD_LABEL.get((cur or {}).get("card") or "", ""),
             "default_name": (dft or {}).get("name") or "",
+            #: 「跟随默认」那一行也要有图标（它代表的就是这条默认配置）。
+            "default_card": (dft or {}).get("card") or "",
             "options": opts,
         })
     except Exception as e:                                       # noqa: BLE001
@@ -3920,7 +3930,7 @@ def _release_agent_loop(loop: asyncio.AbstractEventLoop) -> None:
 
 def _run_chat_turn_full(user_text: str, images: list | None = None,
                         segment: dict | None = None, group: str = "",
-                        workspace: str = ""):
+                        workspace: str = "", surface: str = ""):
     """跑一轮对话，返回 `{"reply", "group_replies"}`。
 
     无主理人群聊的成员回复不是一句 `reply`，
@@ -3992,7 +4002,11 @@ def _run_chat_turn_full(user_text: str, images: list | None = None,
         # *workspace* 走同一格（同一个理由：它是"这一轮的
         #   属性"，而且 `pre_process` 要拿它去写刚铸出来的那个存储 id）。
         extras=({**({"segment": segment} if segment else {}),
-                 **({"workspace": workspace} if workspace else {})}),
+                 **({"workspace": workspace} if workspace else {}),
+                 # 这一轮是哪个界面发起的（`tui` / 空 = 未声明）。
+                 #   GUI 用它决定"完成通知"要不要弹 —— 用户正看着 TUI 时，
+                 #   后台那个桌面窗不该再弹一条。
+                 **({"surface": surface} if surface else {})}),
     )
 
     async def _run():
@@ -4022,27 +4036,31 @@ def _run_chat_turn_full(user_text: str, images: list | None = None,
             "cancelled": cancelled, "steer_leftover": steer_leftover}
 
 
+#: 空回复的占位句 —— 唯一一处定义（界面与机械读者都认它）。
+NO_REPLY_PLACEHOLDER = "(无回复)"
+
+
 def _chat_reply_text(reply: str, group_replies, awaiting: bool) -> str:
     """这一轮该显示哪句话。
 
     空回复有两种，不许同形：
     - 挂起等审批，留空（面板本身就是信号，模型没哑）
-    - 真的什么都没说，`(无回复)`（让"它没答"看得见）
+    - 真的什么都没说，`NO_REPLY_PLACEHOLDER`（让"它没答"看得见）
     """
     if reply:
         return reply
     if group_replies or awaiting:
         return ""
-    return "(无回复)"
+    return NO_REPLY_PLACEHOLDER
 
 
 def _run_chat_turn(user_text: str, images: list | None = None,
                    segment: dict | None = None, group: str = "",
-                   workspace: str = ""):
+                   workspace: str = "", surface: str = ""):
     """旧形状（只回一句 `reply`）—— `/api/approval` 与既有调用方用。"""
     return _run_chat_turn_full(
         user_text, images=images, segment=segment,
-        group=group, workspace=workspace,
+        group=group, workspace=workspace, surface=surface,
     )["reply"]
 
 
@@ -4094,8 +4112,15 @@ def api_chat():
     #   「喂错就是一个凭空建出来的空会话」说的就是那里）。
     segment = None
     _thread_id = str(data.get("thread") or "").strip()
+    #: 草稿屏选了模型时带下来的那一条配置。
+    #: 只对「开一段新的」有意义 —— 接着某一段 / 追加到当前段换模型走
+    #:   `POST /api/session-model`（那一条会先试装、再落盘）。
+    #: 新段的存储 id 要等 `pre_process` 铸出来，所以它只能当这一轮的属性
+    #:   带下去，在这里拿不到 id。
+    _model_cid = str(data.get("model") or "").strip()
+    _seg_extra = {"model": _model_cid} if _model_cid else {}
     if data.get("new"):
-        segment = {"new": True}
+        segment = {"new": True, **_seg_extra}
         if _thread_id:
             # 这一行一律 ASCII 箭头（`->`），不许写 `，`：
             #   它是控制台输出，而本机是 GBK —— 那个字符会让整个
@@ -4117,9 +4142,12 @@ def api_chat():
     #:   不给就是今天的行为。校验只有一处（`session_workspace.check_dir`），
     #:   在 `pre_process` 读到它的地方；这里只搬运。
     _workspace = str(data.get("workspace") or "").strip()
+    #: 这一轮是哪个界面发起的（TUI 传 `tui`）。只用来压掉别处界面的完成通知，
+    #:   不参与权限/会话判定；不传 = 老行为。
+    _surface = str(data.get("surface") or "").strip()[:16]
     try:
         full = _run_chat_turn_full(user_text, images, segment, group=_group,
-                                   workspace=_workspace)
+                                   workspace=_workspace, surface=_surface)
         reply = str(full.get("reply") or "")
         # 无主理人群聊回的是多条成员消息，不是一句 reply。
         #   这时 `reply` 必须留空 —— 否则前端会再画一条"主持人总结"。
@@ -4375,7 +4403,8 @@ def api_approval_post():
         return jsonify({"ok": False, "reason": REPLY_STALE,
                         "error": tr("此条目已经完成或正在被处理")}), 409
     try:
-        reply = _run_chat_turn(payload_text, group=group)
+        reply = _run_chat_turn(payload_text, group=group,
+                               surface=str(data.get("surface") or "").strip()[:16])
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -5309,6 +5338,26 @@ def api_computer_use_status():
     return jsonify(_cu.status())
 
 
+@app.route("/api/computer-use/capabilities")
+def api_computer_use_capabilities():
+    """这台机器现在真能做什么（启用前的能力面板用）。
+
+    按需拉取，不要塞进 `status`：`report()` 会连 X server / 问 D-Bus，
+    而 `/api/status` 是每 5 秒一轮的。这里只在用户打开接管警告时调一次。
+    """
+    if not _check_token():
+        return jsonify({"error": "unauthorized"}), 403
+    try:
+        from core.computer.backend import backend
+        rep = backend.permission.report()
+        if not isinstance(rep, dict):
+            raise TypeError("report() 不是对象")
+        return jsonify(rep)
+    except Exception as exc:                       # noqa: BLE001
+        return jsonify({"ok": False,
+                        "error": "%s: %s" % (type(exc).__name__, exc)}), 500
+
+
 @app.route("/api/computer-use/enable", methods=["POST"])
 def api_computer_use_enable():
     """启用接管。只允许「完全权限」会话。
@@ -5335,7 +5384,9 @@ def api_computer_use_enable():
     if not ok:
         return jsonify({"ok": False, "error": msg, **_cu.status()}), 409
     print("[computer] takeover enabled for %s" % sid)
-    return jsonify({"ok": True, **_cu.status()})
+    #: `warning` = 启用时的提醒（锁屏检测不可用）。`ok` 仍是真 —— 界面要把它
+    #: 显示出来，不能让用户以为「既没开、也没说」。
+    return jsonify({"ok": True, "warning": msg, **_cu.status()})
 
 
 @app.route("/api/computer-use/disable", methods=["POST"])
@@ -5572,6 +5623,9 @@ def api_get_settings():
                    # 「权限解禁」—— 只影响完全权限模式；GET 给生效值。
                    ("full_access_unlock", False),
                    ("relax_command_tier", False), ("no_ask_readonly", False),
+                   # 设置页「禁用预批准」：关掉内置预批准域名表，
+                   #   所有非用户白名单的网站都要访问许可。默认关（出厂行为不变）。
+                   ("egress_disable_preapproved", False),
                    ("stream_output", True), ("context_sliding_window", True),
                    ("boot_on_startup", False), ("auto_start_channel", True),
                    # 通道与定时任务的共享开关。缺键 = 开（既有安装行为不变）；
@@ -6067,16 +6121,19 @@ def api_save_settings():
     if "interface_language" in data:
         from core import i18n as _I18N
         _raw = data["interface_language"]
-        _want = str(_raw or "").strip().lower()
-        if not _want or _want == _I18N.SYSTEM:
+        _want = str(_raw or "").strip()
+        if not _want or _want.lower() == _I18N.SYSTEM:
             settings.pop("interface_language", None)
         else:
-            _known = {c for c, _n in _I18N.available()}
-            if _want not in _known:
+            #: 包名带大小写（`zh-TW`），比较一律折成小写 —— 修前这里先
+            #:   `.lower()` 再和原样的集合比：选「繁體中文」当场 400。
+            _known = {c.lower(): c for c, _n in _I18N.available()}
+            _canon = _known.get(_want.lower())
+            if not _canon:
                 return jsonify({"ok": False, "error": (
                     tr("interface_language 只认 %s（或留空 = 跟随系统）；收到 %r")
-                    % ("、".join(sorted(_known)), _raw))}), 400
-            settings["interface_language"] = _want
+                    % ("、".join(sorted(_known.values())), _raw))}), 400
+            settings["interface_language"] = _canon
 
     for key in ("auto_start_framework", "auto_start_channel", "boot_on_startup",
                  "background_services",
@@ -6140,6 +6197,15 @@ def api_save_settings():
             return jsonify({"ok": False, "error": (
                 f"full_access_unlock 要是 true / false（收到 {_fu!r}）")}), 400
         settings["full_access_unlock"] = _fu
+
+    # 禁用预批准 —— 只收真布尔（`preapproval_disabled()` 判 `is True`）。
+    #   `"true"` / `1` 一律拒：放过去会让开关看着开着、预批准表照样生效。
+    if "egress_disable_preapproved" in data:
+        _dp = data["egress_disable_preapproved"]
+        if not isinstance(_dp, bool):
+            return jsonify({"ok": False, "error": (
+                f"egress_disable_preapproved 要是 true / false（收到 {_dp!r}）")}), 400
+        settings["egress_disable_preapproved"] = _dp
 
     if "hooks_allow_project" in data:
         _hp = data["hooks_allow_project"]
@@ -7314,33 +7380,6 @@ def api_stars_remove():
     return jsonify({"ok": True, "message_id": mid, "removed": st.unstar_turn(mid)})
 
 
-@app.route("/api/browse-folder", methods=["POST"])
-def api_browse_folder():
-    """Open a native folder-picker dialog and return the selected path.
-
-    Since the Web UI runs on localhost, we can use OS-native dialogs
-    that are not available to remote web pages.  Falls back gracefully
-    if no GUI stack is available (headless mode).
-    """
-    if not _check_token():
-        return jsonify({"error": "unauthorized"}), 403
-    try:
-        import tkinter.filedialog
-        import tkinter
-        root = tkinter.Tk()
-        root.withdraw()
-        root.attributes("-topmost", True)
-        path = tkinter.filedialog.askdirectory(title="选择目录")
-        root.destroy()
-        if path:
-            # Normalise backslashes for the frontend
-            return jsonify({"ok": True, "path": path.replace("\\", "/")})
-        else:
-            return jsonify({"ok": False, "error": tr("未选择目录")})
-    except Exception as e:
-        return jsonify({"ok": False, "error": trf("无法打开文件夹选择器: {e}", e)})
-
-
 def _graceful_exit() -> None:
     """壳请后端退场时，真正结束进程的那一下。
 
@@ -8035,6 +8074,45 @@ def _active_model_info() -> dict:
         else:
             out["model"] = _config.get("model", {}).get("model_name", "")
             out["provider"] = out["provider"] or _config.get("model", {}).get("provider", "")
+    return out
+
+
+def _session_model_of(session_key: str) -> dict:
+    """这一段对话（通道键 → 当前绑定的存储 id）用的是哪条模型配置。
+
+    与 `_active_model_info()` 是两个问题，别合并：
+      · 那个答的是「默认那条是谁」（下一次启动 / 新对话会跟随的）
+      · 这个答的是「这一段现在跑的是谁」（惰性冻结之后可能不是同一条）
+    顶栏那枚模型 chip 读这一格 —— 没有它，一段冻在别的配置上的对话
+      会一直写着默认那条（标签在说谎）。
+
+    只读：`describe` 是纯查询，冻结发生在 `PostProcessStage`（写侧）。
+      本接口每 5 秒被轮询一次，读接口不许有副作用（同 `effort` / `mode`
+      那两格的理由）。
+    读不到一律回空读数（`source: "none"`）—— 界面据此回落 `model` 那一格，
+      不是崩掉。
+    """
+    out = {"storage_id": "", "config_id": "", "name": "", "model": "", "source": "none"}
+    try:
+        mm = _mem()
+        st = getattr(mm, "short_term", None) if mm is not None else None
+        if st is None:
+            return out
+        sid = st.bound_storage_id(session_key) or ""
+        out["storage_id"] = sid
+        if not sid:
+            return out
+        from core import model_configs as _mc
+        from core import session_model as _sm
+        info = _sm.describe(sid)
+        out["config_id"] = info.get("config_id") or ""
+        out["source"] = info.get("source") or "none"
+        cur = _mc.get(out["config_id"]) if out["config_id"] else None
+        out["name"] = (cur or {}).get("name") or ""
+        out["model"] = (cur or {}).get("model") or ""
+    except Exception as e:                                       # noqa: BLE001
+        print("[status] session model lookup failed (falling back to the default)"
+              " - %s: %s" % (type(e).__name__, e))
     return out
 
 

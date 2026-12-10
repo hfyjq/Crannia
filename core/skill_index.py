@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 import yaml
+from core import yaml_loader as _yaml
 
 from core.content_sanitizer import sanitize_text
 # 把一段框架文本挂到最后一条 user 消息尾巴上 ——
@@ -241,7 +242,7 @@ def _index_groups(skills_dir: str | Path = "skills", registry=_AUTO) -> List[tup
         if not (entry.is_dir() and manifest_path.exists()):
             continue
         try:
-            manifest = yaml.safe_load(
+            manifest = _yaml.load(
                 manifest_path.read_text(encoding="utf-8")
             ) or {}
         except Exception:

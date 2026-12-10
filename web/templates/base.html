@@ -502,19 +502,12 @@ async function checkStatus() {
       + '</div>';
   }
 
-  async function browseWorkspace() {
-    try {
-      const r = await api('/api/browse-folder', {method:'POST'});
-      if (r.path) {
-        document.getElementById('onboard-workspace').value = r.path;
-      }
-    } catch(e) {
-      // Fallback: let user type manually
-      const input = document.getElementById('onboard-workspace');
-      input.readOnly = false;
-      input.placeholder = '请手动输入工作区路径...';
-      input.focus();
-    }
+  function browseWorkspace() {
+    // 旧页面没有系统原生选择器（桌面端走壳的 pickFolder）：直接把输入框解开让用户填。
+    const input = document.getElementById('onboard-workspace');
+    input.readOnly = false;
+    input.placeholder = '请手动输入工作区路径...';
+    input.focus();
   }
 
   async function saveWorkspace() {

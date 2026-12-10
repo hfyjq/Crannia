@@ -65,6 +65,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Optional
 from urllib.parse import urlsplit
 
@@ -72,7 +74,25 @@ from core.i18n import t as tr
 from core.i18n import tr_fmt as trf
 
 __all__ = ["host_of", "egress_gate", "is_granted", "ssh_subject", "gate_for",
-           "subject_from_args", "same_site"]
+           "subject_from_args", "same_site", "preapproval_disabled"]
+
+#: 设置页「禁用预批准」的键。默认关（= 预批准表照常生效）。
+DISABLE_PREAPPROVED_KEY = "egress_disable_preapproved"
+
+
+def preapproval_disabled() -> bool:
+    """用户是否在设置里关掉了整张预批准表。
+
+    只认真布尔 `True`（`"true"` / `1` 都不算）—— 与 `full_access_unlock`
+    同一条判据：让开关"看着开着、实际不生效"就是标签在说谎。
+    读不到 / 坏 JSON 一律按 `False`（出厂行为：预批准表照常生效）——
+    这是一个用户主动加的额外限制，读不到它时保持默认不是放松。
+    """
+    try:
+        data = json.loads(Path("data/settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return False
+    return isinstance(data, dict) and data.get(DISABLE_PREAPPROVED_KEY) is True
 
 
 def same_site(a: str, b: str) -> bool:
@@ -159,7 +179,9 @@ def is_granted(host: str, path: str = "/") -> bool:
             return True
     except Exception as exc:  # noqa: BLE001
         print(f"[egress] allowlist read failed (treating as not allowed): {type(exc).__name__}: {exc}")
-    # ③ 预批准域名表
+    # ③ 预批准域名表 —— 设置页可以整张关掉（`禁用预批准`）。
+    if preapproval_disabled():
+        return False
     try:
         from core.egress_preapproved import is_preapproved
         if is_preapproved(h, path):

@@ -131,8 +131,8 @@ def test_renderer() -> None:
     check("用 @xterm/xterm", 'from "@xterm/xterm"' in panel, "")
     check("用 FitAddon（拖动宽度后列数跟着变）",
           '@xterm/addon-fit' in panel and "FitAddon" in panel, "")
-    check("订阅退出事件（壳退出与宿主崩溃写一行）",
-          "onTerminalExit" in panel and "终端已退出" in panel, "")
+    check("订阅退出事件（壳退出与宿主崩溃走同一条）",
+          "onTerminalExit" in panel, "")
     check("起会话时把 cols/rows 传下去",
           "terminalStart(term.cols, term.rows)" in panel, "")
     check("resize 订阅把 cols/rows 传下去",

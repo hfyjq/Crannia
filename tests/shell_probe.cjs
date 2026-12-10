@@ -60,7 +60,7 @@ Module._load = function (request) {
       //   它用的是 `ipcRenderer.send`，所以假 electron 也得给这一格。
       ipcRenderer: {
         send: (...args) => { current.sent.push(args); },
-        // `pickSkillDir` / `terminalStart` 用的是 `invoke`。
+        // `pickFolder` / `terminalStart` 用的是 `invoke`。
         invoke: (...args) => {
           current.invoked.push(args);
           return Promise.resolve(current.invokeResult);
@@ -116,21 +116,25 @@ const keys = Object.keys(bridge.api || {});
 //    · setThemeMode：主进程读不到渲染进程的 localStorage，而启动小窗在另一个
 //      origin，没有这一格，用户手动选的主题到不了它那里。
 //      它只发一个具名频道 + 那三个字符串之一。
-//    · pickSkillDir：装技能时选目录，用户点按钮才调，主进程弹系统选择器，
-//      只回一个路径字符串。它只 invoke 一个具名频道、只收一个字符串。
+//    · pickFolder：工作区 / 技能安装共用，点按钮才调，主进程弹系统原生
+//      目录选择器（`IFileOpenDialog`）。只 invoke 一个具名频道，
+//      只收标题与起始目录两个字符串。
 //    · notifyTask：任务完成 / 有待回答时弹系统通知。它只发一个具名频道
 //      + 三个字符串；要不要弹由主进程判（窗口聚焦与否只有那边知道）。
 //    · onNotifySound：通知音效。只订阅一个具名频道、没有发送方向；
 //      响不响由主进程判（通知真的弹出来了才发）。
 //    · setKeepAwake：「保持运行」（防系统休眠）。`powerSaveBlocker` 只在主进程，
 //      而开关的值存在服务端 —— 渲染进程读到后转给壳。只发一个具名频道 + 一个布尔。
-check("★★ 白名单**恰好十八个**：`pathForFile` + `takeoverOverlay` + `focusWindow` + `token` + `setThemeMode` + `pickSkillDir` + `copyToClipboard` + `readClipboard` + `notifyTask` + `onNotifySound` + `setKeepAwake` + 终端七个（多一个键 = 多开一扇门）",
-      keys.length === 18 && keys.includes("pathForFile") && keys.includes("takeoverOverlay")
+check("★★ 白名单**恰好二十一个**：`pathForFile` + `takeoverOverlay` + `focusWindow` + `token` + `setThemeMode` + `pickFolder` + `copyToClipboard` + `readClipboard` + `notifyTask` + `onNotifySound` + `onShellReveal` + `isShellRevealed` + `onNewChat` + `setKeepAwake` + 终端七个（多一个键 = 多开一扇门）",
+      keys.length === 21 && keys.includes("pathForFile") && keys.includes("takeoverOverlay")
       && keys.includes("focusWindow") && keys.includes("token")
-      && keys.includes("setThemeMode") && keys.includes("pickSkillDir")
+      && keys.includes("setThemeMode") && keys.includes("pickFolder")
       && keys.includes("copyToClipboard") && keys.includes("readClipboard")
       && keys.includes("notifyTask")
-      && keys.includes("onNotifySound") && keys.includes("setKeepAwake")
+      && keys.includes("onNotifySound") && keys.includes("onShellReveal")
+      && keys.includes("isShellRevealed")
+      && keys.includes("onNewChat")
+      && keys.includes("setKeepAwake")
       && keys.includes("terminalStart") && keys.includes("terminalWrite")
       && keys.includes("terminalResize") && keys.includes("terminalDetach")
       && keys.includes("terminalStop") && keys.includes("onTerminalData")
@@ -159,17 +163,19 @@ if (typeof (bridge.api || {}).takeoverOverlay === "function") {
     check("★★ `setThemeMode('dark')` 只发 `theme:mode` 这一个频道、且把值原样带过去",
           sent.length === 3 && sent[2][0] === "theme:mode" && sent[2][1] === "dark",
           JSON.stringify(sent));
-  // 装技能选目录：一个具名频道、回一个字符串（空串 = 用户取消）。
-  if (typeof bridge.api.pickSkillDir === "function") {
-    bridge.api.pickSkillDir();
+  // 选目录（工作区 / 技能安装共用）：一个具名频道、回一个字符串（空串 = 取消）。
+  if (typeof bridge.api.pickFolder === "function") {
+    bridge.api.pickFolder({ title: "T", defaultPath: "D:/x" });
     const inv = current.invoked || [];
-    check("★★ `pickSkillDir()` 只 invoke `dialog:pick-skill-dir` 这一个频道",
-          inv.length === 1 && inv[0][0] === "dialog:pick-skill-dir",
+    check("★★ `pickFolder()` 只 invoke `dialog:pick-dir` 这一个频道",
+          inv.length === 1 && inv[0][0] === "dialog:pick-dir",
           JSON.stringify(inv));
-    check("★ 它不带任何参数（选哪个目录由用户在系统对话框里决定）",
-          inv.length === 1 && inv[0].length === 1, JSON.stringify(inv[0] || []));
+    check("★ 标题与起始目录原样带过去，且只收这两个字符串",
+          inv.length === 1 && inv[0][1]
+          && inv[0][1].title === "T" && inv[0][1].defaultPath === "D:/x",
+          JSON.stringify(inv[0] || []));
   } else {
-    check("★ `pickSkillDir` 是个函数", false, "缺失");
+    check("★ `pickFolder` 是个函数", false, "缺失");
   }
   // 任务通知：一个具名频道 + 三个字符串（要不要弹由主进程判）。
   if (typeof bridge.api.notifyTask === "function") {
@@ -263,12 +269,54 @@ if (typeof (bridge.api || {}).takeoverOverlay === "function") {
     check("★★ 退出订阅的取消函数同样摘得干净",
           (current.listeners || []).length === 0,
           JSON.stringify((current.listeners || []).length));
+    // 主窗第一次 show 的信号（骨架屏的计时起点）—— 同样只订阅一个具名频道。
+    let revealed = 0;
+    const offReveal = bridge.api.onShellReveal(() => { revealed += 1; });
+    const ls3 = current.listeners || [];
+    check("★★ `onShellReveal()` 只订阅 `shell:reveal` 这一个频道",
+          ls3.length === 1 && ls3[0][0] === "shell:reveal",
+          JSON.stringify(ls3.map((a) => a[0])));
+    if (ls3.length === 1) ls3[0][1]({});
+    check("★★ 主进程发来信号就响一次", revealed === 1, JSON.stringify(revealed));
+    if (typeof offReveal === "function") offReveal();
+    check("★★ 取消函数真的把监听器摘掉了",
+          (current.listeners || []).length === 0,
+          JSON.stringify((current.listeners || []).length));
+    //: 整页重载（换语言 / 刷新）后问"窗口显示了吗" —— 只 invoke 一个具名频道。
+    const beforeInvoked = (current.invoked || []).length;
+    const revealedPromise = bridge.api.isShellRevealed();
+    const invokedNow = current.invoked || [];
+    check("★★ `isShellRevealed()` 只 invoke `shell:is-revealed` 这一个频道",
+          invokedNow.length === beforeInvoked + 1
+          && invokedNow[invokedNow.length - 1][0] === "shell:is-revealed",
+          JSON.stringify(invokedNow.slice(-1)));
+    check("★★ 它回的是 Promise（invoke，不是 send）",
+          !!revealedPromise && typeof revealedPromise.then === "function",
+          typeof revealedPromise);
   } else {
     check("★ `terminalStart` 是个函数", false, "缺失");
   }
   } else {
     check("★ `setThemeMode` 是个函数", false, "缺失");
   }
+}
+
+// 托盘右键「新建对话」—— 只订阅一个具名频道，取消函数要摘干净。
+if (typeof bridge.api.onNewChat === "function") {
+  let chats = 0;
+  const offNew = bridge.api.onNewChat(() => { chats += 1; });
+  const lsNew = current.listeners || [];
+  check("★★ `onNewChat()` 只订阅 `shell:new-chat` 这一个频道",
+        lsNew.length === 1 && lsNew[0][0] === "shell:new-chat",
+        JSON.stringify(lsNew.map((a) => a[0])));
+  if (lsNew.length === 1) lsNew[0][1]({});
+  check("★★ 主进程发来新建对话信号就响一次", chats === 1, JSON.stringify(chats));
+  if (typeof offNew === "function") offNew();
+  check("★★ 新建对话订阅的取消函数真的把监听器摘掉了",
+        (current.listeners || []).length === 0,
+        JSON.stringify((current.listeners || []).length));
+} else {
+  check("★ `onNewChat` 是个函数", false, "缺失");
 }
 
 // 2. 行为：五个场景，逐条对

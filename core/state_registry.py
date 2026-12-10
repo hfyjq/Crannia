@@ -483,6 +483,35 @@ SESSION_SCOPED_BY_OTHER: Tuple[SessionState, ...] = (
         "unlock_bad_noted", "core/unlock.py::_bad_noted",
         "★ **有意不清** —— 「坏值只喊一次」是**进程级**的，不是按会话",
         note="与 `approval_timeout._bad_noted` 不同：那一条按会话键（每条会话各该被提醒一次）"),
+    # 接管后端的平台选择缓存 —— 进程级，跟哪条会话无关。
+    #   清了只是下次重建（会重新 import 平台模块）。
+    SessionState(
+        "computer_backend_cache", "core/computer/backend.py::_cached",
+        "★ **有意不清** —— 后端按 `sys.platform` 选一次就缓存；清了只是下次重建",
+        note="与 `unlock_cache` 同族：不是会话态"),
+    # Linux 急停钩子的进程级状态（`/clear` 不许拆掉正在跑的钩子 —— 那会把
+    #   用户唯一的"物理输入即停"拔掉）。四个符号分开登记：census 按符号扫。
+    SessionState(
+        "linux_watch_thread", "core/computer/backends/linux_watch.py::_thread",
+        "★ **有意不清** —— XRecord 监听线程是进程级的；`/clear` 拆钩子 = 拔掉急停",
+        note="与 `linux_watch_stop` 成对"),
+    SessionState(
+        "linux_watch_stop", "core/computer/backends/linux_watch.py::_stop",
+        "★ **有意不清** —— 急停的停止标志；跟着线程一起活",
+        note="只在 `watch.stop()` 里清"),
+    SessionState(
+        "linux_watch_display", "core/computer/backends/linux_watch.py::_display",
+        "★ **有意不清** —— XRecord 用的是独立 X 连接，进程级",
+        note="`stop()` 里关连接"),
+    SessionState(
+        "linux_watch_context", "core/computer/backends/linux_watch.py::_context",
+        "★ **有意不清** —— XRecord 上下文句柄，进程级",
+        note="`_end_context()` 里置 None"),
+    # agent 注入的时间窗（X11 急停靠它区分"自己发的"与"用户按的"）。
+    SessionState(
+        "x11_inject_until", "core/computer/backends/x11_input.py::_inject_until",
+        "★ **有意不清** —— 80 ms 的注入窗口是进程级时间戳，与会话无关",
+        note="评审 B8：X11 没有 LLKHF_INJECTED，只能按时间近似"),
     # 出网代理的读数与账本 —— 同族：不是会话态
     # census 逮到它们是对的（读一次系统代理 / 写一次环境变量就会被写）。
     # `/clear` 与它们无关：代理是这台机器的设置，不随对话变化。

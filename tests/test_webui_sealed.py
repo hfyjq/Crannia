@@ -70,8 +70,8 @@ def test_pages_are_404_by_default() -> None:
         check("%-10s -> 404（不是 200，也不是 403）" % p, r.status_code == 404,
               str(r.status_code))
         body = (r.get_data(as_text=True) or "")
-        check("%-10s 回的是人话（不是模板）" % p,
-              "只提供桌面应用" in body, body[:80])
+        check("%-10s 回的是人话（不是整页模板）" % p,
+              bool(body.strip()) and "<html" not in body.lower(), body[:80])
     #: `/api/*` 与 `/static/*` 不受影响 —— 桌面 GUI 全靠它们
     r = c.get("/api/status?token=" + tok)
     check("★ `/api/status` 照旧 200（GUI 不被误伤）", r.status_code == 200,

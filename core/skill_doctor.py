@@ -60,6 +60,7 @@ from pathlib import Path
 # 读家族与合法形态的唯一来源。
 # 体检器只读 manifest，不 import 那个包的 handler（本模块的立身之本），
 # 所以它判的是声明，不是"注册表里现在是什么样"。
+from core import yaml_loader as _yaml  # noqa: E402
 from core.tool_output_kind import VALID_KINDS, is_read_family  # noqa: E402
 from core.tool_permission import VALID_PERMS  # noqa: E402
 
@@ -158,8 +159,7 @@ def _read_manifest(skill_dir: Path) -> tuple[dict | None, list[Finding]]:
         return None, out
 
     try:
-        import yaml
-        manifest = yaml.safe_load(path.read_text(encoding="utf-8"))
+        manifest = _yaml.load_path(path)
     except Exception as exc:  # noqa: BLE001 —— 坏 YAML 的异常类型很多
         out.append(Finding(SEV_FAIL, "manifest_unparsable",
                            "manifest.yaml 解不开（%s: %s）" % (type(exc).__name__, exc)))
@@ -385,10 +385,13 @@ def _check_tools(skill_dir: Path, manifest: dict, registered: set[str] | None,
     return out, tuple(names)
 
 
-#: `_sibling_declared_names` 的缓存：`(父目录, 包名) -> (指纹, 名字集合)`。
-#: 每次体检都要读一遍兄弟包的 manifest（7 个小 YAML），缓存它让
-#: `examine_all` 的代价从 O(n²) 回到 O(n)。
-_sibling_cache: dict[tuple[str, str], tuple[tuple, frozenset]] = {}
+#: `_sibling_declared_names` 的缓存：`父目录 -> (指纹, {包名: 它声明的名字})`。
+#:
+#: 键只能是父目录，不能带包名 —— 带包名的那一版每次体检都是新键，
+#: 于是 `examine_all` 对每个包都重读一遍全部兄弟 manifest（实测 10 个包
+#: × 29 个兄弟 = 290 次 YAML 解析，启动期 5 秒级）。兄弟集合与"问的是哪个包"
+#: 无关，缓存一份、再按包名减去自己即可。
+_sibling_cache: dict[str, tuple[tuple, dict[str, frozenset]]] = {}
 
 
 def _sibling_declared_names(skill_dir: Path) -> frozenset:
@@ -398,32 +401,32 @@ def _sibling_declared_names(skill_dir: Path) -> frozenset:
     "这个名字是哪个包注册的"（`_LazyStub` 在首次调用后会把自己换成真 handler，
     归属信息就没了）。
     """
-    key = (str(skill_dir.parent), skill_dir.name)
-    stamp = tuple(sorted(_stamp(p) for p in discover(skill_dir.parent)
-                         if p.name != skill_dir.name))
-    hit = _sibling_cache.get(key)
+    parent = str(skill_dir.parent)
+    packages = discover(skill_dir.parent)
+    stamp = tuple((p.name,) + _stamp(p) for p in packages)
+    hit = _sibling_cache.get(parent)
     if hit is not None and hit[0] == stamp:
-        return hit[1]
+        declared = hit[1]
+    else:
+        declared = {}
+        for p in packages:
+            names: set[str] = set()
+            try:
+                m = _yaml.load_path(p / "manifest.yaml")
+            except Exception:  # noqa: BLE001
+                m = None
+            if isinstance(m, dict):
+                for t in (m.get("tools") or []):
+                    if isinstance(t, dict) and isinstance(t.get("name"), str):
+                        names.add(t["name"])
+            declared[p.name] = frozenset(names)
+        _sibling_cache[parent] = (stamp, declared)
 
-    names: set[str] = set()
-    try:
-        import yaml
-    except Exception:  # noqa: BLE001
-        return frozenset()
-    for p in discover(skill_dir.parent):
-        if p.name == skill_dir.name:
-            continue
-        try:
-            m = yaml.safe_load((p / "manifest.yaml").read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
-            continue
-        if isinstance(m, dict):
-            for t in (m.get("tools") or []):
-                if isinstance(t, dict) and isinstance(t.get("name"), str):
-                    names.add(t["name"])
-    out = frozenset(names)
-    _sibling_cache[key] = (stamp, out)
-    return out
+    out: set[str] = set()
+    for name, names in declared.items():
+        if name != skill_dir.name:
+            out |= names
+    return frozenset(out)
 
 
 def _module_names(tree: ast.Module) -> tuple[set[str], bool]:

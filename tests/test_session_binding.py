@@ -306,14 +306,18 @@ def test_new_session_announces_the_opened_thread():
 # ------------------------------------------------------------------
 
 def main():
+    from _sandbox import sandbox
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
-    for t in tests:
-        try:
-            t()
-        except Exception as e:  # noqa: BLE001
-            import traceback
-            traceback.print_exc()
-            check("%s 没抛异常" % t.__name__, False, str(e))
+    #: 真的 `MemoryManager.new_session()` 会顺手剪 `core.file_history`
+    #: （相对路径）—— 不 chdir 的话删的是生产留档。
+    with sandbox():
+        for t in tests:
+            try:
+                t()
+            except Exception as e:  # noqa: BLE001
+                import traceback
+                traceback.print_exc()
+                check("%s 没抛异常" % t.__name__, False, str(e))
     print("\n" + "=" * 62)
     if _FAILED:
         print("FAILED:")

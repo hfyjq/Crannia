@@ -267,6 +267,44 @@ def test_the_web_fetch_gate_is_checked_inside_the_hop_loop():
           if ("egress_gate(" in body and "_http_get_once(" in body) else False)
 
 
+def test_preapproval_can_be_disabled_from_settings():
+    """设置页「禁用预批准」：整张内置表不再生效；用户白名单照旧。"""
+    import json as _json
+
+    from _sandbox import sandbox
+
+    with sandbox():
+        def _settings(payload):
+            p = Path("data/settings.json")
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(_json.dumps(payload), encoding="utf-8")
+
+        check("默认：预批准域名直接放行", is_granted("docs.python.org") is True)
+        check("默认：`egress_gate` 不弹",
+              egress_gate("https://docs.python.org/3/") is None)
+
+        _settings({"egress_disable_preapproved": True})
+        check("★ 关掉后：预批准域名不再放行",
+              is_granted("docs.python.org") is False)
+        check("★ 关掉后：要问一次",
+              egress_gate("https://docs.python.org/3/") is not None)
+        check("★ 关掉后：带路径的预批准条目同样失效",
+              is_granted("vercel.com", "/docs") is False)
+
+        AL.add("egress", "docs.python.org")
+        check("★ 用户白名单仍然照常放行",
+              is_granted("docs.python.org") is True)
+
+        _settings({"egress_disable_preapproved": "true"})
+        check("★ 非真布尔不算关（只认 `True`）",
+              is_granted("developer.mozilla.org") is True)
+
+        p = Path("data/settings.json")
+        p.write_text("{broken", encoding="utf-8")
+        check("坏 settings 回落到默认（预批准仍生效）",
+              is_granted("developer.mozilla.org") is True)
+
+
 def main() -> int:
     tests = [
         test_host_extraction,
@@ -280,6 +318,7 @@ def main() -> int:
         test_the_producer_payload_is_recognised_by_the_real_consumer,
         test_every_door_calls_the_gate_and_the_floor_comes_first,
         test_the_web_fetch_gate_is_checked_inside_the_hop_loop,
+        test_preapproval_can_be_disabled_from_settings,
     ]
     for fn in tests:
         try:

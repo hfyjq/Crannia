@@ -1,0 +1,73 @@
+/* 主窗拉起后的骨架屏（`BootSkeleton.jsx`）。
+ *
+ * 只摆「栏」与「标题」，不摆列表条目（条目是数据，不是版式）：
+ *   新建任务（选中色）+ 四个导航（39px / 间距 4）
+ *   群聊 / 任务两个小标题
+ *   底部：版本槽 + 设置按钮
+ * 尺寸取自 `packages/ui/src/styles.css` 的同一批类；右栏留空。
+ *
+ * 底色与块色全走主题令牌：
+ *   --th-app-bg      大背景（与 splash 的 #191919 同源）
+ *   --th-side-bg     左栏
+ *   --c-composer-bg  块本身（深色主题里正好是 #303030）
+ *   --c-accent-bg-17 选中行（与 `.nav.active` / `.thread-row.on` 同一档）
+ * 深浅两套主题自动跟着走，这里一个色值都不写。
+ *
+ * z-index 要比界面里最高那层还高（`styles.css` 里最高 2000）——
+ * 它盖的是"还没就绪的界面"，露一条缝就等于什么都没做。
+ */
+
+.boot-skeleton {
+  position: fixed; inset: 0; z-index: 3000;
+  display: grid; grid-template-columns: 286px minmax(0, 1fr);
+  background: var(--th-app-bg);
+  opacity: 1;
+  transition: opacity .28s ease;
+}
+.boot-skeleton.is-fade { opacity: 0; pointer-events: none; }
+
+.bs-side {
+  display: flex; flex-direction: column;
+  padding: 16px 14px 13px;
+  background: var(--th-side-bg);
+  border-right: 1px solid var(--line);
+  overflow: hidden;
+}
+.bs-main { background: var(--th-app-bg); }
+
+/* 每一块都是同一套材质：略浅的圆角块 + 缓慢呼吸。 */
+.boot-skeleton i, .boot-skeleton b, .boot-skeleton .bs-settings {
+  display: block; background: var(--c-composer-bg); border-radius: 6px;
+  animation: bs-pulse 1.6s ease-in-out infinite;
+}
+@keyframes bs-pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+
+/* 新建任务（高亮那格）+ 四个导航。 */
+.bs-nav { flex: none; display: grid; gap: 4px; padding: 18px 0 16px;
+  border-bottom: 1px solid var(--c-accent-line-05); }
+.bs-row { height: 39px; display: flex; align-items: center; gap: 11px;
+  padding: 0 11px; border-radius: 8px; }
+.bs-row.on { background: var(--c-accent-bg-17); }
+.bs-row i { width: 18px; height: 18px; border-radius: 5px; flex: none; }
+.bs-row b { height: 14px; border-radius: 4px; }
+.w1 { width: 92px; }
+.w2 { width: 120px; }
+.w3 { width: 100px; }
+
+/* 群聊 / 任务两段：只留标题（不摆列表条目 —— 那是数据，不是版式）。
+   标题的缩进跟真侧栏 h3 的 `padding: 0 7px` 对齐。 */
+.bs-section { flex: none; padding: 14px 0 10px;
+  border-bottom: 1px solid var(--c-accent-line-05); }
+.bs-head { width: 64px; height: 14px; border-radius: 4px; margin: 0 7px; }
+
+/* 底部：版本号 + 设置按钮。 */
+.bs-foot { flex: none; margin-top: auto; display: flex; align-items: center;
+  justify-content: space-between; gap: 9px; padding-top: 9px;
+  border-top: 1px solid var(--c-accent-line-05); }
+.bs-version { width: 38px; height: 10px; border-radius: 4px; }
+.bs-settings { width: 50%; height: 30px; border-radius: 7px; }
+
+/* 系统要求减少动态效果时不呼吸 —— 骨架屏的职责是"占住位置"，不是表演。 */
+@media (prefers-reduced-motion: reduce) {
+  .boot-skeleton i, .boot-skeleton b, .boot-skeleton .bs-settings { animation: none; }
+}

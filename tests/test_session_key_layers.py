@@ -100,6 +100,13 @@ _TABLE = {
     ("core/pipeline/stages/pre_process.py", "process", "storage_id", "write"): (1, {
         "存储键": "`ctx.storage_id = sid` —— 与上面**逐一配对**",
     }),
+    #: 新段选了模型配置时把它写进那一段。
+    #: 要的是存储键 —— `session_models` 那张表按存储 id 键
+    #:   （`/clear` 铸新 id，新段天然跟随默认；`/resume` 回旧线程，
+    #:   当年选的那条还在）。拿通道键去写 = 给整条通道改了模型。
+    ("core/pipeline/stages/pre_process.py", "process", "storage_id", "read"): (1, {
+        "存储键": "`session_model.set_for(ctx.storage_id, ...)` —— 那格记录按存储 id 键",
+    }),
     ("core/pipeline/stages/pre_process.py", "_cmd_clear", "session_id", "write"): (1, {
  "通道键": "`/clear` 给这一轮重新绑键（甲：铸新存储 id，通道键不变）",
     }),

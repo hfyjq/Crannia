@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import json
 import threading
 import time
@@ -35,6 +36,10 @@ def is_consent_title(title: str) -> bool:
 class CDP:
     """一条浏览器级 WebSocket；`sessionId` 用来打到某个标签页。"""
 
+    #: 每个标签页（CDP sessionId）留多少条事件。控制台会刷屏，
+    #: 留个几百条够读完一轮；旧的不值钱，也不该无限涨。
+    MAX_EVENTS_PER_TARGET = 800
+
     def __init__(self):
         self._loop = None
         self._thread = None
@@ -46,6 +51,10 @@ class CDP:
         self._fail: BaseException | None = None
         self._closing = False
         self.url = ""
+        # 事件缓冲：sessionId -> deque[(seq, 收到时刻, method, params)]
+        self._events: dict[str, collections.deque] = {}
+        self._ev_seq = 0
+        self._ev_lock = threading.Lock()
 
     # 生命周期
     def connect(self, url: str, timeout: float = 45.0) -> dict:
@@ -147,10 +156,51 @@ class CDP:
             return
         mid = data.get("id")
         if mid is None:
+            self._note_event(data)
             return                                  # 事件（Page.loadEventFired…）
         fut = self._pending.pop(mid, None)
         if fut is not None and not fut.done():
             fut.set_result(data)
+
+    def _note_event(self, data: dict) -> None:
+        """把一条 CDP 事件记进有界缓冲（控制台 / 网络靠它）。
+
+        没有事件这一层时，`read_console_messages` 那类能力根本无从谈起
+        —— 浏览器的报错是"推"上来的，不是问出来的。
+        """
+        method = str(data.get("method") or "")
+        if not method:
+            return
+        sid = str(data.get("sessionId") or "")
+        params = data.get("params") or {}
+        with self._ev_lock:
+            self._ev_seq += 1
+            seq = self._ev_seq
+            dq = self._events.get(sid)
+            if dq is None:
+                dq = collections.deque(maxlen=self.MAX_EVENTS_PER_TARGET)
+                self._events[sid] = dq
+            dq.append((seq, time.time(), method, params))
+
+    def events_since(self, session_id: str = "", since: int = 0,
+                     methods=None) -> tuple[list, int]:
+        """取 `since` 之后的事件（按到达顺序），返回 (entries, 新游标)。
+
+        游标由调用方持有；这一层不替谁决定"读到哪算旧"。
+        """
+        sid = str(session_id or "")
+        try:
+            since = int(since or 0)
+        except Exception:                            # noqa: BLE001
+            since = 0
+        with self._ev_lock:
+            dq = self._events.get(sid)
+            if not dq:
+                return [], since
+            out = [e for e in dq
+                   if e[0] > since and (methods is None or e[2] in methods)]
+            last = dq[-1][0]
+        return out, last
 
     # 同步发送
     def send(self, method: str, params: dict | None = None, *,

@@ -336,6 +336,12 @@ def snapshot(hwnd: int, *, max_elements: int = 250, max_depth: int = 12,
     `index` 与 `path` 是一一对应的：`path` 是"从窗口根往下第几个孩子"，
       动作时用它重新解析（见模块 docstring 判据 1）。
     """
+    from .backend import backend as _be
+    if _be.name == "x11":
+        from .backends import x11_a11y
+        return x11_a11y.snapshot(hwnd, max_elements=max_elements,
+                                 max_depth=max_depth,
+                                 include_offscreen=include_offscreen)
     import time
     t0 = time.monotonic()
     auto = _automation()
@@ -520,6 +526,10 @@ def set_value(hwnd: int, path: tuple[int, ...], text: str) -> None:
 
 @win32.dpi_wrapped
 def invoke(hwnd: int, path: tuple[int, ...]) -> None:
+    from .backend import backend as _be
+    if _be.name == "x11":
+        from .backends import x11_a11y
+        return x11_a11y.invoke(hwnd, path)
     el = resolve(hwnd, path)
     pat = None
     try:
@@ -546,9 +556,20 @@ def activate(hwnd: int, path: tuple[int, ...]) -> str | None:
     判据是「控件能做什么」，不是「它画在哪」：矩形是估算的、可能被遮挡、
     随 DPI 换算，而模式调用只走 UIA 的语义通道，这些都不影响它。
 
+    X11（AT-SPI）只有 Action 接口一种"按一下"，没有 Select/Toggle 的区分 ——
+      成功返回 `"action"`，失败返回 `None`（调用方退坐标点击）。
+
     `None` 不是错误 —— 调用方退回坐标点击即可。支持但拒绝执行（控件禁用、
     状态不允许）才是错误：那时抛出去，不假装成功。
     """
+    from .backend import backend as _be
+    if _be.name == "x11":
+        from .backends import x11_a11y
+        try:
+            x11_a11y.invoke(hwnd, path)
+            return "action"
+        except Exception:                               # noqa: BLE001
+            return None
     el = resolve(hwnd, path)
     try:
         for pattern_id, name in ((INVOKE_PATTERN, "Invoke"),
@@ -573,6 +594,10 @@ def activate(hwnd: int, path: tuple[int, ...]) -> str | None:
 
 @win32.dpi_wrapped
 def focus(hwnd: int, path: tuple[int, ...]) -> None:
+    from .backend import backend as _be
+    if _be.name == "x11":
+        from .backends import x11_a11y
+        return x11_a11y.focus(hwnd, path)
     el = resolve(hwnd, path)
     try:
         # IUIAutomationElement::SetFocus = vtable[3]

@@ -21,7 +21,7 @@ import stat
 import time
 from pathlib import Path
 
-__all__ = ["preview", "install", "enable", "disable", "update",
+__all__ = ["preview_package", "install", "enable", "disable", "update",
            "uninstall", "list_installed", "enabled_dir", "disabled_dir",
            "discard"]
 
@@ -176,7 +176,7 @@ def _existing(name: str) -> Path | None:
     return None
 
 
-def preview(url: str, ref: str = "") -> dict:
+def preview_package(url: str, ref: str = "") -> dict:
     """克隆到临时目录并列出贡献；不安装、不执行。调用方负责清理。"""
     bad = _arg_ok(url, "地址")
     if bad:
@@ -229,7 +229,7 @@ def discard(preview_dir: str) -> None:
 
 def install(url: str, ref: str = "", confirm: bool = False) -> dict:
     """先预览；`confirm=True` 时移动到停用区（不启用）。"""
-    got = preview(url, ref)
+    got = preview_package(url, ref)
     if not got.get("success"):
         return got
     if not confirm:

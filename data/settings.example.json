@@ -41,6 +41,7 @@
   "full_access_unlock": false,
   "relax_command_tier": false,
   "no_ask_readonly": false,
+  "egress_disable_preapproved": false,
   "hooks_allow_project": false,
   "lsp_allow_project": false,
   "plugins_allow_workspace": false,

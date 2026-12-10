@@ -26,10 +26,13 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sys
 import time
 
 from core import vision_budget
 from . import annotate, capture, guard, input as input_mod, session, uia, win32
+from .backend import backend
+from .backend import Unsupported, classify, advice, LockState
 
 #: 元素树的上限（`get_window_state(include_text=true)`）
 MAX_ELEMENTS = 250
@@ -114,6 +117,10 @@ COMPUTER_TOOL_SCHEMA = {
         "`hold_key` 定时长按住。"
         "★★ 不规则/多段操作用 `run_script`（op：move/down/up/click/scroll/key/wait）："
         "执行前整体校验，物理 Esc 立即打断，异常自动松键；算**一次动作**，做完重新观察。"
+        "★ 树很大时不必整树 dump：`app_ax_find(query=…, role=…)` 只回匹配的元素，"
+        "编号与 `get_window_state` 同一套。"
+        "★ 多显示器：`switch_display(display=2 / 'primary')` 把目标窗口搬到另一块屏"
+        "（默认搬到它现在不在的那一块，并最大化）。"
     ),
     "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -124,7 +131,7 @@ COMPUTER_TOOL_SCHEMA = {
                 "enum": ["list_windows", "get_window_state", "click", "type_text",
                          "press_key", "scroll", "drag", "set_value", "activate_window",
                          "launch_app", "cursor_position", "move", "hold_key",
-                         "run_script"],
+                         "run_script", "app_ax_find", "switch_display"],
             },
             "window": {"type": "string",
                        "description": "list_windows 返回的窗口 id（如 w12）。"
@@ -193,6 +200,19 @@ COMPUTER_TOOL_SCHEMA = {
                                            "hold_key 在**松开之前**截一张按住期间的图（回执带图）—— "
                                            "按住的效果常常只在按住期间存在，松开后会复原；"
                                            "判断有没有生效看那张图，别看松开之后的界面"},
+            "query": {"type": "string",
+                      "description": "app_ax_find：按名字找元素（不区分大小写的子串）；"
+                                     "与 role 至少给一个"},
+            "role": {"type": "string",
+                     "description": "app_ax_find：按控件类型找（如 button / edit / "
+                                    "MenuItem，不区分大小写的子串）"},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 50,
+                      "description": "app_ax_find：最多回几个匹配（默认 10）"},
+            "display": {"type": "string",
+                        "description": "switch_display：显示器编号（1 起）/ 'primary' / "
+                                       "设备名片段；不给就去下一块屏"},
+            "maximize": {"type": "boolean",
+                         "description": "switch_display：搬过去之后是否最大化（默认 true）"},
             "script": {
                 "type": "array",
                 "description": "run_script：单次动作序列。执行前整体校验"
@@ -373,7 +393,7 @@ def _stored_window(window_id: str) -> win32.WindowInfo:
                 " `list_windows` 返回的 `w12` 这种。先 `list_windows`。"
                 % window_id)
         raise ActionError("不认识的窗口 id：%r —— 先 `list_windows` 拿一个新的" % window_id)
-    live = win32.window_info(stored.hwnd)
+    live = backend.window.window_info(stored.hwnd)
     if live is None or live.pid != stored.pid:
         raise ActionError("窗口「%s」已经不在了 —— 重新 `list_windows`" % stored.label)
     #: pid 会被系统发给新进程，句柄也会被回收给新窗口 —— 只比 pid 不够。
@@ -437,7 +457,7 @@ def _check_input_ready(info: win32.WindowInfo, *, keyboard: bool = True) -> None
     if not d.ok:
         raise ActionError(d.reason)
     popup = capture.is_popup(info)
-    if keyboard and popup and not win32.is_foreground(info.hwnd):
+    if keyboard and popup and not backend.window.is_foreground(info.hwnd):
         raise ActionError(
             "这是**弹出菜单/下拉框**，不能作为**按键**目标（它不能被激活为前台）—— "
             "按键发给**主窗口**：对主窗口观察后按 Esc / 方向键。要选菜单项，"
@@ -445,12 +465,12 @@ def _check_input_ready(info: win32.WindowInfo, *, keyboard: bool = True) -> None
     #:  鼠标点弹出层不强制前台：`SendInput` 的点击发给光标下的窗口，
     #: 不需要目标是前台；而 `#32768` 天生不可激活 —— 真机：点菜单项被
     #: `[FOREGROUND_REQUIRED]` 挡住，键盘却能执行同一个菜单项。
-    if not win32.is_foreground(info.hwnd) and not popup:
-        ok, why = win32.activate(info.hwnd)
-        if not ok or not win32.is_foreground(info.hwnd):
+    if not backend.window.is_foreground(info.hwnd) and not popup:
+        ok, why = backend.window.activate(info.hwnd)
+        if not ok or not backend.window.is_foreground(info.hwnd):
             raise ActionError("[FOREGROUND_REQUIRED] "
                               + (why or "目标窗口没能切到前台 —— 动作已中止"))
-    health = win32.window_health(info.hwnd)
+    health = backend.window.window_health(info.hwnd)
     if health.get("hung"):
         raise ActionError("目标窗口**没有响应**（hung）—— 不要点它；"
                           "请用户从托盘图标/任务栏再点一次恢复。")
@@ -476,7 +496,7 @@ def _input_readings(info: win32.WindowInfo) -> dict:
     """
     facts = input_mod.input_context(info.hwnd)
     try:
-        facts["foreground"] = win32.is_foreground(info.hwnd)
+        facts["foreground"] = backend.window.is_foreground(info.hwnd)
     except Exception:                                # noqa: BLE001
         facts["foreground"] = None
     try:
@@ -637,7 +657,7 @@ def _ensure_same_rect(obs: session.Observation) -> None:
     被拖了一下"不再要多花一次观察。
     """
     try:
-        current = win32.outer_rect(obs.hwnd)
+        current = backend.window.outer_rect(obs.hwnd)
     except Exception:                                # noqa: BLE001
         return
     if not current or len(current) != 4:
@@ -658,8 +678,14 @@ def _require_point_hit(info: win32.WindowInfo, x: int, y: int) -> None:
     真机：菜单/浮层盖住目标时，坐标点击会落到浮层上，模型以为点了目标。
     `window_health` 只查窗口中心 —— 目标点可能在别处。
     读不到（None）不拒绝 —— 那是"不知道"，不是"被挡"。
+    后端做不到也一样（Wayland 只能看见自己的窗口，这是协议设计）——
+    把它当成"被挡"会让 Linux 上每一次点击都被拒掉。
     """
-    if win32.point_hit(info.hwnd, int(x), int(y)) is False:
+    try:
+        hit = backend.window.point_hit(info.hwnd, int(x), int(y))
+    except (Unsupported, NotImplementedError):
+        return
+    if hit is False:
         raise ActionError(
             "[WINDOW_OBSCURED] 这个落点下面不是目标窗口（被别的窗口挡住，或者"
             "坐标落到了别处）—— 先 `activate_window`，或重新观察确认位置；"
@@ -698,7 +724,7 @@ def _center_of(obs: session.Observation, element: uia.UIElement) -> tuple[int, i
     """
     mid = (obs.menu_ids or {}).get(element.index)
     if mid and mid > 0:
-        for item_id, _text, rect in win32.menu_items(obs.hwnd):
+        for item_id, _text, rect in backend.window.menu_items(obs.hwnd):
             if int(item_id) == int(mid):
                 l, t, r, b = rect
                 return (l + r) // 2, (t + b) // 2
@@ -723,7 +749,7 @@ def _same_process_windows(info: win32.WindowInfo, limit: int = 4):
         #   永远看不到它。判据是 pid 相同 或 exe 全路径相同。
         key = (info.exe_path or "").lower()
         out = []
-        for w in win32.enum_windows(include_invisible=True):
+        for w in backend.window.enum_windows(include_invisible=True):
             if w.hwnd == info.hwnd:
                 continue
             #: 下拉菜单这类浮层没有标题。按标题筛会把"刚刚弹出来的菜单"
@@ -790,7 +816,7 @@ def _list_windows() -> str:
     #   结果弹出登录窗口。隐藏窗口也要列，标出来；
     #   `activate_window` 会先 `SW_SHOW` 再 restore。
     #   菜单窗口是 `WS_EX_TOOLWINDOW`（真机），所以连工具窗口一起枚举。
-    infos = win32.enum_windows(include_invisible=True,
+    infos = backend.window.enum_windows(include_invisible=True,
                                include_tool_windows=True)
     # 把我们自己的窗口（接管横幅 / 主窗）剔掉 ——
     #   它们不是候选，也不该被授权（急停按钮就在那上面）。
@@ -815,7 +841,7 @@ def _list_windows() -> str:
         if not info.visible:
             flags.append("隐藏/托盘 —— 先 `activate_window`")
         try:
-            health = win32.window_health(info.hwnd)
+            health = backend.window.window_health(info.hwnd)
             if health.get("hung"):
                 flags.append("无响应（hung）")
             elif not health.get("enabled", True):
@@ -824,7 +850,7 @@ def _list_windows() -> str:
                 flags.append("中心点不可点（命中区异常）")
         except Exception:                            # noqa: BLE001
             pass
-        if win32.is_foreground(info.hwnd):
+        if backend.window.is_foreground(info.hwnd):
             flags.append("前台")
         lines.append("%s  %s (%s) %dx%d%s"
                      % (wid, info.label[:60], info.exe or "?",
@@ -914,7 +940,7 @@ def _menu_geometry(info: win32.WindowInfo,
     """
     if not elements or not capture.is_popup(info):
         return {}, ""
-    items = win32.menu_items(info.hwnd)
+    items = backend.window.menu_items(info.hwnd)
     if items:
         n, ids = uia.align_with_menu(elements, items)
         if n:
@@ -989,7 +1015,7 @@ def _get_window_state(window: str, include_text: bool, include_screenshot: bool,
         cap_note = ("（没有截图：当前模型不看图，截了也到不了你那里 —— "
                     "用 element_index / press_key / set_value 操作）")
 
-    rect = cap.rect if cap is not None else win32.outer_rect(info.hwnd)
+    rect = cap.rect if cap is not None else backend.window.outer_rect(info.hwnd)
     if rect[2] <= rect[0] or rect[3] <= rect[1]:
         rect = info.rect
     elements = snap.elements if snap is not None else []
@@ -1111,7 +1137,7 @@ def _get_window_state(window: str, include_text: bool, include_screenshot: bool,
         trusted.append("没给 window，沿用最近一次观察/操作的窗口 %s（要换就传 window）。"
                        % window)
     try:
-        if win32.is_locked():
+        if backend.permission.lock_state() is LockState.LOCKED:
             trusted.append(
                 "[SESSION_LOCKED] 桌面现在是**锁屏/非交互**状态 —— 截图很可能是黑屏，"
                 "你看到的不是真实界面。请用户解锁后再继续。")
@@ -1129,7 +1155,7 @@ def _get_window_state(window: str, include_text: bool, include_screenshot: bool,
     untrusted: list[str] = [
         "窗口 %s「%s」(%s) %dx%d%s"
         % (window, info.label[:80], info.exe or "?", info.width, info.height,
-           "，前台" if win32.is_foreground(info.hwnd) else ""),
+           "，前台" if backend.window.is_foreground(info.hwnd) else ""),
     ]
     # 看不见图这件事必须说在最前面：它是整个观察的前提，
     #   放在末尾等于让模型先按截图思考、再读到"其实没有截图"。
@@ -1341,7 +1367,7 @@ def _click(window: str, observation: str, element_index, x, y,
                                count=int(click_count or 1), backend=pointer)
     # 回读实际落点，而不是把请求点当成落点。两者在 DPI 缩放 / 多屏 /
     #   注入被系统改写的场合会不一样；分红十字画的是"它去哪了"，不是"我们要它去哪"。
-    actual = win32.cursor_pos()
+    actual = backend.window.cursor_pos()
     landed = actual if actual is not None else (sx, sy)
     span = max(1, (obs.rect[2] - obs.rect[0]), (obs.rect[3] - obs.rect[1]))
     limit = max(4, int(round(span * 0.01)))
@@ -1592,10 +1618,10 @@ def _cursor_position(window: str) -> str:
         if not window:
             raise ActionError("没给 window：先 `list_windows` 拿一个 id。")
     info = _stored_window(window)
-    pos = win32.cursor_pos()
+    pos = backend.window.cursor_pos()
     if pos is None:
         return _trusted("读不到当前光标位置（不是 (0,0)）—— 不要拿它当坐标依据。")
-    l, t, r, b = win32.outer_rect(info.hwnd)
+    l, t, r, b = backend.window.outer_rect(info.hwnd)
     if r <= l or b <= t:
         l, t, r, b = info.rect
     rx = int((pos[0] - l) / max(1, r - l) * 1000)
@@ -1872,7 +1898,7 @@ def _run_script(window: str, observation: str, script) -> str:
                     input_mod.move_to(sx, sy)
                 else:
                     # 从当前光标插值到目标——画轨迹而不是瞬移。
-                    pos = win32.cursor_pos() or (sx, sy)
+                    pos = backend.window.cursor_pos() or (sx, sy)
                     for k in range(1, n + 1):
                         input_mod.move_to(
                             int(pos[0] + (sx - pos[0]) * k / n),
@@ -1932,26 +1958,37 @@ def _set_value(window: str, observation: str, element_index, value: str) -> str:
     return _trusted("已写入元素 [%d]。**重新 `get_window_state`** 确认。" % el.index)
 
 
-def _app_basename(app: str) -> str:
+def _app_basename(app: str, *, platform: str | None = None) -> str:
+    """程序名归一：basename + 小写；只在 Windows 补 `.exe`。
+
+    以前无条件补 —— Linux 上 `firefox` 被补成 `firefox.exe`，于是
+    `_process_matches` 永远判"没在运行"，`launch_app` 会给一个已在运行的
+    程序再起一个实例（工具描述承诺的却是"先叫窗口"）。
+    """
     name = os.path.basename(str(app or "").strip().strip('"')).lower()
-    if name and "." not in name:
+    osname = sys.platform if platform is None else platform
+    if osname.startswith("win") and name and "." not in name:
         name += ".exe"
     return name
 
 
-def _process_matches(target: str, name: str, exe: str) -> bool:
-    """这个进程是不是要启动的那个应用（纯函数，测试直接打）。"""
-    base = _app_basename(target)
+def _process_matches(target: str, name: str, exe: str, *,
+                     platform: str | None = None) -> bool:
+    """这个进程是不是要启动的那个应用（纯函数，测试直接打）。
+
+    `platform` 只给测试用；生产取 `sys.platform`。
+    """
+    base = _app_basename(target, platform=platform)
     if not base:
         return False
     if (name or "").lower() == base:
         return True
     raw = str(target or "").strip().strip('"')
     if "\\" in raw or "/" in raw:
-        if os.path.normcase(os.path.normpath(exe or "")) == \
-                os.path.normcase(os.path.normpath(raw)):
-            return True
-    return os.path.basename((exe or "").replace("\\", "/")).lower() == base
+        return os.path.normcase(os.path.normpath(exe or "")) == \
+            os.path.normcase(os.path.normpath(raw))
+    exe_base = os.path.basename((exe or "").replace("\\", "/")).lower()
+    return exe_base == base
 
 
 def _running_processes(app: str) -> list[dict]:
@@ -1972,7 +2009,7 @@ def _running_processes(app: str) -> list[dict]:
 
 
 def _window_for_pids(pids: set[int]):
-    ws = [w for w in win32.enum_windows(include_invisible=True)
+    ws = [w for w in backend.window.enum_windows(include_invisible=True)
           if w.pid in pids and (w.title or "").strip()]
     if not ws:
         return None
@@ -2002,16 +2039,16 @@ def _launch_app(app: str) -> str:
                 return pend
             # 托盘窗口先走应用自己的恢复（UIA 托盘图标）；
             #   原生 activate 叫出来的微信会“亮着但点不动”。
-            if not w.visible and win32.restore_via_tray(w.title, w.exe):
+            if not w.visible and backend.window.restore_via_tray(w.title, w.exe):
                 return ("「%s」**已经在运行**（在托盘里）——已通过托盘图标恢复，"
                         "没有再启动一个实例。下一步用 `list_windows` 拿窗口 id 再 "
                         "`get_window_state`。" % app)
-            ok, why = win32.activate(w.hwnd)
+            ok, why = backend.window.activate(w.hwnd)
             if ok:
-                health = win32.window_health(w.hwnd)
+                health = backend.window.window_health(w.hwnd)
                 if health.get("visible") and not health.get("point_hit", True):
-                    win32.restore_via_tray(w.title, w.exe)
-                    health = win32.window_health(w.hwnd)
+                    backend.window.restore_via_tray(w.title, w.exe)
+                    health = backend.window.window_health(w.hwnd)
                 if (health.get("hung") or not health.get("enabled", True)
                         or (health.get("visible")
                             and not health.get("point_hit", True))):
@@ -2027,7 +2064,7 @@ def _launch_app(app: str) -> str:
         return ("「%s」的进程**已经在运行**，但没有可操作窗口（多半在托盘）——"
                 "**不要再 launch_app**（那会弹登录窗口）；让用户从托盘打开它，"
                 "或用 `list_windows` 看隐藏窗口。" % app)
-    ok, why = win32.shell_execute(app)
+    ok, why = backend.window.shell_execute(app)
     if not ok:
         raise ActionError("启动失败：%s" % why)
     print("[computer] launch_app %r" % app)
@@ -2047,15 +2084,15 @@ def _activate(window: str) -> str:
     pend = _authorize_pending(info)
     if pend is not None:
         return pend
-    ok, why = win32.activate(info.hwnd)
+    ok, why = backend.window.activate(info.hwnd)
     if not ok:
         raise ActionError("[FOREGROUND_REQUIRED] " + (why or "激活失败"))
-    health = win32.window_health(info.hwnd)
+    health = backend.window.window_health(info.hwnd)
     # 原生 show/restore 之后窗口可能“亮着但点不动”
     #   （中心/左侧命中后面的窗口）；只有应用自己的托盘恢复能重置。
     if health.get("visible") and not health.get("point_hit", True):
-        if win32.restore_via_tray(info.title, info.exe):
-            health = win32.window_health(info.hwnd)
+        if backend.window.restore_via_tray(info.title, info.exe):
+            health = backend.window.window_health(info.hwnd)
     bad = health.get("hung") or not health.get("enabled", True)
     if bad:
         reason = "hung" if health.get("hung") else "disabled"
@@ -2088,6 +2125,135 @@ def _activate(window: str) -> str:
 
 
 # 入口
+def _switch_display(window: str, display: str = "",
+                    maximize: bool = True) -> str:
+    """把窗口搬到另一块显示器（默认挑"窗口现在不在的那一块"）。"""
+    asked = str(window or "").strip()
+    if not asked:
+        window = session.last_window() or ""
+    if not window:
+        raise ActionError("没给 window：先 `list_windows` 拿一个 id。")
+    info = _stored_window(window)
+    _allowed(info)
+    pend = _authorize_pending(info)
+    if pend is not None:
+        return pend
+    mons = win32.monitors()
+    if not mons:
+        raise ActionError("没枚举到显示器 —— 这个环境可能没有可用的显示面。")
+    want = str(display or "").strip().lower()
+    sel = None
+    if not want:
+        cx = (info.rect[0] + info.rect[2]) // 2
+        cy = (info.rect[1] + info.rect[3]) // 2
+        cur = next((m for m in mons
+                    if m.rect[0] <= cx < m.rect[2]
+                    and m.rect[1] <= cy < m.rect[3]), mons[0])
+        sel = (mons[cur.index % len(mons)] if len(mons) > 1 else cur)
+    elif want in ("primary", "main", "主屏", "主显示器"):
+        sel = next((m for m in mons if m.primary), mons[0])
+    elif want.isdigit():
+        sel = next((m for m in mons if m.index == int(want)), None)
+    else:
+        sel = next((m for m in mons if want in m.name.lower()), None)
+    if sel is None:
+        raise ActionError(
+            "没有找到显示器 %r。现有：%s" % (display, "；".join(
+                "%d=%s (%dx%d)" % (m.index, m.name, m.width, m.height)
+                for m in mons)))
+    l, t, r, b = sel.work
+    ok, why = win32.move_window(info.hwnd, l, t, r - l, b - t,
+                                maximize=bool(maximize))
+    if not ok:
+        raise ActionError("把窗口搬到显示器 %d 失败：%s" % (sel.index, why))
+    lines = ["显示器（按左上角编号）："]
+    for m in mons:
+        lines.append("%d. %s %dx%d at (%d,%d)%s%s"
+                     % (m.index, m.name, m.width, m.height,
+                        m.rect[0], m.rect[1],
+                        "（主）" if m.primary else "",
+                        " ← 目标" if m.index == sel.index else ""))
+    lines.append("已把窗口 %s「%s」搬到显示器 %d 的可用区 (%d,%d,%d,%d)%s。"
+                 % (window, info.label[:40], sel.index, l, t, r, b,
+                    "，并最大化" if maximize else ""))
+    lines.append("下一步：重新 `get_window_state` —— 坐标按新窗口算。")
+    print("[computer] switch_display %s -> monitor %d" % (window, sel.index))
+    return "\n".join(lines)
+
+
+def _app_ax_find(window: str, query: str = "", role: str = "",
+                 limit: int = 10) -> object:
+    """在无障碍树里按名字 / 控件类型找元素，返回可点击的编号。
+
+    它省的是一次整树 dump：树大时模型自己扫要烧很多字，
+    这里只回匹配的那几行，但编号与整棵树是同一套。
+    """
+    asked = str(window or "").strip()
+    if not asked:
+        window = session.last_window() or ""
+    if not window:
+        raise ActionError("没给 window：先 `list_windows` 拿一个 id。")
+    info = _stored_window(window)
+    _allowed(info)
+    pend = _authorize_pending(info)
+    if pend is not None:
+        return pend
+    q = str(query or "").strip().lower()
+    r = str(role or "").strip().lower()
+    if not q and not r:
+        raise ActionError("query（名字）与 role（控件类型）至少要给一个。")
+    try:
+        snap = uia.snapshot(info.hwnd, max_elements=MAX_ELEMENTS)
+    except uia.UIAError as exc:
+        raise ActionError(
+            "这个窗口的无障碍树读不到（%s）—— 改用 `get_window_state` 看截图。"
+            % exc)
+    hits = [el for el in snap.elements
+            if (not q or q in str(el.name or "").lower())
+            and (not r or r in str(el.control_type or "").lower())]
+    lim = max(1, min(50, int(limit or 10)))
+    chosen = hits[:lim]
+    rect = backend.window.outer_rect(info.hwnd) or info.rect
+    menu_ids, _menu_note = _menu_geometry(info, snap.elements)
+    oid = session.record_observation(window, info, snap.elements, rect,
+                                     coord_rect=rect, menu_ids=menu_ids)
+    trusted = [
+        "观察 id：%s —— 只对这一次有效；下面的编号可以直接用于 "
+        "`click(element_index=N)` / `set_value(element_index=N, value=...)`。"
+        "这次没有截图；要看位置用 `get_window_state`。" % oid,
+        "共 %d 个元素，匹配 %d 个%s。" % (
+            len(snap.elements), len(hits),
+            "，这里显示前 %d 个" % len(chosen) if len(hits) > len(chosen) else ""),
+    ]
+    if not chosen:
+        trusted.append("没找到 —— 名字给短一点、只给 role，或者用 "
+                       "`get_window_state(include_text=true)` 看整棵树。")
+        from core.image_input import ImageToolResult
+        return ImageToolResult(text="", prepared=[],
+                               trusted_prefix="\n".join(trusted))
+    lines = []
+    for el in chosen:
+        idx = el.index
+        bit = '[%s] %s "%s"' % (idx, el.control_type or "?",
+                                str(el.name or "").replace("\n", " ")[:100])
+        if el.automation_id:
+            bit += " id=%s" % el.automation_id
+        if not el.enabled:
+            bit += "（禁用）"
+        if el.offscreen:
+            bit += "（不在屏幕上）"
+        if el.value:
+            bit += " value=%r" % str(el.value)[:60]
+        l, t, rr, bb = el.rect
+        bit += "  rect=(%d,%d,%d,%d)" % (l, t, rr, bb)
+        lines.append(bit)
+    print("[computer] app_ax_find %s q=%r role=%r -> %d/%d"
+          % (window, q, r, len(chosen), len(snap.elements)))
+    from core.image_input import ImageToolResult
+    return ImageToolResult(text="\n".join(lines), prepared=[],
+                           trusted_prefix="\n".join(trusted))
+
+
 def computer(action: str = "", window: str = "", observation: str = "",
              element_index=None, x=None, y=None, click_count: int = 1,
              mouse_button: str = "left", text: str = "", key: str = "",
@@ -2099,7 +2265,8 @@ def computer(action: str = "", window: str = "", observation: str = "",
              zoom_x=None, zoom_y=None, zoom_scale=None,
              pointer: str = "auto", input_method: str = "auto",
              modifiers: str = "", repeat: int = 1, duration=None,
-             script=None) -> object:
+             script=None, query: str = "", role: str = "", limit: int = 10,
+             display: str = "", maximize: bool = True) -> object:
     sid = _session_id()
     if not session.enabled_for(sid):
         return _disabled_message(sid)
@@ -2148,13 +2315,18 @@ def computer(action: str = "", window: str = "", observation: str = "",
             return _run_script(window, observation, script)
         if act == "set_value":
             return _set_value(window, observation, element_index, value)
+        if act == "app_ax_find":
+            return _app_ax_find(window, query, role, limit=int(limit or 10))
+        if act == "switch_display":
+            return _switch_display(window, display, maximize=bool(maximize))
         if act == "activate_window":
             return _activate(window)
         if act == "launch_app":
             return _launch_app(str(app or ""))
         return _err("不认识的 action：%r。可用：list_windows / get_window_state / click / "
                     "type_text / press_key / scroll / drag / set_value / activate_window / "
-                    "launch_app / cursor_position / move / hold_key / run_script"
+                    "launch_app / cursor_position / move / hold_key / run_script / "
+                    "app_ax_find / switch_display"
                     % action)
     except session.TakeoverError as exc:
         return _err(str(exc))
@@ -2162,9 +2334,11 @@ def computer(action: str = "", window: str = "", observation: str = "",
         return _err(str(exc))
     except (capture.CaptureError, uia.UIAError, input_mod.InputError) as exc:
         return _err(getattr(exc, "brief", "") or str(exc))
-    except win32.UnsupportedPlatform as exc:
+    except (win32.UnsupportedPlatform, Unsupported) as exc:
         return _err(str(exc))
     except Exception as exc:                        # noqa: BLE001 - 工具回执不许炸整轮
         print("[computer] unexpected: %s: %s" % (type(exc).__name__, exc))
-        return _err("接管动作失败（%s: %s）—— 重新 `get_window_state` 再试"
-                    % (type(exc).__name__, exc))
+        # 按分类给指引：结构性/权限问题说"重新观察"是误导（模型会反复试、白烧额度）。
+        kind = classify(exc)
+        return _err("接管动作失败（%s: %s）—— %s"
+                    % (type(exc).__name__, exc, advice(kind)))

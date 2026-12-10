@@ -144,7 +144,8 @@ def _workspace_plugins_ok() -> bool:
 #: 登记一个包里没有的名字，会让用户自己装的同名技能被标成"内置"而藏起来。
 BUILTIN_SKILLS: frozenset[str] = frozenset({
     "diagram", "entertainment", "file_parser", "github", "html_preview",
-    "mail_parser", "media_gen", "netops", "office_parser", "ppt-master", "ssh",
+    "mail_parser", "media_gen", "netops", "office_parser", "ppt-master",
+    "preview", "ssh",
 })
 
 

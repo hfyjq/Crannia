@@ -5,9 +5,9 @@
 - **求值的权威是引擎本身**：`openpyxl` 读回的是**公式串**（`=J2-F2`），不是值 ——
   当值用只会得到一片"算不了"却看不出错。让引擎算一遍，或按定义独立算。
 - ★★ **交付前把产物「看」一遍**（核的是长什么样，不是里面的值）：版式错位 ·
-  文本溢出 · 元素出界 · 被裁的边，核代码看不出来。路子：`convert_to_pdf` →
+  文本溢出 · 元素出界 · 被裁的边，核代码看不出来。路子：`convert_document(op="to_pdf")` →
   `pdf_to_images` → `read_file` 读图（真图，不是描述）。
-- 本 skill 的工具**直接改原件**；要副本用 `copy_document` / `manage_worksheet(op="copy")`。
+- 本 skill 的工具**直接改原件**；要副本用 `copy_document` / `excel_structure(op="duplicate")`。
 - ★★ **只写「两边都有的」字体族**（`Arial` / `Microsoft YaHei`）。写了那台机器没有的
   （`Inter` / `DejaVu` 类），渲染器拿别的字体顶替 —— 常拿中文字体排拉丁字符 ⇒
   按全角宽排 ⇒ 整页折行、重叠。判据是「**对方机器上有没有**」。

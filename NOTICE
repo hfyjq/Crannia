@@ -25,7 +25,6 @@ Notable components:
 | Electron | MIT, plus the third-party notices it ships. The packaged app ships LICENSE.electron.txt next to the executable. |
 | Chromium | BSD-3-Clause and third-party notices; see LICENSES.chromium.html next to the executable. |
 | CPython | PSF-2.0. |
-| Tcl/Tk | Tcl/Tk license. |
 | PDFium | Apache-2.0 / BSD-3-Clause / CC-BY-4.0 (bundled with pypdfium2). |
 | FFmpeg | LGPL-2.1 (bundled with opencv-python-headless). |
 | python-telegram-bot | LGPL-3.0-only. |

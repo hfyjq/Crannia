@@ -1,0 +1,22 @@
+Update notes - regular update (2026/12/11) v1.2.3
+
+Experience:
+1. Drag-and-drop file detection now covers the whole chat area.
+
+Fixes:
+1. Fixed a defect in a skill component.
+2. Fixed an issue that made task entries behave incorrectly.
+3. Fixed a notification issue in the TUI.
+4. Removed some obsolete components.
+
+UI:
+1. Adjusted parts of the visual design and onboarding effects.
+
+Performance & features:
+1. Partial Linux takeover support - feedback welcome.
+2. Improved update and installation logic, and overall performance.
+3. Added Traditional Chinese, Russian and French to the language options.
+4. You can now click the model name in the top bar to switch between configured models.
+5. Added "New conversation" to the tray context menu.
+6. Adjusted the network permission settings.
+7. Adjusted the built-in tool set.

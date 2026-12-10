@@ -12,7 +12,7 @@ State transitions::
     create_document  →  DRAFT
     add_block/slide/write_sheet  →  DRAFT (append to blocks[])
     finalize_document  →  FINALIZED (lock, no more edits)
-    export_document    →  EXPORTED (render to file)
+    convert_document   →  EXPORTED (op=export, render to file)
 """
 
 from __future__ import annotations

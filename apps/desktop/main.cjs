@@ -10,6 +10,8 @@ const { pathToFileURL } = require("node:url");
 const life = require("./backend-lifecycle.cjs");
 // 本机回环的「渲染截图」端点（纯 Node；渲染那半在本文件里注入）。
 const { createRenderServer } = require("./render-server.cjs");
+// 预览会话表（纯 Node；窗口那半在本文件里注入）。
+const { createPreviewSessions, navigationAllowed } = require("./preview-sessions.cjs");
 // 壳自带的静态投递 + 到后端的请求转发。不 import electron ——
 // 因此可以用纯 Node 单独运行与测试。
 const { serveWebDocument, forwardWebRequest } = require("./web-document.cjs");
@@ -25,6 +27,9 @@ const updateApply = require("./update-apply.cjs");
 // 版本化 payload 的指针（`resources/current.json`）。不 import electron ——
 // 纯 Node，`tests/test_payload_pointer.py` 用真 node 直接跑。
 const payloadPointer = require("./payload-pointer.cjs");
+// 主窗几何（首次展开按比例算 / 恢复上次尺寸 / 夹进工作区）。
+// 不 import electron —— 纯函数，`tests/test_window_geometry.py` 用真 node 直接跑。
+const geometry = require("./window-geometry.cjs");
 
 //: 图标按平台选格式：Windows 读 `.ico`，Linux/macOS 读 `.png`
 //:   （Electron 在非 Windows 上不保证解码 `.ico`；托盘在 Linux 上尤其只认 PNG）。
@@ -39,6 +44,8 @@ const APP_ICON = path.join(__dirname, "../../" +
 app.setAppUserModelId("com.crannia.desktop");
 
 let mainWindow; let tray; let quitting = false; let backend;
+//: 小窗的延后计时器（见 `SPLASH_SHOW_DELAY_MS`）。退出/失败时要能取消。
+let splashTimer = null;
 //: 托盘「重启」的确认框正在问 —— 连点两下不叠两个框（同 `quitAsking` 那条）。
 let restartAsking = false;
 let backendStopped = false;  // 子进程收过尾了（`will-quit` 只许走一次）
@@ -48,8 +55,12 @@ let quitAsking = false;      // 那个确认框正开着（再按一次「退出
 //:   不是 `/ping` 回 200（那个不验令牌，端口上坐着别人时也会答应）。
 let backendReady = false;
 let splash = null;          // 启动小窗
-let splashReadyAt = 0;      // 主进程喊过"就绪"的时刻 —— 用来算最小停留
 let splashState = null;     // 已经决定过的状态（见 `tellSplash` 的竞态说明）
+//: 主窗可见的两个条件，谁先到谁先记下（见 `revealMainWindow`）。
+//:   `mainPainted`  = 主窗画出了第一帧（`ready-to-show`）
+//:   `frameworkReady` = 后端那边 `framework_running: true`
+let mainPainted = false;
+let frameworkReady = false;
 let startupFailed = false;  // 已经报过错，别让后面的路径再动小窗
 //: 启动令牌由壳自己生成（审计第 2 条：`/ping` 曾把它明文
 //: 回给任何本机进程）。两条去向：
@@ -173,15 +184,18 @@ function handleProtocolRequest(request) {
 //: 后端子进程的有界诊断缓冲（64KB，留尾部）。
 const backendDiag = life.createDiagnostics();
 
-//: 小窗尺寸 —— 必须与 `splash.html` 的 `--win-w` / `--win-h` 一致。
-//: 两处写同一个数是有意的（那个页面在浏览器里也要能独立打开），
-//: 但谁改谁得改两处：症状是"窗口比画布大一圈、内容被切/多一条空白"。
-const SPLASH_W = 420, SPLASH_H = 272;
+//: 小窗的尺寸不再写死：它跟主窗用同一个来路（`resolveWindowGeometry`），
+//: 经查询串 `?w=&h=` 交给页面，页面把 `--win-w` / `--win-h` 设成它。
+//: 页面自己仍留 600×600 的默认值 —— 那是给浏览器直接打开预览用的，
+//: 壳里永远带参数（读者 `tests/test_splash_layout.py` 量的是"页面听参数"）。
+//: 点图标到小窗出现之间的那段（毫秒）—— 托盘先立出来，让"已经启动"先可见；
+//: 小窗晚这一步再开（0.5 s 的观感取自同类桌面端，2026-12-10 用户点做的）。
+const SPLASH_SHOW_DELAY_MS = 500;
 //: 圆角半径（与 CSS 的 `border-radius` 同一个数）。
 //:   Windows 上还会按它把窗口本身裁成圆角（`setShape`）——
 //:   判据：透明合成在远控/部分显卡驱动下会渲染成白底，那时 CSS 圆角
 //:   叠在同色底上"看不见"（2026-11-28 真机反馈）。
-const SPLASH_RADIUS = 28;
+const SPLASH_RADIUS = 32;
 
 /** 圆角矩形的窗口区域（`setShape` 只吃 rect 列表，所以按行铺）。
  *
@@ -205,15 +219,21 @@ function roundedShapeRects(w, h, r) {
   return rects;
 }
 
-//: 「准备就绪」至少停留这么久才切主窗（0.5 秒）。
-//:   ⏱ 它从"喊了就绪"那一刻算，而不是从"后端起来"算 ——
-//:   否则主窗建得快时，那句「准备就绪」会一闪而过、等于没有。
-const MIN_HOLD_MS = 500;
-
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on("second-instance", () => { if (mainWindow) { mainWindow.show(); mainWindow.focus(); } });
+  //: 主窗在框架就绪之前只是一扇藏着的窗口（见 `revealMainWindow`）——
+  //:   这时候把它 `show()` 出来会露出半初始化的界面。没就绪就让小窗继续顶着。
+  app.on("second-instance", () => {
+    if (!frameworkReady) return;
+    revealMainWindow();
+    if (mainWindow) mainWindow.focus();
+  });
   app.whenReady().then(async () => {
+    // 收掉 Electron 的默认应用菜单（File / Edit / View / Window）。
+    //   它只有英文、且不在 `t()` 体系里 —— 中文 / 法文界面下会突兀地留一条
+    //     英文菜单（真机现场）。这种形态的桌面应用本来也不该有这条菜单。
+    //   macOS 例外：没有应用菜单连 Cmd+C/V 都受影响，那里保留默认。
+    if (process.platform !== "darwin") Menu.setApplicationMenu(null);
     // 第一件事就把协议接上：下面 `openSplash()` 里那个 `loadURL` 立刻就要用它，
     //    晚一行就是"小窗打不开"，而那时终端里只有一句 `ERR_UNKNOWN_URL_SCHEME`。
     protocol.handle(SCHEME, handleProtocolRequest);
@@ -224,10 +244,20 @@ else {
     } catch (err) {
       console.warn(`[theme] 读取上次的主题失败：${err && err.message ? err.message : err}`);
     }
-    // 先开小窗，再等后端 —— 顺序是这一句的全部意义。
+    // 小窗延后 0.5 秒出现（同类桌面端的观感）：总时长不变，小窗少占一段。
+    //    托盘不抢跑 —— 它仍在框架就绪之后（`createTray()` 原位），
+    //    这 0.5 秒里屏幕上什么都没有，只有系统的"正在启动"。
+    //    守卫：这 0.5 秒里主窗可能已经进门（热启动 / 接上已有后端）——
+    //      那时绝不能再补开一扇小窗，否则会在真界面上面盖一下。
+    splashTimer = setTimeout(() => {
+      splashTimer = null;
+      if (quitting) return;
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) return;
+      openSplash();
+    }, SPLASH_SHOW_DELAY_MS);
+    // 再等后端 —— 顺序是这一句的全部意义。
     //    若先 `await startBackend()` 再 `createWindow()`，从点图标到后端起来
-    //    这段时间屏幕上什么都没有（窗口压根还没建），用户看到的只是"干等"。
-    openSplash();
+    //    这段时间屏幕上什么都没有（窗口压根没建），用户看到的只是"干等"。
     //: 上一次下好的更新：先处理、后起后端（那些文件正被后端占着）。
     //:   只在安装版里做 —— 开发树没有安装目录，装安装包没有意义。
     //:   优先级：代码包（几 MB，换目录）> 全量安装包。
@@ -253,6 +283,12 @@ else {
       if (!(await attachExistingBackend())) {
         await startBackend();
       }
+      //: 主窗在这里就建起来（`show:false`，用户还看不见）。
+      //:   后端 HTTP 已经认了令牌，页面能加载了，所以渲染进程加载 React 的那几百毫秒
+      //:   与后端初始化框架并行掉。窗口一直藏着，进门的判据仍是
+      //:   `framework_running`（见 `revealMainWindow`）—— 这里买的只是"到时候
+      //:   第一帧已经画好"，不是"提前把半初始化的界面给人看"。
+      createWindow();
       await startFramework();
       //: 代码包换上去之后要等"后端真的起来了"才算成功 —— 失败那一支回滚。
       if (_codePackApplied) { finalizeCodePack(_codePackApplied); _codePackApplied = null; }
@@ -266,13 +302,23 @@ else {
           await startFramework();
         } catch (retryErr) {
           // 回滚之后那一次也起不来 -> 走同一套分层报错。
-          if (!(await recoverOrExplain(retryErr))) return;
+          if (!(await recoverOrExplain(retryErr))) { discardMainWindow(); return; }
         }
-      } else if (!(await recoverOrExplain(err))) return;
+      } else if (!(await recoverOrExplain(err))) { discardMainWindow(); return; }
     }
+    //: 救回来那条路可能压根没走到上面那次 `createWindow()`（它排在后端起来之后，
+    //:   而后端那次可能当场抛了），这里补一次，函数本身幂等。
     createWindow();
+    //: 后端全部就绪 = 让用户进门。不等小窗的动画/台词：它们放没放完是观感，
+    //:   不是用户能不能开始干活的判据。主窗若还在画第一帧，`mainPainted` 到达时
+    //:   由 `revealMainWindow` 把门打开。
+    frameworkReady = true;
+    revealMainWindow();
+    //: 托盘依旧是"框架就绪之后"才出 —— 与启动顺序无关，是用户 2026-12-10 定的：
+    //:   它代表"已经可以用了"，不是"进程起来了"。
     createTray();
-    app.on("activate", () => mainWindow?.show());
+    //: 同一个理由（主窗可能已经建好、但框架还没就绪）：走 `revealMainWindow`。
+    app.on("activate", () => revealMainWindow());
   });
 }
 
@@ -363,7 +409,9 @@ function _recoverPageHtml(reasonText, seconds) {
   const esc = (s) => String(s)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;")
     .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  return "<!doctype html><meta charset=\"utf-8\"><title>正在恢复</title><style>"
+  return "<!doctype html><meta charset=\"utf-8\"><title>"
+    + esc(tr("正在恢复", "Recovering"))
+    + "</title><style>"
     + "html,body{height:100%;margin:0;background:#1f1f23;color:#e8e8ea;"
     + "font:14px/1.6 -apple-system,'Segoe UI','Microsoft YaHei',sans-serif;"
     + "display:flex;align-items:center;justify-content:center}"
@@ -983,27 +1031,85 @@ function readInterfaceLanguage() {
   }
   // 没设过 = 跟随系统。
   //    小窗是第一屏，这一刻后端还没起来，所以这里必须自己判一次。
-  if (saved && saved !== "system") return saved;
-  const tag = systemLocale();
-  return tag.startsWith("zh") ? "zh" : (tag ? "en" : "zh");
+  if (saved && saved !== "system") return interfaceLanguageOf(saved);
+  return interfaceLanguageOf(systemLocale());
+}
+
+/** 语言标签 → 小窗真有的那一门（`zh / en / fr / ru / zh-tw`）。
+ *
+ *  与 `splash.html::normLang()` 是同一条归一化：两边都只认这五个码。
+ *  `zh-Hant` / `zh-HK` 归到繁中；认不出的非中文回英文；空 = 源码语言。
+ */
+function interfaceLanguageOf(tag) {
+  const t = String(tag || "").toLowerCase().replace(/_/g, "-");
+  if (!t) return "zh";
+  if (/^zh-(tw|hk|mo|hant)/.test(t)) return "zh-tw";
+  if (t.startsWith("zh")) return "zh";
+  if (t.startsWith("fr")) return "fr";
+  if (t.startsWith("ru")) return "ru";
+  return "en";
 }
 
 /** 引擎侧那几句文案走哪种语言。
  *
  *  小窗不在 `/api/i18n` 的覆盖范围里 —— 它先于后端起来，读不到翻译接口，
- *  所以静态节点在 `splash.html` 的 `T_EN` 里翻，而引擎铸的句子
+ *  所以静态节点在 `splash.html` 的 JSON 块里翻，而引擎铸的句子
  *  （`#00` / `#03` / `#01` 那几句）只能在这里翻一次。
  *  两处各管一半，都不许再抄对方那一半。
+ *
+ *  表写成 JSON 文本是为了让测试能逐键核对（不是给人看的配置）。
+ *  `%s` 由 `trf()` 填；`tr()` 只换句子、不碰占位符。
  */
+const SPLASH_TEXT = JSON.parse(`{
+  "正在恢复": {
+    "en": "Recovering",
+    "fr": "Récupération",
+    "ru": "Восстановление",
+    "zh-tw": "正在恢復"
+  },
+  "#00 应用程序异常 —— 存在不可修复的错误，请更换安装包": {
+    "en": "#00 Application error — unrecoverable. Please reinstall the app.",
+    "fr": "#00 Erreur de l'application — irrécupérable. Veuillez réinstaller l'application.",
+    "ru": "#00 Ошибка приложения — неустранимая. Переустановите приложение.",
+    "zh-tw": "#00 應用程式異常 —— 存在無法修復的錯誤，請更換安裝包"
+  },
+  "#03 应用程序异常，我们正在尝试解决，请稍后（%ss）": {
+    "en": "#03 Application error — trying to fix it, please wait (%ss)",
+    "fr": "#03 Erreur de l'application — nous essayons de résoudre, veuillez patienter (%ss)",
+    "ru": "#03 Ошибка приложения — пытаемся исправить, подождите (%ss)",
+    "zh-tw": "#03 應用程式異常，我們正在嘗試解決，請稍後（%ss）"
+  },
+  "#01 渲染组件异常，需要重新启动。": {
+    "en": "#01 Renderer component failed; a restart is needed.",
+    "fr": "#01 Le composant de rendu a échoué ; un redémarrage est nécessaire.",
+    "ru": "#01 Сбой компонента отрисовки; требуется перезапуск.",
+    "zh-tw": "#01 渲染元件異常，需要重新啟動。"
+  },
+  "我们正在尝试解决，请稍后": {
+    "en": "We are trying to fix it, please wait",
+    "fr": "Nous essayons de résoudre le problème, veuillez patienter",
+    "ru": "Мы пытаемся это исправить, подождите",
+    "zh-tw": "我們正在嘗試解決，請稍後"
+  }
+}`);
 let splashLang = "";
 function tr(zh, en) {
   const lang = splashLang || readInterfaceLanguage();
-  return String(lang).startsWith("zh") ? zh : en;
+  if (lang === "zh") return zh;
+  const pack = SPLASH_TEXT[zh];
+  return (pack && pack[lang]) || en;
+}
+function trf(zh, en, ...args) {
+  let s = tr(zh, en);
+  for (const a of args) s = s.replace("%s", String(a));
+  return s;
 }
 
 function openSplash() {
+  //: 与主窗同一个来路（恢复的上次尺寸 / 按比例算）—— 交接那一刻不跳尺寸。
+  const geo = resolveWindowGeometry("splash");
   splash = new BrowserWindow({
-    width: SPLASH_W, height: SPLASH_H, show: true, frame: false, center: true,
+    width: geo.width, height: geo.height, show: true, frame: false, center: true,
     transparent: true, resizable: false, movable: false, minimizable: false,
     maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true,
     backgroundColor: "#00000000",
@@ -1011,9 +1117,8 @@ function openSplash() {
       preload: path.join(__dirname, "splash-preload.cjs"),
       nodeIntegration: false, contextIsolation: true, sandbox: true,
       // 必须关掉。Electron 默认 `backgroundThrottling: true`，窗口被判定为
-      //    遮挡/非前台时，`requestAnimationFrame` 根本不触发。而小窗里那三件事
-      //    （逐帧动画 / 文本推进 / 把就绪画出来）全挂在同一个 rAF 循环上
-      //    所以一个原因、三个症状。
+      //    遮挡/非前台时，CSS 动画会被拉长/暂停。小窗上那道每秒一轮的掠影
+      //    与珠子（状态行）都挂在 CSS 动画上 —— 同一个原因、两个症状。
       //    为什么"第一次正常、后面不正常"：第一次是用户手动启动的，
       //    小窗一出来就在前台；后面那次常常是刚建出来、还没被系统算作可见。
       //    主窗刻意不关它 —— 主窗收进托盘时就该被节流（省电）。
@@ -1026,7 +1131,7 @@ function openSplash() {
   //   渲染成白底"的环境里看不见）。失败只退化成 CSS 圆角，不影响启动。
   if (process.platform === "win32") {
     try {
-      splash.setShape(roundedShapeRects(SPLASH_W, SPLASH_H, SPLASH_RADIUS));
+      splash.setShape(roundedShapeRects(geo.width, geo.height, SPLASH_RADIUS));
     } catch (err) {
       console.warn(`[splash] 窗口形状裁剪失败（圆角只靠 CSS）：${err && err.message ? err.message : err}`);
     }
@@ -1044,7 +1149,10 @@ function openSplash() {
   //:   走查询串是首屏同步可读的；`serveWebDocument` 只吃 `pathname`，不影响取文件。
   const lang = readInterfaceLanguage();
   splashLang = lang;                 // 引擎那几句（#00 / #03 / #01）跟着它走
-  splash.loadURL(`${SCHEME}://shell/splash.html?shell=1&lang=${encodeURIComponent(lang)}`);
+  //: `w` / `h` 是窗口的同一份尺寸 —— 页面的画布必须跟着窗口走，
+  //:   否则窗口比画布大一圈（黑块之外多一条透明白，或内容被切）。
+  splash.loadURL(`${SCHEME}://shell/splash.html?shell=1`
+    + `&w=${geo.width}&h=${geo.height}&lang=${encodeURIComponent(lang)}`);
   // `-3` 是 `ERR_ABORTED` —— 正常的导航取消（同一页再 load 一次），不是故障。
   //    别的码就是"这一页压根没上来"，而那种情况下连 console 都没有
   //    （脚本还没开始跑），必须在这一层接住。
@@ -1216,9 +1324,10 @@ async function _recoverOrExplain(err) {
     const secs = Math.round((Date.now() - t0) / 1000);
     return tellSplash({
       ok: false,
-      reason: tr(
-        "#03 应用程序异常，我们正在尝试解决，请稍后（" + secs + "s）",
-        "#03 Application error — trying to fix it, please wait (" + secs + "s)"),
+      reason: trf(
+        "#03 应用程序异常，我们正在尝试解决，请稍后（%ss）",
+        "#03 Application error — trying to fix it, please wait (%ss)",
+        secs),
     });
   };
   showElapsed();
@@ -1632,6 +1741,8 @@ function stopTerminal() {
 
 /** 本机渲染端点的收尾（它只为本机工具活着）。 */
 function stopRenderServer() {
+  try { if (previewSessions) previewSessions.destroyAll(); } catch { /* 已没 */ }
+  previewSessions = null;
   try { if (renderServer) renderServer.close(); } catch { /* 已关 */ }
   renderServer = null;
 }
@@ -1736,31 +1847,37 @@ ipcMain.on("takeover:ignore", (event, ignore) => {
   takeoverOverlay.setIgnoreMouseEvents(!!ignore, { forward: true });
 });
 
-//: 接管期间一轮结束，把主窗拉回前台。
-//: 用户在别的应用里等结果，回复落在我们窗口里而窗口在后台 —— 看不到。
-//: 只由渲染进程在 `task.end` 且接管开启时调用；它不是给模型用的能力。
-//: 用户装技能时选一个目录 —— 只回一个绝对路径（空串 = 用户取消了）。
-//:   不在渲染进程里拼路径：那里拿不到真实的文件系统语义。
-ipcMain.handle("dialog:pick-skill-dir", async (event) => {
-  if (rejectForeign(event, mainWindow, ["app"], "dialog:pick-skill-dir")) return "";
+// 原生目录选择器 —— 工作区、技能安装共用这一条。
+//
+// 为什么不用后端那套 tkinter：Windows 上它是 Tk 自绘的对话框，不跟系统的
+//   DPI 缩放、深浅色与"最近位置"；缩放屏上字是糊的，打开也慢。
+//   `dialog.showOpenDialog` 走的是系统自己的 `IFileOpenDialog`，三样都跟系统走。
+// 取消与失败都回空串（调用方据此什么都不说）—— 这条路失败时不该把用户挡在
+//   流程外；真正的故障进主进程日志。
+// `title` / `defaultPath` 只收字符串：标题由渲染侧按当前语言给（主进程没有
+//   界面语言上下文），起始目录就是用户现在手里那个值。
+async function showPickDirectory(event, opts, tag) {
+  if (rejectForeign(event, mainWindow, ["app"], tag)) return "";
   const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  const options = { properties: ["openDirectory"] };
+  const title = String((opts && opts.title) || "").trim();
+  const startAt = String((opts && opts.defaultPath) || "").trim();
+  if (title) options.title = title;
+  if (startAt) options.defaultPath = startAt;
   try {
     const r = win
-      ? await dialog.showOpenDialog(win, {
-          title: "选择技能目录",
-          properties: ["openDirectory"],
-        })
-      : await dialog.showOpenDialog({
-          title: "选择技能目录",
-          properties: ["openDirectory"],
-        });
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
     if (r.canceled || !r.filePaths || !r.filePaths.length) return "";
     return r.filePaths[0];
   } catch (err) {
-    console.warn(`[skills] 选择目录失败：${err && err.message ? err.message : err}`);
+    console.warn(`[dialog] ${tag} 失败：${err && err.message ? err.message : err}`);
     return "";
   }
-});
+}
+
+ipcMain.handle("dialog:pick-dir", (event, opts) =>
+  showPickDirectory(event, opts, "dialog:pick-dir"));
 
 // 任务完成 / 有待回答时的系统通知（2026-11-26 起）。
 //   判据：主窗在前台就不弹 —— 只要在窗口上，在不在活跃对话都无关。
@@ -1833,6 +1950,9 @@ ipcMain.on("notify:task", (event, payload) => {
   }
 });
 
+//: 接管期间一轮结束，把主窗拉回前台。
+//: 用户在别的应用里等结果，回复落在我们窗口里而窗口在后台 —— 看不到。
+//: 只由渲染进程在 `task.end` 且接管开启时调用；它不是给模型用的能力。
 ipcMain.on("window:focus", (event) => {
   if (rejectForeign(event, mainWindow, ["app"], "window:focus")) return;
   if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -1877,6 +1997,14 @@ ipcMain.handle("clipboard:write", (event, text) => {
 // 读剪贴板：同一个理由的另一半。终端的 Ctrl+Shift+V 走这条 ——
 //   `navigator.clipboard.readText()` 在自定义协议页上要过权限那一关，
 //   而这里只回一个字符串、只给主窗口自己的渲染进程（判据同 write）。
+//: 渲染进程问"主窗现在显示着吗" —— 骨架屏在整页重载（换语言 / 刷新）后靠它
+//: 判断起点：`shell:reveal` 只在第一次 `show()` 时发，重载后不会再来，
+//: 没有这一问骨架会一直盖着（真机现场：一换语言就卡在骨架屏）。只回布尔。
+ipcMain.handle("shell:is-revealed", (event) => {
+  if (rejectForeign(event, mainWindow, ["app"], "shell:is-revealed")) return false;
+  return !!(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible());
+});
+
 ipcMain.handle("clipboard:read", (event) => {
   if (rejectForeign(event, mainWindow, ["app"], "clipboard:read")) return "";
   try {
@@ -1969,6 +2097,7 @@ let renderUrl = "";
 let renderToken = "";
 let renderChain = Promise.resolve();
 let renderFailed = null;
+let previewSessions = null;
 
 const RENDER_PARTITION = "render-preview";
 
@@ -2109,6 +2238,151 @@ async function _renderOnce(payload) {
   }
 }
 
+// 预览会话：窗口那一半（会话表在 `preview-sessions.cjs`）。
+//
+// 判据：
+//   · 隐藏时走 offscreen（离屏窗口才有连续帧可以截图）；可见时是普通窗口 ——
+//     offscreen 与 show 混用会得到一个不刷新的空窗；
+//   · 顶层跳转的判定在 `preview-sessions.cjs::navigationAllowed`，
+//     这里只负责在 will-navigate 那一刻问它；
+//   · 页面拿不到 Node（sandbox + contextIsolation + 无 nodeIntegration）。
+
+function _previewConsoleLevel(raw) {
+  const s = String(raw);
+  if (s === "error" || Number(s) >= 3) return "error";
+  if (s === "warning" || s === "warn" || Number(s) === 2) return "warning";
+  if (s === "info" || Number(s) === 1) return "info";
+  return "debug";
+}
+
+function _createPreviewPage(spec) {
+  const win = new BrowserWindow({
+    show: false,
+    width: spec.width,
+    height: spec.height,
+    title: spec.title || "",
+    autoHideMenuBar: true,
+    webPreferences: {
+      offscreen: !spec.show,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+      partition: spec.partition,
+    },
+  });
+  const listeners = { console: [], blocked: [], gone: [], closed: [] };
+  const fanOut = (kind, arg) => {
+    for (const fn of listeners[kind]) {
+      try { fn(arg); } catch { /* 一个监听器坏了不影响别的 */ }
+    }
+  };
+
+  win.webContents.on("console-message", (event, details) => {
+    const d = (details && details.message != null) ? details : (event || {});
+    const text = String(d.message || "");
+    //: Electron 对没有 CSP 的本地页面打的自己的告警不是页面的话。
+    if (/Electron Security Warning/i.test(text)) return;
+    const where = d.sourceId
+      ? ` (${String(d.sourceId).slice(-80)}:${d.lineNumber || 0})` : "";
+    fanOut("console", { level: _previewConsoleLevel(d.level), text: text + where });
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (event, url) => {
+    if (navigationAllowed(url, spec.filePrefix)) return;
+    try { event.preventDefault(); } catch { /* 事件可能已经走完 */ }
+    fanOut("blocked", String(url || ""));
+  });
+  win.webContents.on("render-process-gone", (_event, details) => {
+    fanOut("gone", details || {});
+  });
+  win.on("closed", () => fanOut("closed", null));
+
+  async function load(url, timeoutMs = 20000) {
+    let timer = null;
+    const timeout = new Promise((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error("预览加载超时");
+        err.code = "TIMEOUT";
+        reject(err);
+      }, Math.max(1000, Number(timeoutMs) || 20000));
+    });
+    try {
+      await Promise.race([win.loadURL(url), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (spec.show) {
+      try { win.show(); } catch { /* 窗口可能已经没了 */ }
+    }
+  }
+
+  async function capture({ full_page } = {}) {
+    let width = spec.width;
+    let height = spec.height;
+    if (spec.show) {
+      try {
+        const size = win.getContentSize();
+        width = size[0] || width;
+        height = size[1] || height;
+      } catch { /* 用创建时的尺寸 */ }
+    }
+    //: 整页截图只有隐藏窗口才改尺寸 —— 可见窗口是用户的窗口，不能替你拉高。
+    if (full_page !== false && !spec.show) {
+      let scrollHeight = 0;
+      try {
+        scrollHeight = await win.webContents.executeJavaScript(
+          "Math.max(document.documentElement ? document.documentElement.scrollHeight : 0,"
+          + " document.body ? document.body.scrollHeight : 0)", true);
+      } catch { scrollHeight = 0; }
+      const want = Math.min(4000, Math.max(height, Math.ceil(Number(scrollHeight) || height)));
+      if (want !== height) {
+        height = want;
+        try { win.setContentSize(width, height); } catch { /* 超出上限就看视口 */ }
+        await new Promise((resolve) => setTimeout(resolve, 160));
+      }
+    }
+    const image = await win.webContents.capturePage();
+    return { png: image.toPNG(), width, height };
+  }
+
+  return {
+    load,
+    capture,
+    executeJavaScript: (js, userGesture) => win.webContents.executeJavaScript(js, userGesture),
+    getTitle: () => {
+      try { return win.getTitle(); } catch { return ""; }
+    },
+    destroy: () => {
+      try { win.destroy(); } catch { /* 已经没了 */ }
+    },
+    isDestroyed: () => {
+      try { return win.isDestroyed(); } catch { return true; }
+    },
+    onConsole: (fn) => listeners.console.push(fn),
+    onBlockedNavigation: (fn) => listeners.blocked.push(fn),
+    onGone: (fn) => listeners.gone.push(fn),
+    onClosed: (fn) => listeners.closed.push(fn),
+  };
+}
+
+/** `/preview` 的入口：按 op 派发到会话表。 */
+function previewRequest(payload) {
+  if (!previewSessions) throw new Error("预览端点没有初始化");
+  const op = String(payload.op || "").trim().toLowerCase();
+  const owner = String(payload.owner || "");
+  const session = payload.session;
+  if (op === "start") return previewSessions.start(owner, payload);
+  if (op === "stop") return previewSessions.stop(owner, session);
+  if (op === "list") return { sessions: previewSessions.list(owner), max: 3 };
+  if (op === "screenshot") return previewSessions.screenshot(owner, session, payload);
+  if (op === "snapshot") return previewSessions.snapshot(owner, session);
+  if (op === "reload") return previewSessions.reload(owner, session);
+  if (op === "console_logs") return previewSessions.consoleLogs(owner, session, payload);
+  throw new Error(`不认识的预览操作：${op || "(空)"}`
+    + "（start / stop / list / screenshot / snapshot / reload / console_logs）");
+}
+
 /** 串行执行渲染 —— 见上面那条（webRequest 监听器是每条 session 一个）。 */
 function renderHtmlSnapshot(payload) {
   const job = renderChain.then(async () => {
@@ -2126,7 +2400,12 @@ function renderHtmlSnapshot(payload) {
 async function startRenderServer() {
   try {
     renderToken = crypto.randomBytes(24).toString("hex");
-    renderServer = createRenderServer({ token: renderToken, render: renderHtmlSnapshot });
+    previewSessions = createPreviewSessions({ createPage: _createPreviewPage });
+    renderServer = createRenderServer({
+      token: renderToken,
+      render: renderHtmlSnapshot,
+      preview: previewRequest,
+    });
     _ensureRenderHooks();
     const port = await renderServer.listen(0);
     renderUrl = `http://127.0.0.1:${port}/render`;
@@ -2390,9 +2669,114 @@ function _syncWindowTheme() {
 
 nativeTheme.on("updated", _syncWindowTheme);
 
+/** 主窗可以给用户看了没有：框架全部就绪 + 主窗画出了第一帧。
+ *
+ *  两个条件各自到达的时刻不确定（框架初始化 2~3 秒，主窗加载几百毫秒），
+ *  所以谁先到谁把自己那一格记下，后到的那个把门打开 —— 不放一个"猜的延迟"。
+ *  小窗的动画与状态字不参与判定：它们放没放完都不再拖时间。
+ */
+function revealMainWindow() {
+  if (!frameworkReady || !mainPainted) return;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.show();
+  //: 骨架屏的计时起点（`BootSkeleton.jsx`）。必须在 `show()` 之后发 ——
+  //:   页面在隐藏期就挂好了，先发等于那 0.75 秒在窗口还藏着时走完。
+  if (!mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send("shell:reveal");
+  }
+  if (splash && !splash.isDestroyed()) splash.destroy();
+  splash = null;
+}
+
+/** 启动彻底失败时，把提前建好的主窗收掉。
+ *
+ *  它一直 `show:false`，留着就是"一扇看不见的窗口"：既没有用，又会让
+ *  「没有窗口了就退出」那条路以为还有人在。失败屏在小窗里，主窗不该存在。
+ */
+function discardMainWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
+  mainWindow = null;
+  mainPainted = false;
+}
+
+//: 首次展开占工作区的比例 —— 2026-12-10 用户在自己机器上手拉一次定下来：
+//:   1494×906 @ 工作区 1707×1019（150% 缩放），即 0.875 × 0.889。
+//:   所有设备的首次展开都按这组比例在各自的工作区上临时算；
+//:   改它 = 改"首次展开"的形状；已有存档的机器不受影响（见 `resolveWindowGeometry`）。
+const WIN_RATIO_W = 0.875;
+const WIN_RATIO_H = 0.889;
+//: 最小尺寸。UI 的 body 自己声明了 780×620（`packages/ui/src/styles.css`），
+//:   再扣掉原生标题栏 —— 再小就是内容被裁，不是"紧凑"。
+const WIN_MIN_W = 980;
+const WIN_MIN_H = 680;
+
+/** 上次的窗口尺寸（只有宽高；位置每次由 `center: true` 重新居中）。 */
+function windowSizeFile() {
+  return path.join(app.getPath("userData"), "window-size.json");
+}
+
+function loadWindowSize() {
+  try {
+    const s = JSON.parse(fs.readFileSync(windowSizeFile(), "utf8"));
+    return { width: Number(s && s.width), height: Number(s && s.height) };
+  } catch {
+    return null;                    // 没存过 / 坏了 —— 都退回比例默认
+  }
+}
+
+function saveWindowSize(width, height) {
+  try {
+    fs.mkdirSync(path.dirname(windowSizeFile()), { recursive: true });
+    fs.writeFileSync(windowSizeFile(),
+      JSON.stringify({ width: Math.round(width), height: Math.round(height) }), "utf8");
+  } catch (err) {
+    console.warn(`[window] 尺寸落盘失败：${err && err.message ? err.message : err}`);
+  }
+}
+
+/** 当前该用的窗口几何 —— 恢复上次尺寸，没有就按比例算，都夹进工作区。
+ *  启动小窗与主窗共用它，所以两者一出来就是同一个大小（交接不跳尺寸）。
+ */
+function resolveWindowGeometry(label) {
+  const display = screen.getPrimaryDisplay();
+  const geo = geometry.resolveWindowGeometry({
+    workArea: display.workAreaSize,
+    saved: loadWindowSize(),
+    ratio: { width: WIN_RATIO_W, height: WIN_RATIO_H },
+    min: { width: WIN_MIN_W, height: WIN_MIN_H },
+  });
+  //: 一行读数：出问题时看得出是"屏幕小"还是"存档坏"。
+  console.log(`[${label}] 工作区 ${display.workAreaSize.width}×${display.workAreaSize.height}`
+    + `（缩放 ${display.scaleFactor}x）⇒ ${geo.source === "saved" ? "恢复" : "按比例"}`
+    + ` ${geo.width}×${geo.height}`);
+  return geo;
+}
+
+/** 记住主窗的尺寸 —— 停下之后才写（拖动时 resize 是每帧触发的）。
+ *  读 `getNormalBounds`：最大化时那才是用户自己定的窗口大小。
+ */
+function attachWindowSizePersistence(win) {
+  let timer = null;
+  const persist = () => {
+    timer = null;
+    if (win.isDestroyed()) return;
+    const b = win.getNormalBounds();
+    saveWindowSize(b.width, b.height);
+  };
+  const soon = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(persist, 400);
+  };
+  win.on("resize", soon);
+  win.on("maximize", soon);
+  win.on("close", () => { if (timer) clearTimeout(timer); });
+}
+
 function createWindow() {
+  //: 幂等 —— 正常路径在 `startFramework()` 之前建一次，恢复路径可能再调一次。
+  if (mainWindow && !mainWindow.isDestroyed()) return;
   mainWindow = new BrowserWindow({
-    width: 1440, height: 920, minWidth: 980, minHeight: 680, show: false,
+    ...resolveWindowGeometry("window"), center: true, show: false,
     //: 窗口底色跟着系统深浅走 —— 页面自己会在首屏前打 `data-theme`，
     //:   这一格管的是"页面还没画出来的那一瞬"（写死浅色 = 深色用户先闪一下白）。
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#121514" : "#f7f9f6",
@@ -2433,22 +2817,37 @@ function createWindow() {
   else mainWindow.loadURL(`${SCHEME}://app/`);
   // ── 小窗 → 主窗的交接 ──────────────────────────────────────
   //
-  // 交接点选在 `ready-to-show`，不是"Backend ready 那一刻" ——
-  //   主窗从 `loadURL` 到画出来还要一两百毫秒；早关小窗的话，中间会露出
-  //   一块白屏（那比多等半秒难看得多）。
-  // 顺序：先喊「准备就绪」→ 等够 `MIN_HOLD_MS` → 再显示主窗、关小窗。
-  //   不等的后果：主窗建得快时那句「准备就绪」一闪而过，等于没有。
+  // 主窗是后端 HTTP 一起来就建的（见 `whenReady`），所以它画画的时候后端
+  //   还在初始化框架。这里只记下"第一帧好了"；真正开门由 `revealMainWindow`
+  //   在两个条件都到时做（另一个是 `framework_running`）。
+  //   交接点仍是"画好了才显示"——提前关小窗会露出一块白屏。
+  // 不再等那句「准备就绪」：用户要的是后端就绪即进门，
+  //   动画/台词放没放完不是判据（2026-12-10）。
   mainWindow.once("ready-to-show", () => {
-    if (!splash || splash.isDestroyed()) { mainWindow.show(); return; }
-    splashReadyAt = Date.now();
-    tellSplash({ ok: true });
-    const wait = Math.max(0, MIN_HOLD_MS - (Date.now() - splashReadyAt));
-    setTimeout(() => {
-      mainWindow.show();
-      if (splash && !splash.isDestroyed()) splash.destroy();
-      splash = null;
-    }, wait);
+    mainPainted = true;
+    revealMainWindow();
   });
+
+  // 用户拉过的那一档尺寸要落盘：下次开就是它（仍然居中）。
+  //   注意只挂主窗 —— 小窗的尺寸是跟着主窗算出来的，不是用户的偏好。
+  attachWindowSizePersistence(mainWindow);
+
+  // 默认菜单收掉之后，开发期要用的两个快捷键自己接（出货包里不需要）：
+  //   F12 开发者工具 · Ctrl/Cmd+R 重载。只在未打包时挂 —— 用户手里不该有
+  //   "随手重载" 这种把正在进行的一轮打断的入口。
+  if (!app.isPackaged) {
+    mainWindow.webContents.on("before-input-event", (event, input) => {
+      if (input.type !== "keyDown") return;
+      const key = String(input.key || "");
+      if (key === "F12") {
+        event.preventDefault();
+        mainWindow.webContents.toggleDevTools();
+      } else if ((input.control || input.meta) && key.toLowerCase() === "r") {
+        event.preventDefault();
+        mainWindow.webContents.reload();
+      }
+    });
+  }
 
   bridgeRenderer(mainWindow, "renderer");
   // 右键复制 / 粘贴（只看主窗 —— 小窗没有可编辑的东西，
@@ -2567,10 +2966,12 @@ function menuText() {
   return zh
     ? { cut: "剪切", copy: "复制", paste: "粘贴", selectAll: "全选",
         search: "在浏览器内搜索",
-        open: "打开 Crannia", restart: "重启 Crannia", quit: "退出" }
+        open: "打开 Crannia", newChat: "新建对话",
+        restart: "重启 Crannia", quit: "退出" }
     : { cut: "Cut", copy: "Copy", paste: "Paste", selectAll: "Select All",
         search: "Search in browser",
-        open: "Open Crannia", restart: "Restart Crannia", quit: "Quit" };
+        open: "Open Crannia", newChat: "New conversation",
+        restart: "Restart Crannia", quit: "Quit" };
 }
 
 function attachContextMenu(win) {
@@ -2689,6 +3090,33 @@ function restartApp() {
     .finally(() => { app.relaunch(); app.exit(0); });
 }
 
+/** 托盘「新建对话」：把主窗叫出来，再让页面打回草稿屏。
+ *
+ *  页面那一侧只认 `shell:new-chat` 一个具名频道（与 `shell:reveal` 同一条
+ *  最小白名单）。窗口可能还在加载（壳先建窗、页面后到）—— 等
+ *  `did-finish-load` 再发，否则那条消息会丢，用户看到的是"点了没反应"。
+ *  真正的 `/clear` 由页面推迟到下一句发出时（与左栏「新建任务」同一条判据），
+ *  这里只负责"打回草稿屏"。
+ */
+function newChatFromTray() {
+  const win = mainWindow;
+  if (!win) return;
+  try { win.show(); } catch { /* 窗口已经没了：下面的 send 也会抛，各自接住 */ }
+  try { win.focus(); } catch { /* 同上 */ }
+  const send = () => {
+    try { win.webContents.send("shell:new-chat"); }
+    catch (err) {
+      console.error(`[tray] 新建对话信号发不出去：${err && err.message ? err.message : err}`);
+    }
+  };
+  try {
+    if (win.webContents.isLoading()) win.webContents.once("did-finish-load", send);
+    else send();
+  } catch {
+    send();                            // 读不到状态就照发一次（别静默）
+  }
+}
+
 function createTray() {
   //: 托盘不是启动的必要条件：Linux 桌面（尤其 WSLg / 精简会话）可能没有
   //: StatusNotifier 宿主，`new Tray` 会抛。抛了就说一句，主窗照常起。
@@ -2697,6 +3125,7 @@ function createTray() {
     tray = new Tray(APP_ICON); tray.setToolTip("Crannia");
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: mt.open, click: () => mainWindow?.show() },
+      { label: mt.newChat, click: () => { newChatFromTray(); } },
       { type: "separator" },
       //: 「彻底重启」：壳 + 后端一起重来（不同于设置页那个"重启框架"，
       //:   那个只重启后端的那一套，壳本身不动）。会中断正在进行的一轮；
@@ -2724,6 +3153,11 @@ app.on("before-quit", (event) => {
   askThenQuit();
 });
 app.on("will-quit", (event) => {
+  // 延后开小窗的计时器也要收掉 —— 退出途中别再冒出一扇窗口。
+  //   （不带花括号：结构层读者按 `[^}]*stopBackend()` 找这一关的收尾，
+  //    在这一行前面插一个 `}` 会让它当场红。）
+  if (splashTimer) clearTimeout(splashTimer);
+  splashTimer = null;
   // 终端那个 shell 也要收掉 —— 它是主进程起的子进程，主进程走了它不该成孤儿。
   stopTerminal();
   // 渲染端点也一起关（它只为本机工具活着）。

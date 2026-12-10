@@ -1517,6 +1517,90 @@ def set_table_cell_padding(
         return {"success": False, "error": f"设置内边距失败: {type(e).__name__}: {e}"}
 
 
+def word_table_format(
+    op: str = "",
+    file_path: str = "",
+    table_index: int = 0,
+    has_header_row: bool = False,
+    border_style: Optional[str] = None,
+    row_index: Optional[int] = None,
+    col_index: Optional[int] = None,
+    fill_color: Optional[str] = None,
+    color1: str = "FFFFFF",
+    color2: str = "F2F2F2",
+    header_color: str = "4472C4",
+    text_color: str = "FFFFFF",
+    start_row: Optional[int] = None,
+    start_col: Optional[int] = None,
+    end_row: Optional[int] = None,
+    end_col: Optional[int] = None,
+    horizontal: str = "left",
+    vertical: str = "top",
+    mode: str = "table",
+    width: Optional[float] = None,
+    width_type: str = "percent",
+    text_content: Optional[str] = None,
+    bold: Optional[bool] = None,
+    italic: Optional[bool] = None,
+    underline: Optional[bool] = None,
+    color: Optional[str] = None,
+    font_size: Optional[int] = None,
+    font_name: Optional[str] = None,
+    top: Optional[float] = None,
+    bottom: Optional[float] = None,
+    left: Optional[float] = None,
+    right: Optional[float] = None,
+    unit: str = "points",
+) -> dict:
+    """按 `op` 派发 Word 表格样式动作。
+
+    op = table / shade / stripes / header / merge / align / width /
+    cell_text / padding；各 op 的参数与原来那几件工具逐字一致。
+    缺参数时返回带 op 名的错误，不静默挑一个默认动作。
+    """
+    o = str(op or "").strip().lower()
+    if not file_path:
+        return {"success": False, "error": "op=%s 需要 file_path。" % (o or "?")}
+    if o == "table":
+        return format_word_table(file_path, table_index, has_header_row, border_style)
+    if o == "shade":
+        if row_index is None or col_index is None or not fill_color:
+            return {"success": False,
+                    "error": "op=shade 需要 row_index / col_index / fill_color。"}
+        return set_table_cell_shading(file_path, table_index, row_index,
+                                      col_index, fill_color)
+    if o == "stripes":
+        return apply_table_alternating_rows(file_path, table_index, color1, color2)
+    if o == "header":
+        return highlight_table_header(file_path, table_index, header_color, text_color)
+    if o == "merge":
+        if None in (start_row, start_col, end_row, end_col):
+            return {"success": False,
+                    "error": "op=merge 需要 start_row / start_col / end_row / end_col。"}
+        return merge_table_cells(file_path, table_index, start_row, start_col,
+                                 end_row, end_col)
+    if o == "align":
+        return set_table_cell_alignment(file_path, table_index, row_index,
+                                        col_index, horizontal, vertical)
+    if o == "width":
+        return set_table_width(file_path, table_index, width, width_type,
+                               mode, col_index)
+    if o == "cell_text":
+        if row_index is None or col_index is None:
+            return {"success": False, "error": "op=cell_text 需要 row_index / col_index。"}
+        return format_table_cell_text(file_path, table_index, row_index, col_index,
+                                      text_content, bold, italic, underline,
+                                      color, font_size, font_name)
+    if o == "padding":
+        if row_index is None or col_index is None:
+            return {"success": False, "error": "op=padding 需要 row_index / col_index。"}
+        return set_table_cell_padding(file_path, table_index, row_index, col_index,
+                                      top, bottom, left, right, unit)
+    return {"success": False,
+            "error": "op 不认识: %r。可选: table / shade / stripes / header / "
+                     "merge / align / width / cell_text / padding" % op}
+
+
 # Comments
 
 def get_all_comments(file_path: str, author: Optional[str] = None,
@@ -2850,3 +2934,43 @@ def replace_manual_captions(file_path: str, label: str = "图",
         return report
     except Exception as e:
         return {"success": False, "error": f"替换手写编号失败: {type(e).__name__}: {e}"}
+
+
+def word_captions(
+    op: str = "",
+    file_path: str = "",
+    paragraph_index: Optional[int] = None,
+    label: str = "图",
+    text: str = "",
+    at_end: bool = True,
+    bookmark: str = "",
+    kind: str = "number",
+    hyperlink: bool = True,
+    chapter_level: int = 0,
+    separator: str = "-",
+    paragraph_indices: Optional[List[int]] = None,
+    dry_run: bool = False,
+) -> dict:
+    """按 `op` 派发题注与交叉引用动作。
+
+    op = caption / reference / replace；各 op 的参数与原来那几件工具逐字一致。
+    缺参数时返回带 op 名的错误，不静默挑一个默认动作。
+    """
+    o = str(op or "").strip().lower()
+    if not file_path:
+        return {"success": False, "error": "op=%s 需要 file_path。" % (o or "?")}
+    if o == "caption":
+        if paragraph_index is None:
+            return {"success": False, "error": "op=caption 需要 paragraph_index。"}
+        return add_word_caption(file_path, paragraph_index, label, text, at_end)
+    if o == "reference":
+        if paragraph_index is None or not bookmark:
+            return {"success": False,
+                    "error": "op=reference 需要 paragraph_index / bookmark。"}
+        return add_word_cross_reference(file_path, paragraph_index, bookmark,
+                                        kind, hyperlink)
+    if o == "replace":
+        return replace_manual_captions(file_path, label, chapter_level,
+                                       separator, paragraph_indices, dry_run)
+    return {"success": False,
+            "error": "op 不认识: %r。可选: caption / reference / replace" % op}

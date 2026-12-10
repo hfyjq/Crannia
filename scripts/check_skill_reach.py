@@ -42,7 +42,7 @@ CASES = [
     ("写：Word 文档      ", "创建一个 Word 文档",            {"create_document"}),
     ("写：往文档里加内容 ", "往文档里追加一段内容",          {"add_block"}),
     ("写：Excel          ", "把数据写入 Excel 表格",         {"write_excel_data", "create_document"}),
-    ("写：导出           ", "把文档导出成 docx 文件",        {"export_document"}),
+    ("写：导出           ", "把文档导出成 docx 文件",        {"convert_document"}),
     ("写：PPT            ", "加一页幻灯片",                  {"add_slide", "create_svg_slide"}),
     # 读
     ("读：Word           ", "读取 Word 文档内容",            {"parse_docx"}),
@@ -70,6 +70,10 @@ CASES = [
     ("邮件：收信         ", "看看最近的邮件",                {"search_emails", "list_folders"}),
     ("联网：搜索         ", "上网搜索一下",                  {"web_search"}),
     ("联网：抓网页       ", "打开这个网页看看内容",          {"web_fetch"}),
+    # 预览：用户/模型说的是「看看页面效果」「控制台报什么错」——
+    #   工具名 `preview` 一个中文词都落不进去，靠 hint 拉进射程。
+    ("预览：打开页面     ", "打开预览看看这个页面的效果",    {"preview"}),
+    ("预览：控制台       ", "看看这个页面控制台报什么错",    {"preview", "browser"}),
     # GitHub（原生集成，四个入口；读/写按 kind 派发）
     ("GitHub：改了什么   ", "这个 PR 改了哪些行、看一下 diff", {"github_read"}),
     ("GitHub：CI 过没过  ", "这个 PR 的检查过没过、为什么合不了", {"github_read"}),
@@ -82,7 +86,7 @@ CASES = [
     ("GitHub：清缓存     ", "把 Actions 缓存删了",            {"github_write"}),
     ("GitHub：标签       ", "给仓库建一个 bug 标签",          {"github_write"}),
     ("PDF：合并          ", "把几个 PDF 合并成一个",         {"pdf_edit"}),
-    ("转换：PDF -> Word  ", "把 PDF 转成 Word",              {"convert_from_pdf"}),
+    ("转换：PDF -> Word  ", "把 PDF 转成 Word",              {"convert_pdf"}),
     ("定时任务           ", "设一个每天早上八点的定时任务",  {"cron_create"}),
     ("压缩包             ", "解开这个压缩包",                {"extract_archive"}),
     ("删除文件           ", "删掉这个文件",                  {"delete_files"}),
@@ -105,8 +109,8 @@ CASES = [
     # 条件格式那条尤其值得留：描述里只有 `greaterThan` 这种英文时，
     # 「分数大于60的标红」搜不到它 —— 补的是真实说法
     # （大于 / 标红），不是同义词表的发明。
-    ("Excel：条件格式    ", "分数大于60的标红",               {"set_excel_conditional_format"}),
-    ("Excel：数据验证    ", "加个下拉列表",                   {"add_excel_data_validation"}),
+    ("Excel：条件格式    ", "分数大于60的标红",               {"excel_format"}),
+    ("Excel：数据验证    ", "加个下拉列表",                   {"excel_format"}),
     ("Word：加行         ", "给表格加一行",                   {"add_table_cells"}),
     ("Word：加列         ", "给表格加一列",                   {"add_table_cells"}),
     ("Word：删行         ", "删掉表格里那两行",               {"delete_table_cells"}),
@@ -117,23 +121,23 @@ CASES = [
     # 46 个 Excel 工具 47/47 全绿，真实任务仍然失败（整道表格题全程
     # `run_command` + 自己写 Python，框架的 Excel 族只碰过一次 `read_excel_data`）。
     # 根因：`search_tools` 按逐词碰运气 —— 描述里字面有的词召得回，
-    # 口语的说法召不回（「A 到 Y 列居中」→ `format_excel_range` 93/158）。
+    # 口语的说法召不回（「A 到 Y 列居中」→ `excel_format` 93/158）。
     #话术一律取用户会打的说法（居中 / 排名 / 去重 / 透视表 / 走势图），
     # 不是工具名，也不是描述里现成的词。
-    ("Excel：居中         ", "把这张表的 A 到 Y 列居中",        {"format_excel_range"}),
-    ("Excel：对齐/边框    ", "给单元格加边框和背景色",          {"format_excel_range"}),
-    ("Excel：小数位       ", "把这一列的数字都改成两位小数",    {"format_excel_range"}),
-    ("Excel：行高列宽     ", "调整行高列宽",                    {"format_excel_range", "set_table_width"}),
+    ("Excel：居中         ", "把这张表的 A 到 Y 列居中",        {"excel_format"}),
+    ("Excel：对齐/边框    ", "给单元格加边框和背景色",          {"excel_format"}),
+    ("Excel：小数位       ", "把这一列的数字都改成两位小数",    {"excel_format"}),
+    ("Excel：行高列宽     ", "调整行高列宽",                    {"excel_format"}),
     ("Excel：排序         ", "按成绩从高到低排一下",            {"sort_excel_range"}),
-    ("Excel：筛选         ", "筛出分数大于 60 的",              {"filter_excel_data", "set_excel_conditional_format"}),
+    ("Excel：筛选         ", "筛出分数大于 60 的",              {"filter_excel_data", "excel_format"}),
     ("Excel：去重         ", "把重复的行去掉",                  {"remove_excel_duplicates"}),
     ("Excel：透视表       ", "做个数据透视表",                  {"create_excel_pivot"}),
     ("Excel：分类汇总     ", "按分类汇总一下",                  {"create_excel_pivot"}),
     ("Excel：图表         ", "生成一个柱状图",                  {"create_excel_chart", "plot_excel_data"}),
     ("Excel：走势图       ", "画个走势图",                      {"plot_excel_data", "create_excel_chart"}),
     ("Excel：重算公式     ", "重算一下表格里的公式",            {"recalculate_excel_formulas"}),
-    ("Excel：合并单元格   ", "把这两个单元格合并居中",          {"merge_excel_cells"}),
-    ("Excel：合并工作簿   ", "合并多个 Excel 文件",             {"merge_excel_workbooks"}),
+    ("Excel：合并单元格   ", "把这两个单元格合并居中",          {"excel_structure"}),
+    ("Excel：合并工作簿   ", "合并多个 Excel 文件",             {"convert_document"}),
     ("Excel：表结构       ", "这张表有几行几列、每列都是什么",  {"profile_excel_data"}),
     ("Excel：定位值       ", "找出这个值在第几行",              {"find_excel_value"}),
 ]

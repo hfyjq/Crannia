@@ -1,17 +1,20 @@
-// 本机回环的「渲染截图」端点 —— 给 Python 侧那个 `render_html` 工具用。
+// 本机回环的两个端点 —— 给 Python 侧的两个工具用：
+//   `POST /render`   一次性的渲染截图（`render_html`）；
+//   `POST /preview`  带会话的预览页（`preview` 技能，会话表在
+//                   `preview-sessions.cjs`）。
 //
 // 为什么是一个 HTTP 端点，不是 IPC：后端（Python，`-m web`）与壳之间
 //   只有一条反向通道是现成的 —— 壳起后端时往 env 里塞这个地址与令牌。
 //   反过来给 Python 开一条 Electron IPC 要从零造一套。
 //
 // 判据（与 `web-document.cjs` 同一套思路）：纯 Node —— 不 require electron，
-//   渲染函数由调用方注入。于是这个文件可以被 node 直接跑、被测试直接打，
+//   两个处理函数由调用方注入。于是这个文件可以被 node 直接跑、被测试直接打，
 //   而真正的 `BrowserWindow` 那半留在 `main.cjs`。
 //
 // 安全面只有三条，但一条都不能省：
 //   ① 只绑 127.0.0.1（不对外）；
 //   ② 每个请求都要令牌（`X-Crannia-Token`，进程启动时随机）；
-//   ③ 只认 `POST /render`，body 有上限。
+//   ③ 只认上面那两条 `POST` 路径，body 有上限。
 "use strict";
 
 const http = require("node:http");
@@ -34,16 +37,25 @@ function _json(res, code, obj) {
 }
 
 /**
- * 建服务（不 listen）。`render(payload)` 返回：
+ * 建服务（不 listen）。
+ *
+ * `render(payload)` 返回：
  *   `{ png: Buffer, width, height, console_errors: [], failed_requests: [] }`
- * 抛错 = 一次渲染失败，原样变成一句人话回给工具。
+ * `preview(payload)` 返回一个 JSON 可编码的对象；若带 `png: Buffer`，
+ *   这里替它转 base64。两者抛错都原样变成一句人话回给工具。
  */
-function createRenderServer({ token, render, logger = console } = {}) {
+function createRenderServer({ token, render, preview, logger = console } = {}) {
   if (!token || typeof token !== "string") throw new Error("render server: token required");
   if (typeof render !== "function") throw new Error("render server: render() required");
+  if (preview != null && typeof preview !== "function") {
+    throw new Error("render server: preview() must be a function when given");
+  }
 
   const server = http.createServer((req, res) => {
-    if (req.method !== "POST" || (req.url || "").split("?")[0] !== "/render") {
+    const route = (req.url || "").split("?")[0];
+    const handler = route === "/render" ? render
+      : (route === "/preview" && preview ? preview : null);
+    if (req.method !== "POST" || !handler) {
       _json(res, 404, { ok: false, error: "not found" });
       return;
     }
@@ -79,8 +91,15 @@ function createRenderServer({ token, render, logger = console } = {}) {
         return;
       }
       Promise.resolve()
-        .then(() => render(payload))
+        .then(() => handler(payload))
         .then((out) => {
+          if (route === "/preview") {
+            const body = Object.assign({ ok: true },
+              (out && typeof out === "object") ? out : {});
+            if (Buffer.isBuffer(body.png)) body.png = body.png.toString("base64");
+            _json(res, 200, body);
+            return;
+          }
           const png = out && out.png;
           if (!Buffer.isBuffer(png) || !png.length) {
             _json(res, 500, { ok: false, error: "render returned no image" });

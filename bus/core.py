@@ -8,7 +8,7 @@ import os
 import re
 from pathlib import Path
 
-import yaml
+from core import yaml_loader as _yaml
 
 from bus.loaders.skill_loader import load_skill
 from bus.loaders.provider_loader import load_provider
@@ -19,7 +19,7 @@ from core.security import SecurityGuard
 def _register_provider_metadata(provider_dir: Path) -> None:
     """Read manifest and register metadata WITHOUT instantiating the provider."""
     with open(provider_dir / "manifest.yaml", encoding="utf-8") as f:
-        manifest = yaml.safe_load(f)
+        manifest = _yaml.load(f)
     cfg = manifest.get("config", {})
     from bus.registry import register_provider_metadata
     register_provider_metadata(manifest["name"], {
@@ -82,7 +82,7 @@ def load_config(config_path: str | Path) -> dict:
         return _resolve_env_vars(_DEFAULT_CONFIG)
 
     with open(path, "r", encoding="utf-8") as f:
-        raw = yaml.safe_load(f)
+        raw = _yaml.load(f)
 
     return _resolve_env_vars(raw)
 
@@ -513,7 +513,7 @@ def init_bus(config: dict, **channel_deps) -> SecurityGuard:
                 # Read manifest for draft check + load_strategy
                 try:
                     with open(entry / "manifest.yaml", "r", encoding="utf-8") as mf:
-                        manifest = yaml.safe_load(mf)
+                        manifest = _yaml.load(mf)
                 except Exception as e:
                     # 这是一条会静默吃掉一整个 skill 的路：manifest 读不动
                     #那个 skill 的全部工具凭空消失，而模型只会说

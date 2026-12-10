@@ -215,6 +215,8 @@ def test_scheduler_emits_lifecycle():
         session=session,
         platform_meta=ChannelMetadata(name="t", description="d",
                                       platform_type="test"),
+        #: 发起界面那一格。TUI 传 `tui` —— 桌面壳靠它压掉完成通知。
+        extras={"surface": "tui"},
     )
 
     sched = PipelineScheduler(session_pool=None, provider=None, config={})
@@ -238,6 +240,9 @@ def test_scheduler_emits_lifecycle():
     end_data = bus.sent[1][2]
     assert end_data["ok"] is True
     assert end_data["origin"] == "im"        # platform_type="test" 非 web
+    #: 发起界面透传到 `task.end` —— 少了它，TUI 那一轮会被桌面壳当成
+    #:   自己的轮次，用户在前台看终端时仍会弹一条完成通知。
+    assert end_data["surface"] == "tui", end_data["surface"]
     assert isinstance(end_data["duration_ms"], int)
     assert end_data["response"] == "stub-reply"
     # `task.end` 必须有 `tool_count` —— 否则

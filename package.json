@@ -2,7 +2,7 @@
   "name": "crannia-gui",
   "desktopName": "crannia-gui",
   "private": true,
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Crannia desktop GUI",
   "author": "Crannia",
   "license": "Apache-2.0",

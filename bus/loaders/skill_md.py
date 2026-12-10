@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Optional
 
 import yaml
+from core import yaml_loader as _yaml
 
 from bus.loaders.skill_loader import _parse_skill_md
 from core import skill_sources as _sources
@@ -208,7 +209,7 @@ def _parse_command_md(path: Path) -> Optional[dict]:
     if not m:
         return {"description": "", "body": text.strip()}
     try:
-        meta = yaml.safe_load(m.group(1))
+        meta = _yaml.load(m.group(1))
     except yaml.YAMLError:
         return None
     if not isinstance(meta, dict):

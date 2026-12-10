@@ -184,7 +184,7 @@ _MOVED_MUST_BE_FINDABLE = [
     ("pdf_edit", "把这个 pdf 拆开"),
     ("image_edit", "把图片转成 jpg"),
     ("add_slide", "加一页幻灯片"),
-    ("export_document", "把文档保存成文件"),
+    ("convert_document", "把文档保存成文件"),
     ("extract_archive", "解压这个压缩包"),
     ("copy_to_workspace", "把文件复制到工作区"),
 ]
@@ -195,21 +195,21 @@ _MOVED_MUST_BE_FINDABLE = [
 #: 并进去会让它那句"N 个移出的工具都能被自然语言搜到"变成谎话
 #: （同一个工具被数 8 次，而工具其实只有 9 个）。
 #:
-#: 这张表是用一次真失败换来的：把 `format_excel_range` 的那一条
+#: 这张表是用一次真失败换来的：把 `excel_format` 的那一条
 #: 原话修好了（「A 到 Y 列居中」93 → 5），而同一能力换个说法就又掉出去：
 #: `把这一列居中` 名次 8 · `把列宽调大一点` 名次 38
 #: （`search_tools` 默认 `limit=5`，不可达）。
 #:判据：修完要拿一组同义话术量，不是只量那一句 ——
 #: 否则修的是"那句话"，不是"那个能力"。
 _REACH_PHRASINGS = [
-    ("format_excel_range", "A 到 Y 列居中"),
-    ("format_excel_range", "把这一列居中"),
-    ("format_excel_range", "把列宽调大一点"),      # 名次 38 → 1
-    ("format_excel_range", "把这一列调窄"),
-    ("format_excel_range", "字号调大一点"),
-    ("format_excel_range", "把这行调高一些"),
-    ("format_excel_range", "给这列加个边框"),
-    ("format_excel_range", "设置单元格底色"),
+    ("excel_format", "A 到 Y 列居中"),
+    ("excel_format", "把这一列居中"),
+    ("excel_format", "把列宽调大一点"),      # 名次 38 → 1
+    ("excel_format", "把这一列调窄"),
+    ("excel_format", "字号调大一点"),
+    ("excel_format", "把这行调高一些"),
+    ("excel_format", "给这列加个边框"),
+    ("excel_format", "设置单元格底色"),
     ("plot_excel_data",    "画一张价格走势图"),
     ("remove_excel_duplicates", "去掉这张表里重复的行"),
     ("filter_excel_data",  "把销售额大于一万的筛出来"),
@@ -217,7 +217,7 @@ _REACH_PHRASINGS = [
 
 #: 负对照：不该命中的那一条。它证明上面那张表不是恒真
 #: （一个"什么都能过"的断言等于没有断言）。
-_REACH_NEGATIVE = ("format_excel_range", "把这个 pdf 拆开")
+_REACH_NEGATIVE = ("excel_format", "把这个 pdf 拆开")
 
 
 def test_every_tool_is_either_resident_or_findable():
@@ -338,7 +338,7 @@ def test_a_common_char_scores_nothing():
 
     若每个命中的字 各 +1，查询越长、描述越长，白拿的分越多。
     实测「把列宽调大一点」：`plot_excel_data` 靠 `把/列/调/一/点` 纯凑单字拿到
-    5，把真答案 `format_excel_range` 的 4 反超。
+    5，把真答案 `excel_format` 的 4 反超。
 判据：拿一个只有噪声、没有任何能力含义的字去搜，不该冒出一片工具。
     """
     _boot()

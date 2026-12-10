@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Folder, FolderOpen, RotateCcw } from "lucide-react";
+import { loadLastDir, saveLastDir } from "./last-dir.js";
 
 // 草稿态那一格「选择工作区」。
 //
@@ -12,9 +13,11 @@ import { Folder, FolderOpen, RotateCcw } from "lucide-react";
 //     目录在哪由左栏按目录分组承载，这一格只留
 //     「内容由AI生成，请核实重要信息」那一句。
 //
-// 选目录走已有的 `POST /api/browse-folder`（原生目录选择器，
-//   `web/server.py`）—— 那是 WebUI 就在用的同一条路，不新开 IPC
-//   （桌面壳的 preload 白名单是最小集，不为这件事放宽）。
+// 选目录走桌面壳的 `window.crannia.pickFolder` —— 主进程的
+//   `dialog.showOpenDialog` 是系统原生对话框（Windows 上 IFileOpenDialog）：
+//   跟系统 DPI / 深浅色 / 最近位置，缩放屏上不糊、打开也快。
+//   没有壳（浏览器）时明说"只有桌面端支持"，不做假的输入框；
+//   取消就什么都不说。
 //
 // 校验不在这一层：路径能不能用由后端 `session_workspace.check_dir`
 //   一处判。这里只负责"选到"与"拿在手里"。
@@ -34,9 +37,23 @@ export function WorkdirPick({ client, value, onPick, notify, disabled }) {
     if (busy || disabled) return;
     setBusy(true);
     try {
-      const r = await client.call("/api/browse-folder", { method: "POST" });
-      if (r && r.ok && r.path) onPick(String(r.path));
-      else if (r && r.error && r.error !== "未选择目录") notify && notify(r.error);
+      const bridge = typeof window !== "undefined" ? window.crannia : null;
+      if (!bridge || typeof bridge.pickFolder !== "function") {
+        // 浏览器里没有系统对话框可用 —— 明说，不给一个假的路径输入框。
+        notify && notify(t("只有桌面端支持选择目录"));
+        return;
+      }
+      const dir = await bridge.pickFolder({
+        title: t("选择工作区"),
+        // 优先这一段已经选中的那个，其次上次选目录的位置。
+        defaultPath: value || loadLastDir(),
+      });
+      // 取消（空串）什么都不说 —— 与系统对话框自己的行为一致。
+      if (dir) {
+        const picked = String(dir).replace(/\\/g, "/");
+        saveLastDir(picked);
+        onPick(picked);
+      }
     } catch (e) {
       notify && notify(t("选取失败：") + (e && e.message ? e.message : e));
     } finally {

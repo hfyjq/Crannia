@@ -16,7 +16,7 @@ import os
 import re
 import shutil
 from pathlib import Path
-from typing import Dict, Iterator, List, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from core.chunker import chunk_stream
 from core.security import SecurityGuard, WriteNeedsApproval
@@ -68,9 +68,11 @@ from .excel_tools import (  # noqa: E402, F401 — re-export for bus discovery
     write_excel_data,
     apply_formula,
     format_excel_range,
+    excel_format,
     create_excel_chart,
     create_excel_pivot,
     merge_excel_cells,
+    excel_structure,
     insert_excel_cells,
     delete_excel_cells,
     manage_worksheet,
@@ -122,7 +124,7 @@ from .word_tools import (  # noqa: E402, F401 — re-export for bus discovery
     search_and_replace_text,
     insert_content_near_text,
     format_paragraph_text,
-    format_word_table,
+    word_table_format,
     set_table_cell_shading,
     apply_table_alternating_rows,
     highlight_table_header,
@@ -142,6 +144,7 @@ from .word_tools import (  # noqa: E402, F401 — re-export for bus discovery
     #   （`python-docx` 没有 field API；形状与"引擎认不认"的验法见 `word_tools.py`）
     add_word_caption,
     add_word_cross_reference,
+    word_captions,
     # 题注的剩余两件 ——
     #   ① 「把已有的手写编号替换成题注」
     #   ② 「图目录 / 表目录」（`TOC \c` 域，`apply_table_of_contents` 会写它）
@@ -1357,7 +1360,7 @@ def create_document(
 
     For Word: creates an empty .docx at workspace/<id>.docx.
     Each add_block() call immediately writes to this file — no
-    finalize/export step needed.  Call export_document() to rename
+    finalize/export step needed.  Call convert_document(op="export") to rename
     to the final output name when done.
 
     For PPT: creates a session for slide accumulation (SVG-based).
@@ -1372,7 +1375,7 @@ def create_document(
         source_file: 长报告走这条 —— 内容引用一个文件（`.md` / `.txt`），
             不必内联进这次调用。见下面那段「为什么」。
         output_name: 给了它就在同一次调用里直接导出成最终文件名，
-            连 export_document 也省掉。
+            连 convert_document(op="export") 也省掉。
 
     Returns:
         dict with session_id (= file path for Word), doc_type, hint
@@ -1453,7 +1456,7 @@ def create_document(
             doc.core_properties.title = title
 
         # 整篇写入
-        # 若模型必须 create_document → add_block × N → export_document，
+        # 若模型必须 create_document → add_block × N → convert_document(op=export)，
         # 每个段落 = 一次工具调用 = 一次 LLM 往返，而每次往返都要把整个
         # 消息历史重发一遍。一次"写摘要"任务因此产生 ~40 次 add_block
         # 调用、232.9K tokens、近两分钟。
@@ -1510,7 +1513,7 @@ def create_document(
             "file_path": str(out_path),
             "blocks_written": written,
             "hint": (
-                "整篇内容已一次写盘。用 export_document 重命名为最终文件名。"
+                "整篇内容已一次写盘。用 convert_document(op=\"export\") 重命名为最终文件名。"
                 if written else
                 "文件已创建（空的）。**推荐**直接传 content 一次写完整篇"
                 "（标题 / 段落 / 列表 / **表格**都认）；"
@@ -1526,7 +1529,7 @@ def create_document(
         if _pr:
             result["warning"] = _pr
 
-        # output_name 给了就在同一次调用里导出 —— 连 export_document 也省掉，
+        # output_name 给了就在同一次调用里导出 —— 连 convert_document(op=export) 也省掉，
         # 整个"创建 → 写入 → 导出"流程压缩成 1 次工具调用。
         if output_name and written:
             try:
@@ -1554,12 +1557,12 @@ def create_document(
         session.canvas_format = "ppt169"
 
     next_hints = {
-        "ppt": "Use add_slide to add slides, then export_document.",
-        "ppt_svg": "Use set_slide_design to define colors/fonts/layout, "
+        "ppt": "Use add_slide to add slides, then convert_document(op=\"export\").",
+        "ppt_svg": "Use ppt_design(op=\"design\") to define colors/fonts/layout, "
                    "then create_svg_slide for each slide. "
                    "For >5 slides, generate in segments of 3-4. "
                    "Use mock_image for placeholder images. "
-                   "Call export_document when done.",
+                   "Call convert_document(op=\"export\") when done.",
     }
 
     return {
@@ -1716,7 +1719,7 @@ def add_block(
             "hint": f"Block {block_index}/20 added and saved. "
                     "You can now call format tools (format_paragraph_text, format_word_table, etc.) "
                     "on this file. Use add_block again for more content, "
-                    "or export_document to rename to final name.",
+                    "or convert_document(op=\"export\") to rename to final name.",
         }
     except Exception as e:
         return {"success": False, "error": f"添加内容块失败: {type(e).__name__}: {e}"}
@@ -1776,7 +1779,7 @@ def add_slide(
         "session_id": session_id,
         "slide_count": len(session.blocks),
         "hint": "Continue calling add_slide for more slides, "
-                "or call export_document when done.",
+                "or call convert_document(op=\"export\") when done.",
     }
 
 
@@ -1873,7 +1876,7 @@ def export_document(
     if session is None:
         return {"success": False, "error": f"Session not found. For Word, pass file path."}
     if session.doc_type not in ("ppt", "ppt_svg"):
-        return {"success": False, "error": f"export_document handles word/ppt/ppt_svg only."}
+        return {"success": False, "error": f"convert_document(op=export) 只支持 word / ppt / ppt_svg。"}
     if session.status == "EXPORTED":
         return {"success": False, "error": "Document already exported."}
     if session.status == "DRAFT":
@@ -1999,6 +2002,62 @@ def _font_substitution_notes() -> list:
     return ["产物里有 %d 个字体族本机没装，已换成栈里后面的字体：%s。"
             "（对方机器上打开时的替换是另一回事，本条只保证**我们这台**不出错行）"
             % (len(subs), detail)]
+
+
+def convert_pdf(
+    op: str = "",
+    filename: str = "",
+    target_format: str = "word",
+) -> dict:
+    """按 `op` 派发 PDF 与 Office 的互转。
+
+    op = to_pdf（Office 转 PDF）/ from_pdf（PDF 转 Word 或 Excel）；
+    参数与原 2 件逐字一致。
+    """
+    o = str(op or "").strip().lower()
+    if not filename:
+        return {"success": False, "error": "op=%s 需要 filename。" % (o or "?")}
+    if o == "to_pdf":
+        return convert_to_pdf(filename)
+    if o == "from_pdf":
+        return convert_from_pdf(filename, target_format)
+    return {"success": False,
+            "error": "op 不认识: %r。可选: to_pdf / from_pdf" % op}
+
+
+def convert_document(
+    op: str = "",
+    session_id: str = "",
+    output_name: str = "",
+    file_path: str = "",
+    sheet_name: str = "",
+    delimiter: str = ",",
+    encoding: str = "utf-8-sig",
+    file_paths: Optional[List[str]] = None,
+    mode: str = "sheets",
+    has_header: bool = True,
+) -> dict:
+    """按 `op` 派发导出与表格整理动作。
+
+    op = export（会话内容落成最终文件）/ to_csv（工作表导 CSV）/
+    merge（多个工作簿并成一个）。参数与原 3 件逐字一致。
+    """
+    o = str(op or "").strip().lower()
+    if o == "export":
+        if not session_id:
+            return {"success": False, "error": "op=export 需要 session_id。"}
+        return export_document(session_id, output_name)
+    if o == "to_csv":
+        if not file_path:
+            return {"success": False, "error": "op=to_csv 需要 file_path。"}
+        return export_excel_to_csv(file_path, sheet_name, output_name,
+                                   delimiter, encoding)
+    if o == "merge":
+        if not file_paths:
+            return {"success": False, "error": "op=merge 需要 file_paths。"}
+        return merge_excel_workbooks(file_paths, output_name, mode, has_header)
+    return {"success": False,
+            "error": "op 不认识: %r。可选: export / to_csv / merge" % op}
 
 
 def convert_to_pdf(filename: str = "") -> dict:
@@ -2617,6 +2676,79 @@ def set_slide_design(
     }
 
 
+def ppt_design(
+    op: str = "",
+    file_path: str = "",
+    session_id: str = "",
+    colors_json: str = "",
+    fonts_json: str = "",
+    layout_json: str = "",
+    canvas_format: str = "",
+    target_pages: int = 0,
+    slides: str = "all",
+    background_kind: str = "solid",
+    color_hex: str = "",
+    color_hex2: str = "",
+    texture_path: str = "",
+    angle: int = 0,
+    show_master_graphics: Optional[bool] = None,
+    slide_index: Optional[int] = None,
+    picture_index: int = 1,
+    left: float = 0,
+    right: float = 0,
+    top: float = 0,
+    bottom: float = 0,
+    to_shape: str = "",
+    media_path: str = "",
+    left_cm: float = 1.0,
+    top_cm: float = 1.0,
+    autoplay: bool = True,
+    text_kind: str = "body",
+    level: int = 1,
+    font_name: str = "",
+    size_pt: float = 0,
+    bold: Optional[bool] = None,
+    align: str = "",
+) -> dict:
+    """按 `op` 派发 PPT 美化动作。
+
+    op = design / background / crop / audio / master_text。
+    design 作用于 ppt_svg 会话（session_id），其余四个改已有的 .pptx（file_path）。
+    两个 kind 字段按用途拆开：background_kind（solid/gradient/texture/graphics）
+    与 text_kind（title/body），因为原 API 里它们同名不同义。
+    """
+    o = str(op or "").strip().lower()
+    if o == "design":
+        if not session_id:
+            return {"success": False, "error": "op=design 需要 session_id。"}
+        return set_slide_design(session_id, colors_json, fonts_json,
+                                layout_json, canvas_format, target_pages)
+    if not file_path:
+        return {"success": False, "error": "op=%s 需要 file_path。" % (o or "?")}
+    if o == "background":
+        return set_ppt_background(file_path, slides, background_kind or "solid",
+                                  color_hex, color_hex2, texture_path, angle,
+                                  show_master_graphics)
+    if o == "crop":
+        if slide_index is None:
+            return {"success": False, "error": "op=crop 需要 slide_index。"}
+        return crop_ppt_picture(file_path, slide_index, picture_index,
+                                left, right, top, bottom, to_shape)
+    if o == "audio":
+        if slide_index is None or not media_path:
+            return {"success": False,
+                    "error": "op=audio 需要 slide_index / media_path。"}
+        return add_ppt_audio(file_path, slide_index, media_path,
+                             left_cm, top_cm, autoplay)
+    if o == "master_text":
+        return set_ppt_master_text_style(file_path, level, text_kind or "body",
+                                         font_name, size_pt, color_hex, bold,
+                                         align)
+    return {"success": False,
+            "error": "op 不认识: %r。可选: design / background / crop / audio / "
+                     "master_text" % op}
+
+
 def get_design_context(session_id: str) -> dict:
     """
     Return the current design specification as formatted text ready for
@@ -2919,7 +3051,7 @@ def _apply_deck_spec(prs, slide) -> None:
 def _render_ppt(session: DocSession, out_path: Path) -> None:
     """把累积的 `add_slide` 块渲染成 .pptx（`doc_type="ppt"` 那条路）。
 
-    本函数必须存在且可运行：`export_document` 的
+    本函数必须存在且可运行：`convert_document(op=export)` 的
     `elif session.doc_type == "ppt": _render_ppt(...)` 分支会直接调用它，
     缺失时那条分支每次调用都抛 `NameError`。
 

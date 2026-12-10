@@ -47,7 +47,7 @@ const ACCEPT = "image/*,application/pdf,text/*,.md,.json,.yaml,.yml,.csv,.docx,.
 //   这里不留第二份实现 —— 两份会各自漂移。
 
 export function Composer({
-  client, onSend, busy, mode, onMode, effort, onEffort, connected, running, onStart, waiting,
+  client, droppedFiles, onSend, busy, mode, onMode, effort, onEffort, connected, running, onStart, waiting,
   takeover, onTakeover,
   //:群聊不画模式选择器（三种群聊一律固定「自动」）。
   hideMode,
@@ -206,6 +206,15 @@ export function Composer({
     setImages((old) => old.concat(nextImages).slice(0, MAX_PENDING_IMAGES));
     setFiles((old) => old.concat(nextFiles));
   }
+
+  //:整块对话区都能接文件（`App` 在 `.chat-main` 上收 drop）——
+  //:  这里只负责把那一批 File 接进同一套附件逻辑。
+  //:判据是对象身份（每次 drop 都新建 `{files, at}`），同一批文件拖两次也会处理。
+  useEffect(() => {
+    if (!droppedFiles || !droppedFiles.files || !droppedFiles.files.length) return;
+    addFiles(droppedFiles.files);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [droppedFiles]);
 
   //: 前言（拼给模型看的那一段）住在 `attachment-wire.js` ——
   //:   纯函数，与解析器有往返读者（`packages/ui/tests/attachment-wire.test.mjs`）。
@@ -519,13 +528,6 @@ export function Composer({
       <div
         className="composer"
         ref={box}
-        onDragOver={(e) => { e.preventDefault(); box.current && box.current.classList.add("dropping"); }}
-        onDragLeave={() => box.current && box.current.classList.remove("dropping")}
-        onDrop={async (e) => {
-          e.preventDefault();
-          box.current && box.current.classList.remove("dropping");
-          await addFiles(e.dataTransfer.files);
-        }}
       >
         {chips.length ? (
           <div className="attach-strip">

@@ -88,7 +88,7 @@ __all__ = [
     "TIER_ALLOW", "TIER_GUARDED", "TIER_DENY",
     "PROTECTED_PATHS", "EGRESS_COMMANDS", "GUARDED_COMMANDS",
     "DELETE_COMMANDS", "BULK_DELETE_THRESHOLD",
-    "classify_command", "mentions_protected_path", "path_fragments_in",
+    "classify_command", "classify_command_ex", "mentions_protected_path", "path_fragments_in",
     "forbidden_dir_needles", "bulk_delete_reason",
     "NO_ASK_COMMANDS", "no_ask_reason",
     # 只用于回执里的收尾提醒（不参与判定）
@@ -630,7 +630,20 @@ def bulk_delete_reason(segs: list[list[str]]) -> str:
 def classify_command(command: str, *,
                      relax_guarded: bool = False,
                      extra_protected=()) -> tuple[str, str]:
-    """这条命令该走哪一档。返回 `(tier, reason)`。
+    """这条命令该走哪一档。返回 `(tier, reason)`（兼容读法）。
+
+    需要稳定的机器判据时用 `classify_command_ex()` 的第三格 `rule`。
+    """
+    tier, reason, _rule = classify_command_ex(
+        command, relax_guarded=relax_guarded,
+        extra_protected=extra_protected)
+    return tier, reason
+
+
+def classify_command_ex(command: str, *,
+                        relax_guarded: bool = False,
+                        extra_protected=()) -> tuple[str, str, str]:
+    """这条命令该走哪一档。返回 `(tier, reason, rule)`。
 
     *reason* 是给用户看的一句话 —— 它进审批面板的 `detail` 字段。
     危险档必须说得出为什么危险：一句"系统认为这很危险"会让用户
@@ -656,11 +669,11 @@ def classify_command(command: str, *,
     """
     raw = (command or "").strip()
     if not raw:
-        return TIER_DENY, "命令是空的。"
+        return TIER_DENY, "命令是空的。", "empty"
 
     segs = _segments(raw)
     if not segs:
-        return TIER_DENY, "命令是空的。"
+        return TIER_DENY, "命令是空的。", "empty"
 
     # ① deny：段首命令名命中出网类，不问，直接拒
     # 这一段在 `relax_guarded` 之外 —— 见 docstring 那两条 。
@@ -679,17 +692,17 @@ def classify_command(command: str, *,
         # 钉着。导入放函数里：只有真要拒时才生成话术。
         try:
             from core.egress_channels import deny_message
-            return TIER_DENY, deny_message(name)
+            return TIER_DENY, deny_message(name), "egress_deny"
         except Exception as exc:                   # noqa: BLE001
             print(f"[command_policy] route table unavailable ({type(exc).__name__}: {exc}) - falling back to generic text")
             return TIER_DENY, (
                 f"`{name}` 是出网类命令，框架不执行它 - "
                 f"这一档是确定性拒绝（不问）。"
                 f"要用网络请改用 `web_fetch`。"
-            )
+            ), "egress_deny"
 
     if relax_guarded:
-        return TIER_ALLOW, ""
+        return TIER_ALLOW, "", "relaxed"
 
     # ② guarded：段首命令名是 `git`
     for seg in segs:
@@ -699,7 +712,7 @@ def classify_command(command: str, *,
                     f"`{name}` 会改动仓库状态（`reset --hard` / `clean -f` / "
                     f"`checkout .` 不可逆），也能出网。这一档**每次都问**，"
                     f"不提供「本次对话内不再询问」。"
-                )
+                ), "git"
 
     # ③ guarded：命令原文里提到了受保护路径
     hits = path_fragments_in(raw, extra_protected)
@@ -711,15 +724,18 @@ def classify_command(command: str, *,
         user_hits = [h for h in hits if h in mine]
         if user_hits and len(user_hits) < len(hits):
             who = "其中**有你划的规避目录**，也有框架自己的源码/数据/密钥"
+            rule = "protected_path_user_and_framework"
         elif user_hits:
             who = "**是你划的规避目录**（设置页 → 规避目录）"
+            rule = "forbidden_dir"
         else:
             who = "是框架自己的源码/数据、密钥、或仓库配置"
+            rule = "protected_path"
         return TIER_GUARDED, (
             f"命令里出现了受保护路径：`{'`、`'.join(hits)}` —— {who}。"
             f"**不解析命令**（不判断它到底是在读还是在改），"
             f"提到就升档：这一档每次都问，不提供「本次对话内不再询问」。"
-        )
+        ), rule
 
     # ④ guarded：出网类命令名出现在非段首（`xargs curl` 那种）
     for seg in segs:
@@ -728,7 +744,7 @@ def classify_command(command: str, *,
                 return TIER_GUARDED, (
                     f"命令里出现了出网类命令 `{_basename(w)}`（不在段首，"
                     f"可能是 `xargs` / 变量拼接一类）。升到危险档问一次。"
-                )
+                ), "egress_non_head"
 
     # ⑤ guarded：大批删除
     # 放在 ④ 之后、`allow` 之前。在 `relax_guarded` 之下是有意的：
@@ -742,10 +758,10 @@ def classify_command(command: str, *,
             f"这会是一次**大批删除**：{bulk}。"
             f"这一档**每次都问**，不提供「本次对话内不再询问」—— "
             f"一次删掉的东西越多，越值得看一眼再说。"
-        )
+        ), "bulk_delete"
 
     # ⑥ allow
-    return TIER_ALLOW, ""
+    return TIER_ALLOW, "", "allow"
 
 
 # 免问集 —— 审批疲劳的另一半

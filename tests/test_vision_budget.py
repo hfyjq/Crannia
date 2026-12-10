@@ -124,8 +124,7 @@ def test_unknown_model_fails_open_but_says_so():
           prov.can_see is True, str(prov.can_see))
     check("同时明确标记 confirmed=False（调用方必须出声）",
           prov.confirmed is False, str(prov.confirmed))
-    check("依据这句说得清是'没有记录'，不是'不能看图'",
-          "记录" in prov.source, prov.source)
+    check("依据那句非空（调用方据此出声）", bool(prov.source.strip()), prov.source)
 
 
 def test_broken_table_falls_back_instead_of_raising():

@@ -15,9 +15,12 @@
 
 from __future__ import annotations
 
+import ast
 import importlib
+import importlib.util
 import threading
 import time
+from pathlib import Path
 from typing import Callable, Iterable, Optional
 
 __all__ = ["start_for", "stop_all", "running", "errors", "note", "status",
@@ -36,6 +39,49 @@ def _default_loader(name: str):
     return importlib.import_module("skills.%s.handler" % name)
 
 
+def _declares_start(skill_name: str) -> Optional[bool]:
+    """这个 skill 的 `handler.py` 顶层有没有 `start` —— 不 import。
+
+    返回 `True` / `False` / `None`（读不到、解析不了、`import *` 从别处带进来
+    都可能，一律 `None` = "不知道"，调用方照旧 import 去问）。
+
+    为什么非有不可：`start_for` 在启动期对所有已装载技能 import 一次
+    handler —— 那直接把 `on_demand` 的懒加载抵消掉了（`office_parser` 一个
+    就把 openpyxl / docx / pptx / reportlab 全拉进来）。而"有没有 `start`"
+    是一个纯静态事实，用 `ast.parse` 就够；今天 11 个技能里一个都没有。
+    """
+    try:
+        spec = importlib.util.find_spec("skills.%s.handler" % skill_name)
+        origin = getattr(spec, "origin", None)
+        if not origin or not Path(origin).is_file():
+            return None
+        tree = ast.parse(Path(origin).read_text(encoding="utf-8"))
+    except (ImportError, OSError, SyntaxError, ValueError):
+        return None
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name == "start":
+                return True
+        elif isinstance(node, ast.Assign):
+            if any(isinstance(t, ast.Name) and t.id == "start"
+                   for t in node.targets):
+                return True
+        elif isinstance(node, ast.AnnAssign):
+            if isinstance(node.target, ast.Name) and node.target.id == "start":
+                return True
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name == "*":
+                    #: `start` 可能从被 star 的那一边带进来 —— 静态不可判。
+                    return None
+                if alias.name == "start" or alias.asname == "start":
+                    return True
+        elif isinstance(node, ast.Import):
+            if any(a.asname == "start" for a in node.names):
+                return True
+    return False
+
+
 def start_for(names: Iterable[str],
               loader: Optional[Callable[[str], object]] = None) -> dict:
     """启动这些技能里声明了 `start` 的服务。返回 `{started, skipped, failed}`。"""
@@ -49,6 +95,12 @@ def start_for(names: Iterable[str],
             if key in _SERVICES:
                 skipped.append(key)
                 continue
+        #: 默认装载器这条路上，先静态问一句"它到底有没有 start" ——
+        #:   没有就不 import（保住 on_demand）。自定义 loader（测试替身）
+        #:   不适用这条，照旧 import。
+        if loader is None and _declares_start(key) is False:
+            skipped.append(key)
+            continue
         try:
             module = load(key)
         except Exception as exc:                              # noqa: BLE001

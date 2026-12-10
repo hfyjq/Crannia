@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import threading
 import time
 from dataclasses import dataclass, field
@@ -85,6 +86,9 @@ class State:
     seq: int = 0
     last_click: tuple[float, float] | None = None
     version: str = ""
+    # 每个标签页的"读到哪了"（事件游标）—— 控制台刷屏，默认只给新增。
+    console_cursor: dict[str, int] = field(default_factory=dict)
+    network_cursor: dict[str, int] = field(default_factory=dict)
 
 
 _state: State | None = None
@@ -105,8 +109,12 @@ def _ensure_listener() -> None:
         print("[browser] subscribe close failed: %s: %s" % (type(exc).__name__, exc))
 
 
-def connect(owner: str) -> State:
-    """连上用户的浏览器（需要先勾选审批式开关）。失败必带兜底路线。"""
+def connect(owner: str, prefer: str = "") -> State:
+    """连上用户的浏览器（需要先勾选审批式开关）。失败必带兜底路线。
+
+    `prefer` 是产品名 / exe / 端口的片段 —— 只调整尝试顺序，
+    不改变"连不上就换下一个"的语义。
+    """
     global _state
     with _lock:
         if _state is not None:
@@ -118,6 +126,13 @@ def connect(owner: str) -> State:
             raise BrowserError("接管模式没有启用（或不是这个对话持有的）。\n"
                                + fallback_hint())
         cands = discover.candidates()
+        if prefer:
+            key = str(prefer).strip().lower()
+
+            def _rank(c):
+                hay = ("%s %s %s %s" % (c.product, c.exe, c.label, c.port)).lower()
+                return 0 if key and key in hay else 1
+            cands.sort(key=_rank)
         if not cands:
             raise BrowserError(discover.setup_hint())
         last = ""
@@ -243,14 +258,14 @@ def _attach(st: State, tab: Tab) -> None:
         tab.session_id = res.get("sessionId") or ""
         if not tab.session_id:
             raise BrowserError("attach 失败：浏览器没给 sessionId。\n" + fallback_hint())
-    try:
-        st.cdp.send("Page.enable", session_id=tab.session_id)
-    except CDPError:
-        pass
-    try:
-        st.cdp.send("Accessibility.enable", session_id=tab.session_id)
-    except CDPError:
-        pass
+    # 四个域各开各的：老一点的 Chromium 可能不认其中某一个，
+    #   那一种失败不该把整次 attach 弄挂（只影响对应的读取动作）。
+    for _domain in ("Page.enable", "Accessibility.enable",
+                    "Runtime.enable", "Log.enable", "Network.enable"):
+        try:
+            st.cdp.send(_domain, session_id=tab.session_id)
+        except CDPError:
+            pass
     try:
         st.cdp.send("Target.activateTarget", {"targetId": tab.target_id})
     except CDPError:
@@ -593,3 +608,475 @@ def screenshot(owner: str) -> tuple[bytes, tuple[int, int]]:
 def last_click(owner: str):
     with _lock:
         return _state.last_click if _state and _state.owner == owner else None
+
+
+# ------------------------------------------------------------------
+# 调试面：控制台 / 网络 / 页内取值
+# ------------------------------------------------------------------
+# 浏览器把报错和请求"推"上来，所以这三件的前提是 cdp 的事件缓冲。
+# 默认只给"上次读之后的新增"：控制台一开就是一屏旧警告，
+# 一次全塞进上下文比不读更糟。
+
+_CONSOLE_METHODS = frozenset({"Runtime.consoleAPICalled", "Log.entryAdded"})
+_NETWORK_METHODS = frozenset({"Network.requestWillBeSent",
+                              "Network.responseReceived",
+                              "Network.loadingFailed",
+                              "Network.loadingFinished"})
+_CONSOLE_LEVELS = {"log": "info", "info": "info", "warning": "warning",
+                   "warn": "warning", "error": "error", "debug": "debug",
+                   "assert": "error", "trace": "debug"}
+_MSG_CHARS = 400
+_URL_CHARS = 300
+_MAX_EVAL_CHARS = 8000
+
+
+def _tab_target(st: State, tid: str = "") -> Tab:
+    if not tid:
+        return active_tab(st)
+    _refresh_tabs(st)
+    tab = st.tabs.get(tid)
+    if tab is None:
+        raise BrowserError("没有标签页 %s（用 list_tabs 看当前的）。" % tid)
+    _attach(st, tab)
+    return tab
+
+
+def _arg_text(arg) -> str:
+    if not isinstance(arg, dict):
+        return str(arg)[:_MSG_CHARS]
+    if "value" in arg:
+        v = arg.get("value")
+        if isinstance(v, str):
+            return v[:_MSG_CHARS]
+        try:
+            return json.dumps(v, ensure_ascii=False)[:_MSG_CHARS]
+        except Exception:                            # noqa: BLE001
+            return str(v)[:_MSG_CHARS]
+    if arg.get("unserializableValue"):
+        return str(arg.get("unserializableValue"))[:_MSG_CHARS]
+    if arg.get("description"):
+        return str(arg.get("description"))[:_MSG_CHARS]
+    return str(arg.get("type") or "")[:_MSG_CHARS]
+
+
+def console_messages(owner: str, *, tid: str = "", limit: int = 50,
+                     level: str = "", since=None) -> tuple[list, int, int]:
+    """读页面控制台（含 JS 报错与浏览器日志）。
+
+    返回 (rows, since, cursor)；rows 是 {"time", "level", "text"}。
+    `since=None` 表示"从上次读到这里开始"。
+    """
+    st = connect(owner)
+    lim = max(1, min(200, int(limit or 50)))
+    want = str(level or "").strip().lower()
+    with _lock:
+        tab = _tab_target(st, tid)
+        cur = st.console_cursor.get(tab.tid, 0)
+        start = cur if since is None else max(0, int(since))
+        entries, last = st.cdp.events_since(tab.session_id, start,
+                                            _CONSOLE_METHODS)
+        rows = []
+        for seq, ts, method, params in entries:
+            if method == "Runtime.consoleAPICalled":
+                lvl = _CONSOLE_LEVELS.get(str(params.get("type") or "log").lower(),
+                                          "info")
+                text = " ".join(_arg_text(a) for a in (params.get("args") or []))
+            else:
+                entry = params.get("entry") or {}
+                lvl = str(entry.get("level") or "info").lower()
+                if lvl == "verbose":
+                    lvl = "debug"
+                text = str(entry.get("text") or "")
+            if want and lvl != want:
+                continue
+            rows.append((seq, {"time": time.strftime("%H:%M:%S",
+                                                     time.localtime(ts)),
+                               "level": lvl, "text": text[:_MSG_CHARS]}))
+        kept = rows[-lim:] if len(rows) > lim else rows
+        # 游标只推进到真正给出去的那几行：按级别过滤时，
+        # 没给出去的那些下次还读得到（被过滤不该等于被消费）。
+        st.console_cursor[tab.tid] = kept[-1][0] if kept else cur
+        return [r for _seq, r in kept], start, st.console_cursor[tab.tid]
+
+
+def network_requests(owner: str, *, tid: str = "", limit: int = 50,
+                     failed_only: bool = False,
+                     since=None) -> tuple[list, int, int]:
+    """读页面的网络请求（方法 / URL / 状态 / 耗时 / 失败原因）。
+
+    不含响应体 —— 正文是另一个量级的注入面，要看正文用 eval 自己取。
+    """
+    st = connect(owner)
+    lim = max(1, min(200, int(limit or 50)))
+    with _lock:
+        tab = _tab_target(st, tid)
+        cur = st.network_cursor.get(tab.tid, 0)
+        start = cur if since is None else max(0, int(since))
+        entries, last = st.cdp.events_since(tab.session_id, start,
+                                            _NETWORK_METHODS)
+        recs: dict[str, dict] = {}
+        for seq, _ts, method, params in entries:
+            rid = str(params.get("requestId") or "")
+            if not rid:
+                continue
+            if method == "Network.requestWillBeSent":
+                req = params.get("request") or {}
+                recs[rid] = {"seq": seq, "end_seq": seq,
+                             "method": str(req.get("method") or ""),
+                             "url": str(req.get("url") or "")[:_URL_CHARS],
+                             "status": None, "error": "",
+                             "t0": float(params.get("timestamp") or 0),
+                             "t1": 0.0}
+            elif method == "Network.responseReceived":
+                rec = recs.get(rid)
+                if rec is not None:
+                    resp = params.get("response") or {}
+                    rec["status"] = int(resp.get("status") or 0)
+                    rec["end_seq"] = seq
+            elif method == "Network.loadingFailed":
+                rec = recs.get(rid)
+                if rec is not None:
+                    rec["error"] = str(params.get("errorText") or "failed")
+                    rec["end_seq"] = seq
+            elif method == "Network.loadingFinished":
+                rec = recs.get(rid)
+                if rec is not None:
+                    rec["t1"] = float(params.get("timestamp") or 0)
+                    rec["end_seq"] = seq
+        rows = []
+        for rid, rec in recs.items():
+            done = rec["status"] is not None or bool(rec["error"])
+            if not done:
+                continue
+            if rec["t1"] and rec["t0"]:
+                ms = int(round((rec["t1"] - rec["t0"]) * 1000))
+            else:
+                ms = 0
+            if failed_only and not rec["error"] and (rec["status"] or 0) < 400:
+                continue
+            rows.append((rec["end_seq"], {"method": rec["method"],
+                                      "url": rec["url"],
+                                      "status": rec["status"] or 0, "ms": ms,
+                                      "error": rec["error"]}))
+        kept = rows[-lim:] if len(rows) > lim else rows
+        # 与控制台同一条：游标只走到真正给出去的那一条。
+        # 未完成的请求与 failed_only 滤掉的都不算读过 ——
+        # 下一次读还能看到它们的完整记录。
+        st.network_cursor[tab.tid] = kept[-1][0] if kept else cur
+        return [r for _seq, r in kept], start, st.network_cursor[tab.tid]
+
+
+def evaluate(owner: str, expression: str, *, tid: str = "",
+             await_promise: bool = True, timeout: float = 10.0) -> tuple[str, str, str]:
+    """在页面里执行一段 JS，返回 (标签页 id, 结果文本, 结果类型)。
+
+    这是代码执行面：只在接管开启、且这个对话持有浏览器时可用。
+    结果按值取回（DOM 节点不会序列化）—— 要元素内容用
+    `document.querySelector(...).innerText` 这类写法。
+    """
+    expr = str(expression or "").strip()
+    if not expr:
+        raise BrowserError("expression 是空的。")
+    tmo = max(1.0, min(60.0, float(timeout or 10.0)))
+    st = connect(owner)
+    with _lock:
+        tab = _tab_target(st, tid)
+        try:
+            res = st.cdp.send(
+                "Runtime.evaluate",
+                {"expression": expr, "returnByValue": True,
+                 "awaitPromise": bool(await_promise),
+                 "timeout": int(tmo * 1000), "userGesture": True},
+                session_id=tab.session_id, timeout=tmo + 5)
+        except CDPError as exc:
+            raise BrowserError("页面里执行失败：%s" % exc)
+        info = res.get("exceptionDetails") or {}
+        if info:
+            desc = ((info.get("exception") or {}).get("description")
+                    or info.get("text") or "未知错误")
+            raise BrowserError("页面里抛错了：%s" % str(desc)[:_MAX_EVAL_CHARS])
+        r = res.get("result") or {}
+        if "value" in r:
+            val = r.get("value")
+            if isinstance(val, str):
+                text = val
+            else:
+                try:
+                    text = json.dumps(val, ensure_ascii=False)
+                except Exception:                    # noqa: BLE001
+                    text = str(val)
+        elif r.get("unserializableValue"):
+            text = str(r.get("unserializableValue"))
+        elif r.get("description"):
+            text = str(r.get("description"))
+        else:
+            text = "" if r.get("type") != "undefined" else "undefined"
+        return tab.tid, str(text)[:_MAX_EVAL_CHARS], str(r.get("type") or "")
+
+
+def page_text(owner: str, *, tid: str = "", max_chars: int = 8000) -> tuple[str, str]:
+    """取页面正文（innerText）。返回 (标签页 id, 文本)。"""
+    tid_out, text, _type = evaluate(
+        owner, "document.body ? document.body.innerText : ''",
+        tid=tid, await_promise=False)
+    n = max(200, min(_MAX_EVAL_CHARS, int(max_chars or 8000)))
+    return tid_out, text[:n]
+
+
+_FIND_JS = """
+(function(q, cap){
+  q = String(q); cap = cap || 20;
+  var out = [];
+  var root = document.body || document.documentElement;
+  if (!root) return out;
+  var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  var n;
+  while ((n = walker.nextNode())) {
+    var t = n.nodeValue || "";
+    if (!t || t.indexOf(q) < 0) continue;
+    var el = n.parentElement;
+    if (!el) continue;
+    var r = el.getBoundingClientRect();
+    out.push({tag: el.tagName.toLowerCase(), text: t.trim().slice(0, 120),
+              x: Math.round(r.left + r.width / 2),
+              y: Math.round(r.top + r.height / 2)});
+    if (out.length >= cap) break;
+  }
+  return out;
+})(%s, %s)
+"""
+
+
+def find_text(owner: str, query: str, *, tid: str = "",
+              max_matches: int = 20) -> tuple[str, list]:
+    """在页面里按文字查找，返回 (标签页 id, 匹配列表)。"""
+    q = str(query or "").strip()
+    if not q:
+        raise BrowserError("query 是空的。")
+    cap = max(1, min(50, int(max_matches or 20)))
+    expr = _FIND_JS % (json.dumps(q, ensure_ascii=False), cap)
+    tid_out, text, _type = evaluate(owner, expr, tid=tid, await_promise=False)
+    try:
+        found = json.loads(text) if text else []
+    except Exception:                                # noqa: BLE001
+        found = []
+    return tid_out, (found if isinstance(found, list) else [])
+
+
+def tabs_context(owner: str) -> tuple[str, list]:
+    st = connect(owner)
+    with _lock:
+        _refresh_tabs(st)
+        return st.active, list(st.tabs.values())
+
+
+def close_tab(owner: str, tid: str) -> str:
+    st = connect(owner)
+    with _lock:
+        _refresh_tabs(st)
+        tab = st.tabs.get(tid)
+        if tab is None:
+            raise BrowserError("没有标签页 %s（用 list_tabs 看当前的）。" % tid)
+        st.cdp.send("Target.closeTarget", {"targetId": tab.target_id})
+        st.tabs.pop(tid, None)
+        if st.active == tid:
+            st.active = next(iter(st.tabs), "")
+        _refresh_tabs(st)
+        return "已关闭 %s。当前活动标签：%s。" % (tid, st.active or "（没有了）")
+
+
+def resize(owner: str, *, width: int = 0, height: int = 0,
+           reset: bool = False) -> str:
+    st = connect(owner)
+    with _lock:
+        tab = active_tab(st)
+        if reset:
+            st.cdp.send("Emulation.clearDeviceMetricsOverride",
+                        session_id=tab.session_id)
+            return "已恢复窗口的默认视口。"
+        w, h = int(width or 0), int(height or 0)
+        if not (200 <= w <= 4000 and 200 <= h <= 4000):
+            raise BrowserError("width / height 要给 200–4000 之间的像素值。")
+        st.cdp.send("Emulation.setDeviceMetricsOverride",
+                    {"width": w, "height": h, "deviceScaleFactor": 1,
+                     "mobile": False}, session_id=tab.session_id)
+        return "视口已改成 %dx%d。用 `snapshot` 看新布局。" % (w, h)
+
+
+def _upload_roots() -> list:
+    try:
+        from core.workspace import lookup_roots
+        return [p.resolve() for p in lookup_roots()]
+    except Exception:                                # noqa: BLE001
+        return []
+
+
+def _check_upload_path(path: str):
+    from pathlib import Path
+    p = Path(str(path or "")).expanduser()
+    if not p.is_absolute():
+        raise BrowserError("上传要给绝对路径（相对路径没法确认落在哪个根里）。")
+    try:
+        p = p.resolve()
+    except Exception:                                # noqa: BLE001
+        pass
+    roots = _upload_roots()
+    if not roots:
+        raise BrowserError("拿不到工作区根目录，上传被拒（fail-closed）。")
+    for root in roots:
+        try:
+            p.relative_to(root)
+            break
+        except ValueError:
+            continue
+    else:
+        raise BrowserError(
+            "只能上传工作区里的文件：%s 不在任何根的下面。"
+            % str(p))
+    if not p.is_file():
+        raise BrowserError("没有这个文件：%s" % str(p))
+    return p
+
+
+def upload_file(owner: str, selector: str, paths, *, tid: str = "") -> str:
+    """把本地文件挂到页面的 file input 上（不点提交）。"""
+    sel = str(selector or "").strip()
+    if not sel:
+        raise BrowserError("selector 是空的（file input 的 CSS 选择器）。")
+    if isinstance(paths, str):
+        paths = [paths]
+    files = [_check_upload_path(p) for p in (paths or [])]
+    if not files:
+        raise BrowserError("paths 是空的。")
+    if len(files) > 10:
+        raise BrowserError("一次最多 10 个文件。")
+    st = connect(owner)
+    with _lock:
+        tab = _tab_target(st, tid)
+        root = st.cdp.send("DOM.getDocument", {"depth": 1},
+                           session_id=tab.session_id)
+        node_id = int((root.get("root") or {}).get("nodeId") or 0)
+        if not node_id:
+            raise BrowserError("拿不到 DOM 根节点。")
+        q = st.cdp.send("DOM.querySelector",
+                        {"nodeId": node_id, "selector": sel},
+                        session_id=tab.session_id)
+        target = int(q.get("nodeId") or 0)
+        if not target:
+            raise BrowserError("页面上没有匹配 %r 的元素。先 snapshot 看一下。" % sel)
+        st.cdp.send("DOM.setFileInputFiles",
+                    {"files": [str(p) for p in files], "nodeId": target},
+                    session_id=tab.session_id)
+    return ("已把 %d 个文件挂到 %r 上。提交由页面决定 —— 点提交/上传按钮之前"
+            "什么都没发生。" % (len(files), sel))
+
+
+_SET_VALUE_JS = """
+function(v){
+  var el = this;
+  if (el.focus) { try { el.focus(); } catch (e) {} }
+  if (el.isContentEditable) { el.textContent = v; }
+  else {
+    var d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value');
+    if (d && d.set) { d.set.call(el, v); } else { el.value = v; }
+  }
+  el.dispatchEvent(new Event('input', {bubbles: true}));
+  el.dispatchEvent(new Event('change', {bubbles: true}));
+  return true;
+}
+"""
+
+
+def form_input(owner: str, fields, *, obs_id: str = "", tid: str = "") -> str:
+    """批量填写表单。每项 {ref|selector, value}。
+
+    ref 必须来自最近一次 snapshot（与其他动作同一套语义）；
+    没有 ref 时用 selector。
+    """
+    if not isinstance(fields, list) or not fields:
+        raise BrowserError("fields 要给一个非空列表：[{ref: 'e3', value: 'x'}]")
+    if len(fields) > 20:
+        raise BrowserError("一次最多填 20 个字段。")
+    st = connect(owner)
+    snap = None
+    if obs_id:
+        st, snap = usable(owner, obs_id)
+    done = 0
+    with _lock:
+        tab = _tab_target(st, tid)
+        for item in fields:
+            if not isinstance(item, dict):
+                raise BrowserError("fields 的每一项都要是对象。")
+            val = str(item.get("value") if item.get("value") is not None else "")
+            ref = str(item.get("ref") or "")
+            sel = str(item.get("selector") or "")
+            if ref:
+                if snap is None:
+                    raise BrowserError("用 ref 填表要先 snapshot，并把 observation 传进来。")
+                r = snap.refs.get(ref)
+                if r is None:
+                    raise BrowserError("没有 ref %s（只对那次快照有效）。" % ref)
+                obj = st.cdp.send("DOM.resolveNode",
+                                  {"backendNodeId": r.backend_id},
+                                  session_id=tab.session_id)
+                oid = (obj.get("object") or {}).get("objectId")
+                if not oid:
+                    raise BrowserError("ref %s 解析不到 DOM 节点。" % ref)
+                st.cdp.send("Runtime.callFunctionOn",
+                            {"objectId": oid,
+                             "functionDeclaration": _SET_VALUE_JS,
+                             "arguments": [{"value": val}],
+                             "returnByValue": True},
+                            session_id=tab.session_id)
+                done += 1
+            elif sel:
+                expr = (
+                    "(function(){var el=document.querySelector(%s);"
+                    "if(!el)return false;"
+                    "if(el.focus){try{el.focus()}catch(e){}}"
+                    "if(el.isContentEditable){el.textContent=%s;}"
+                    "else{var d=Object.getOwnPropertyDescriptor("
+                    "Object.getPrototypeOf(el),'value');"
+                    "if(d&&d.set){d.set.call(el,%s);}else{el.value=%s;}}"
+                    "el.dispatchEvent(new Event('input',{bubbles:true}));"
+                    "el.dispatchEvent(new Event('change',{bubbles:true}));"
+                    "return true;})()"
+                    % (json.dumps(sel), json.dumps(val),
+                       json.dumps(val), json.dumps(val)))
+                _tid, text, _type = evaluate(owner, expr, tid=tab.tid,
+                                             await_promise=False)
+                if str(text).strip().lower() != "true":
+                    raise BrowserError("页面上没有匹配 %r 的元素。" % sel)
+                done += 1
+            else:
+                raise BrowserError("每一项要有 ref 或 selector。")
+        if snap is not None:
+            consume(snap)
+    return ("已填 %d 个字段。值已经派发了 input/change 事件 —— 但页面可能还会校验，"
+            "提交前用 `snapshot` 或 `eval` 确认一下。" % done)
+
+
+def list_browsers(owner: str) -> list:
+    """列出发现了调试端口的浏览器（不新开连接）。"""
+    st = connect(owner)
+    out = []
+    for c in discover.candidates():
+        out.append({"label": c.label, "product": c.product, "exe": c.exe,
+                    "port": c.port,
+                    "active": bool(st and c.product == st.product
+                                   and c.exe == st.exe)})
+    return out
+
+
+def select_browser(owner: str, prefer: str) -> str:
+    """切到另一台浏览器（断开当前连接，按 `prefer` 重连）。"""
+    key = str(prefer or "").strip()
+    if not key:
+        raise BrowserError("要给产品名 / exe / 端口，如 edge 或 9222。")
+    st = connect(owner)
+    cur_hay = ("%s %s %s" % (st.product, st.exe, "")).lower()
+    if key.lower() in cur_hay:
+        return "现在连的就是 %s。" % st.label
+    close("switch browser")
+    new = connect(owner, prefer=key)
+    return "已切到 %s %s。下一步 `list_tabs` 或 `snapshot`。" % (new.label, new.version)

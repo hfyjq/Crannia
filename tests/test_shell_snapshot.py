@@ -186,13 +186,15 @@ def test_cwd_marker_is_pure_ascii():
 def test_oversize_is_discarded():
     with _Home() as home:
         old = S._SNAPSHOT_MAX_BYTES
-        S._SNAPSHOT_MAX_BYTES = 100
+        limit = 100
+        S._SNAPSHOT_MAX_BYTES = limit
         try:
             dest = home.path / "snap.sh"
             ok, why = S._write_snapshot(S.bash_path(), dest, home=str(home.path))
         finally:
             S._SNAPSHOT_MAX_BYTES = old
-        check("超过上限：返回不可用", ok is False and "超过" in why, why)
+        check("超过上限：返回不可用，且报出上限值",
+              ok is False and str(limit) in why, why)
         check("★ 超过上限：文件被删掉（不留半截脚本）", not dest.exists())
 
 

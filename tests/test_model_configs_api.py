@@ -17,8 +17,8 @@ id 拼错、端点名差一个字母、布尔当字符串，都是那一类。
    这是"经 HTTP"才测得到的那半：判据层是对的，端点把 `entry` 原样 `jsonify`
    出去就全泄了。
 2. 六个端点一律要 token —— 没带就 403（不是 200 空表）。
-3. 「设为默认」不许谎报"当场生效" —— 它不热插拔正在跑的 provider
-   （那会让跑着的几轮半新半旧），回执里必须说清要重启。
+3. 「设为默认」改的是"之后用哪条" —— 回执说清新对话生效，
+   不再声称要重启（跟随默认的对话下一轮就换）。
 
 ASCII-only 输出（Windows 控制台默认 GBK）。
 会写文件 -> 全程 `sandbox()`，首尾自带生产目录指纹机检。
@@ -211,9 +211,9 @@ def test_crud_and_default():
 
     r = _post(c, "/api/model-configs/default", token, {"id": b["id"]})
     check("设为默认 -> 200", r.status_code == 200, str(r.status_code))
-    check("★★ 回执**明说「要重启」**（不许谎报当场生效）",
-          "重启" in (r.get_json() or {}).get("message", ""),
-          (r.get_json() or {}).get("message", ""))
+    _msg = (r.get_json() or {}).get("message", "")
+    check("★★ 回执说清「新对话生效」，且**不再声称要重启**",
+          "新对话生效" in _msg and "重启" not in _msg, _msg)
 
     r = _post(c, "/api/model-configs/delete", token, {"id": b["id"]})
     check("★★ 删默认那条 -> 400 + **带路线**（「先设另一个」）",
@@ -403,6 +403,14 @@ def test_session_model_endpoints():
               "（只给 id 界面得自己再查一次 = 第二份真相源）",
               r.get("ok") and r.get("source") == "default"
               and any(o["id"] == good for o in r["options"]), repr(r)[:200])
+        #: 顶栏那个下拉每条前面要放厂商图标，图标按卡片 id 查
+        #:   （`provider-icons.js`）—— 按显示名反查会造出第二份映射表。
+        check("★ 每条选项带卡片 id（界面按它取厂商图标）",
+              all("card" in o for o in r["options"])
+              and any(o.get("card") for o in r["options"]),
+              repr(r["options"][:3])[:200])
+        check("★ 「跟随默认」也要有图标：默认那条的卡片 id 一起给",
+              "default_card" in r, str(sorted(r)))
 
         # 归属核对：不在名册里的 id
         r = _post(c, "/api/session-model", token,

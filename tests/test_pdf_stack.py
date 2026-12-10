@@ -94,7 +94,8 @@ def test_raw_cid_becomes_codepoint():
     check("(cid:14062) -> chr(14062)",
           raw_char_text("(cid:14062)") == chr(14062),
           repr(raw_char_text("(cid:14062)")))
-    check("plain text untouched", raw_char_text("中文") == "中文")
+    plain = "中文"
+    check("plain text untouched", raw_char_text(plain) == plain)
     check("bad cid untouched", raw_char_text("(cid:notanumber)") == "(cid:notanumber)")
 
 
@@ -168,8 +169,8 @@ def test_convert_from_pdf_scanned_has_a_truthful_error():
         r = OP.convert_from_pdf(str(p), "word")
         check("blank PDF is not reported as success",
               r.get("success") is False, r)
-        check("error explains the missing text layer",
-              "文本层" in str(r.get("error") or ""), r)
+        check("error names the alternative route",
+              "pdf_to_images" in str(r.get("error") or ""), r)
 
 
 def main():

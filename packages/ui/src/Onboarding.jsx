@@ -12,6 +12,7 @@ import {
   channelSaveBody, setDefaultBody, startBody,
 } from "./channels-model.js";
 import { addressHint, iconUrl } from "./provider-icons.js";
+import { loadLastDir, saveLastDir } from "./last-dir.js";
 import { WechatLogin } from "./WechatLogin.jsx";
 
 // 首启引导（从旧 WebUI 的 `base.html:431-852` 搬进 GUI）。
@@ -180,8 +181,23 @@ export function Onboarding({
 
   async function browse() {
     try {
-      const r = await client.call("/api/browse-folder", jsonRequest("POST", {}));
-      if (r && r.path) { setWorkspace(r.path); setError(""); }
+      // 桌面壳：系统原生目录选择器（跟 DPI / 深浅色 / 最近位置）。
+      const bridge = typeof window !== "undefined" ? window.crannia : null;
+      if (!bridge || typeof bridge.pickFolder !== "function") {
+        // 浏览器里没有系统对话框 —— 明说，并留着手动填写那条路。
+        setError(t("只有桌面端支持选择目录，请直接填写路径"));
+        return;
+      }
+      const dir = await bridge.pickFolder({
+        title: t("选择目录"),
+        defaultPath: workspace || loadLastDir(),
+      });
+      if (dir) {
+        const picked = String(dir).replace(/\\/g, "/");
+        saveLastDir(picked);
+        setWorkspace(picked);
+        setError("");
+      }
     } catch (e) { setError(e.message + t("（可以直接手动填写路径）")); }
   }
 

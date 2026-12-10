@@ -314,7 +314,7 @@ def test_c2_offenders_stay_fixed():
         # 写 `_wip_*.docx` 且 `store.create()` 改共享 `_sessions` 字典
         "create_document":         "write",
         # 改共享会话态：`session.spec_lock[...].update(...)`
-        "set_slide_design":        "write",
+        "ppt_design":              "write",
     }
     for name, tier in want.items():
         got = R.get_tool_permission(name)

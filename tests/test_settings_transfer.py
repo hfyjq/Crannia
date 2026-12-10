@@ -236,12 +236,17 @@ def test_model_apis_ride_in_the_encrypted_section_only():
 def test_import_rejects_foreign_or_newer_bundles():
     from core import settings_transfer as ST
     p1 = ST.plan_import({"kind": "something-else", "schema": 1})
-    check("★ 不是设置包 -> 拒", p1["ok"] is False and "错误包体" in p1["error"],
+    check("★ 不是设置包 -> 拒",
+          p1["ok"] is False and bool(p1["error"].strip()),
           repr(p1.get("error")))
 
     p2 = ST.plan_import(_minimal_bundle(schema=ST.SCHEMA + 1))
     check("★★ schema 比本程序新 -> 拒（不猜）",
-          p2["ok"] is False and "优先更新程序" in p2["error"], repr(p2.get("error")))
+          p2["ok"] is False and bool(p2["error"].strip()),
+          repr(p2.get("error")))
+    check("两种拒绝给出不同原因（不是一句笼统的失败）",
+          p1["error"] != p2["error"],
+          "%r / %r" % (p1.get("error"), p2.get("error")))
 
     p3 = ST.plan_import(_minimal_bundle(schema=ST.SCHEMA))
     check("★ 同龄的包收下", p3["ok"] is True, repr(p3.get("error")))

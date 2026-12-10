@@ -172,6 +172,49 @@ def test_this_module_writes_nothing():
     print("  [ok] 源码里没有任何写操作（只读）")
 
 
+def test_sibling_scan_is_cached_per_parent():
+    """兄弟 manifest 一个父目录只读一遍 —— 键不能带包名。
+
+    带包名的旧形状对每个包都是新键：`examine_all` 于是对每个包重读一遍
+    全部兄弟（实测 10 包 × 29 兄弟 = 290 次 YAML 解析，启动期 5 秒级）。
+    """
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        root = Path(tmp)
+        for name in ("a", "b", "c"):
+            _make_skill(root, name=name, manifest=(
+                "kind: skill\nname: %s\ndescription: d\ntools:\n"
+                "  - name: %s_tool\n    description: x\n" % (name, name)))
+        SD._sibling_cache.clear()
+        calls: list = []
+        orig = SD._yaml.load_path
+
+        def counting(*args, **kwargs):
+            calls.append(1)
+            return orig(*args, **kwargs)
+
+        SD._yaml.load_path = counting
+        try:
+            first = SD._sibling_declared_names(root / "a")
+            n1 = len(calls)
+            second = SD._sibling_declared_names(root / "b")
+            n2 = len(calls)
+            # 改一个兄弟 -> 指纹变 -> 必须重扫（缓存不能把"变了"也缓存住）
+            (root / "c" / "manifest.yaml").write_text(
+                "kind: skill\nname: c\ndescription: changed\ntools:\n"
+                "  - name: c_tool\n    description: x\n", encoding="utf-8")
+            SD._sibling_declared_names(root / "a")
+            n3 = len(calls)
+        finally:
+            SD._yaml.load_path = orig
+        assert first == frozenset({"b_tool", "c_tool"}), first
+        assert second == frozenset({"a_tool", "c_tool"}), second
+        # 缓存的是整张父目录的表（含自己），所以第一次是 3 份、不是 2 份。
+        assert n1 == 3, "第一次应把父目录的三份 manifest 读一遍，实读 %d" % n1
+        assert n2 == n1, "同父目录第二次必须命中缓存（多读 %d 次）" % (n2 - n1)
+        assert n3 > n2, "兄弟变了却还在用缓存 —— 读了 %d 次（之前 %d）" % (n3, n2)
+    print("  [ok] 兄弟 manifest 每个父目录只读一遍；变了会重扫")
+
+
 def test_examine_leaves_the_directory_untouched():
     """源码读者之外的行为读者：跑一遍，目录指纹必须一模一样。"""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
@@ -582,9 +625,9 @@ def test_real_skills_directory_is_examined():
         "=> 若是**新加**的包，那是这条护栏在工作；\n"
         "=> 若是**老包**新坏，先查是不是文件被误删"
         "（`convert_to_pdf` 当年就是这么丢的）" % (bad,))
-    assert "convert_to_pdf" in diags["office_parser"].tools, (
+    assert "convert_document" in diags["office_parser"].tools, (
         "manifest 里那个声明没了 —— 那才是真丢东西")
-    print("  [ok] 真实目录：%d 个包全部通过（convert_to_pdf 已补回）" % len(diags))
+    print("  [ok] 真实目录：%d 个包全部通过（convert_document 在 manifest 里）" % len(diags))
 
 
 def test_fingerprint_is_cheap_and_changes_with_the_package():

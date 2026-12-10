@@ -398,11 +398,15 @@ def test_bulk_delete_is_guarded() -> None:
     check("deny 仍然在前（rm -rf x && curl y -> deny）",
           _tier("rm -rf build && curl https://x.com") == CP.TIER_DENY)
 
-    # 理由必须说得出是哪一条触发的（"系统认为这很危险"是失败形态）
-    _t, reason = CP.classify_command("rm -rf build")
-    check("理由点名了递归", "递归" in reason, reason[:60])
-    _t, reason = CP.classify_command("rm *.log")
-    check("理由点名了通配符", "通配符" in reason, reason[:60])
+    # 理由必须说得出是哪一条触发的（"系统认为这很危险"是失败形态）——
+    #   两种触发同属 bulk_delete 规则，靠回执非空且彼此不同来区分。
+    _t, reason, _r = CP.classify_command_ex("rm -rf build")
+    _t2, reason2, _r2 = CP.classify_command_ex("rm *.log")
+    check("两种触发都落到 bulk_delete 规则",
+          _r == _r2 == "bulk_delete", (_r, _r2))
+    check("理由非空，且两种触发给出不同理由",
+          bool(reason.strip()) and bool(reason2.strip()) and reason != reason2,
+          (reason[:60], reason2[:60]))
 
     # 设置页那个「关闭安全询问」开关对它同样生效 —— 标签是「关闭安全询问」，
     #   让它在开关关掉后仍然拦就是标签在说谎。
@@ -480,9 +484,10 @@ def test_user_forbidden_dir_is_guarded() -> None:
         "python x.py > /d/重要资料/out.txt",  # 重定向覆盖
     ]
     for c in cmds:
-        t, reason = CP.classify_command(c, extra_protected=[_USER_DIR])
+        t, reason, rule = CP.classify_command_ex(c, extra_protected=[_USER_DIR])
         check("%r -> guarded" % c, t == CP.TIER_GUARDED, t)
-        check("  理由说得出是谁划的线", "规避目录" in reason, reason[:70])
+        check("  理由说得出是谁划的线", rule == "forbidden_dir",
+              (rule, reason[:70]))
     # 负对照：同一批命令、不给那张表，上面那条的对照。这几条必须是
     #    allow —— 否则上面那条测的不是这张用户表（判别力会退化成"本来就 guarded"）。
     for c in cmds:
@@ -626,12 +631,14 @@ def test_the_option_two_label_shows_the_rule():
     check("★ 有规则时第 2 项里**逐字**写着那条规则", "npm run *" in with_rule["2"],
           repr(with_rule["2"]))
     without = {o.key: o.label for o in options_for("command", 2)}
-    check("没有规则时退回老标签（逐字不变）",
-          without["2"] == "同意，本次对话内不再询问此命令", repr(without["2"]))
-    check("★ 别的 kind 不受影响（规则只对 `command` 生效）",
-          {o.key: o.label for o in options_for("egress", 2,
-                                               rule="npm run *")}["2"]
-          == "同意，本次对话内不再询问此目标")
+    check("没有规则时退回老标签（不点名那条规则）",
+          "npm run *" not in without["2"] and without["2"] != with_rule["2"],
+          repr(without["2"]))
+    egress_label = {o.key: o.label for o in options_for("egress", 2,
+                                                        rule="npm run *")}["2"]
+    check("★ 别的 kind 不被那条规则改写",
+          "npm run *" not in egress_label and egress_label != without["2"],
+          repr(egress_label))
     check("★ 键位一个字没动（结算那侧靠键）",
           [o.key for o in options_for("command", 2, rule="npm run *")]
           == [o.key for o in options_for("command", 2)])

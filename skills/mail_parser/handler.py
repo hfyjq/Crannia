@@ -401,6 +401,7 @@ def send_email(
     if not (smtp_server and email_address and password):
         return {
             "success": False,
+            "code": "mail_not_configured",
             "error": ("邮箱尚未配置（或配置不完整）—— 请先到**设置页 → 邮件配置**"
                       "把发件邮箱配好，保存时它会自动发一封测试邮件验证。"
                       "★ 不要去问用户要授权码：让他自己在设置页填。"),

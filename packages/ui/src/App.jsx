@@ -64,6 +64,11 @@ import { cellRows, ctxPanelCloses, noteText, readoutText } from "./context.js";
 //:的 `from:"modes"`，选项来自 `/api/settings` 的 `modes`），Composer 那一份
 //:   仍直接用它。留一个没人用的 import 会制造"这里还有一份档表"的假象。
 import { chipMode } from "./mode.js";
+//:厂商图标那张表与端配置页共用（`web/static/img/provider-*.svg`）——
+//:顶栏模型下拉每一条前面的 logo 不许另抄一份映射。
+import { iconUrl } from "./provider-icons.js";
+//:草稿态选的那条模型：关掉窗口要还在（只放 React 状态里，退出即丢）。
+import { loadDraftModel, saveDraftModel } from "./draft-model.js";
 //:配色的六个轴与存取（纯模块，node 可断言）。
 //:它只写 <style id="lv-theme">，不碰后端 —— 存的是 GUI 自己的 localStorage
 //:   （为什么不跟 WebUI 共用，见 `theme.js` 抬头）。
@@ -303,6 +308,10 @@ function AppInner({ client }) {
   //:  只在新对话页（`empty`）以横幅提示；用户离开那一屏就不再提。
   const [incidents, setIncidents] = useState([]);
   const [messages, setMessages] = useState([]), [busy, setBusy] = useState(false);
+  //: 拖文件进对话区：整块都可以接，不再只认输入框。
+  //:   `droppedFiles` 交给 `Composer` 的 `addFiles` 处理（同一套附件逻辑）。
+  const [dropActive, setDropActive] = useState(false);
+  const [droppedFiles, setDroppedFiles] = useState(null);
   const [provisional, setProvisional] = useState("");
   const [approval, setApproval] = useState(null), [settingsOpen, setSettingsOpen] = useState(false), [settings, setSettings] = useState(null), [settingsErr, setSettingsErr] = useState(""), [toasts, setToasts] = useState([]);
   //: `/btw` 的浮窗状态 —— `{question, loading, answer, error}`；`null` = 没开。
@@ -1001,6 +1010,32 @@ function AppInner({ client }) {
   //:   （后端收它的地方：`web/server.py:3023`）。
   //:语义是「发送即锁」：发送后清掉，它已经落到那一段上了。
   const [wsPath, setWsPath] = useState("");
+  //:草稿态选的模型（与 `wsPath` 同族、同一条语义）。
+  //:草稿还没有 `storage_id`（那要等新对话铸出来），选的值只能拿在手里，
+  //:跟着第一条 `/api/chat` 的 `body.model` 一起交出去 —— 服务端在新段铸好
+  //:之后把它写进那一段（`pre_process` 的 `segment["model"]`）。
+  //:启动时从 localStorage 读回：不发消息就退出，再回来这个选择还在
+  //:（只放在 React 状态里的话，关窗即丢 —— 现场反馈"模型自己变回去了"）。
+  const [pendingModel, setPendingModel] = useState(() => loadDraftModel());
+  //:顶栏那枚模型 chip 点开的下拉（`null` = 关着）。
+  //:形状 `{sid, loading, data, err}`；`sid` 是打开那一刻那一段的存储 id
+  //:（空串 = 草稿 —— 还没有那一段）。回包迟到时按 `sid` 认领，别画到别的段上。
+  const [modelMenu, setModelMenu] = useState(null);
+  const modelMenuRef = useRef(null);
+  const modelChipRef = useRef(null);
+  //:正在看的那一段用哪条模型（`/api/session-model` 的读数；`null` = 还没读到）。
+  //:只有"看历史"这一态需要它：活着的那一段由 `/api/status` 的
+  //:`session_model` 回答（那里给的就是当前绑定，服务端铸新段后立刻就变）。
+  const [curModel, setCurModel] = useState(null);
+  //:刚发生的那次"这一段用哪条模型"的本地认定（`null` = 没有）。
+  //:形状 `{from, sid, config_id, name, model}`：
+  //:  · `from` = 记下这一刻 `/api/status` 报的存储 id（"状态还没跟上"的判据）
+  //:  · `sid`  = 目标那一段（草稿态还没铸出来，空串）
+  //:为什么要它：发送 / 切换之后，状态轮询最多晚 5 秒才知道新那段是谁，
+  //:  而"看历史 → 发送"那一跳更直接 —— 这一屏会当场换成状态里上一段
+  //:  的读数，看着像"刚切的又变回去了"。它只在状态还没确认这条时压过状态：
+  //:  状态一给出同一段、同一条配置，立刻撤。
+  const [modelPin, setModelPin] = useState(null);
   //: 正在看哪一段历史（`null` = 不在查看态）。
   const [viewing, setViewing] = useState(null);
   const [viewHasMore, setViewHasMore] = useState(false);
@@ -1368,6 +1403,47 @@ function AppInner({ client }) {
   }, [client]);
 
   useEffect(() => { refresh(); const timer = setInterval(refresh, 5000); return () => clearInterval(timer); }, [refresh]);
+
+  //:壳把窗口 `show()` 出来的那一刻补一次状态。
+  //:桌面壳是「后端 HTTP 一起来就建主窗、框架就绪才显示」（见 `main.cjs` 的
+  //:  `createWindow` / `revealMainWindow`）—— 也就是说本页第一次拉 `/api/status`
+  //:  时 `framework_running` 多半还是 false，而用户看到窗口时它已经起来了。
+  //:不补这一下，用户进门后最多 5 秒会先看到「Agent 还没启动」。
+  //:判据是壳发的 `shell:reveal`，不是 `visibilitychange` —— 2026-12-10
+  //:  探针实测：Electron 里 `show:false` 的隐藏窗口，页面也一直报 `visible`，
+  //:  那条在桌面壳里从来不触发（修前就是"进门后先看到未启动"的现场）。
+  //:  `visibilitychange` 那条留着，管的是浏览器里切标签页回来的情形。
+  useEffect(() => {
+    const shell = window.crannia;
+    if (!shell || typeof shell.onShellReveal !== "function") return undefined;
+    return shell.onShellReveal(() => { refresh(); });
+  }, [refresh]);
+  //:托盘右键「新建对话」—— 壳发 `shell:new-chat`，这里打回草稿屏。
+  //:与左栏那颗「新建任务」走同一个入口（`nav("chat")`）：它只清这一屏，
+  //:  真正的 `/clear` 推迟到用户发出下一句（同 `nav` 的那条判据）。
+  useEffect(() => {
+    const shell = window.crannia;
+    if (!shell || typeof shell.onNewChat !== "function") return undefined;
+    return shell.onNewChat(() => { nav("chat"); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    const onVis = () => { if (document.visibilityState !== "hidden") refresh(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [refresh]);
+
+  //:把「框架起来了吗」播给同一页里的壳组件（`BootSkeleton` 按它收尾）。
+  //:判据是用户看到的那句话（`Welcome` 的「框架已连接，但 Agent 还没启动。」/
+  //:  状态栏的「服务已连接」）什么时候消失 —— 那句话的开关就是这一个布尔。
+  //:数据仍然只有 `/api/status` 一个来源；这里只是转播，不另取数。
+  useEffect(() => {
+    try {
+      window.dispatchEvent(new CustomEvent("crannia:framework", {
+        detail: { running: !!(status && status.framework_running) },
+      }));
+    } catch { /* 派发失败不该拦住界面 */ }
+  }, [status]);
 
   //:首启检查 —— 不阻塞整个外壳（桌面壳已经在等后端了，
   //:   这里再卡一次只会让开屏更慢）。失败每 2 秒重试，最多约 16 秒就放弃；
@@ -1804,11 +1880,15 @@ function AppInner({ client }) {
       }
       // 任务完成 —— 交给壳弹系统通知。
       //   判据在壳那边：主窗在前台就不弹（在不在活跃对话无关）。
+      //   `surface === "tui"`：这一轮是终端界面发起的，用户正看着那个终端，
+      //   后台的桌面窗（哪怕它自己没在前台）不该再弹一条。
       //   浏览器里没有壳就静默跳过（WebUI 不做这一条）。
       //   文案不区分成败。
-      try {
-        window.crannia?.notifyTask?.("done", "Crannia", t("当前任务处理完成"));
-      } catch { /* 浏览器里没有壳 */ }
+      if (!(d && d.surface === "tui")) {
+        try {
+          window.crannia?.notifyTask?.("done", "Crannia", t("当前任务处理完成"));
+        } catch { /* 浏览器里没有壳 */ }
+      }
       const p = provRef.current;
       const reply = (d && d.response) || p || "";
       // 活动块不删：标成 `done`，它会缩成一条「已完成」小条留在原地；
@@ -2001,6 +2081,10 @@ function AppInner({ client }) {
     offs.push(client.subscribe("task.end", () => {
       bgableRef.current.clear();   // 这一轮结束，没有"可转"的前台任务了
       loadTasks();
+      //: 一轮收尾 = 真值已经在库里了：本地那个"刚切了模型"的认定退休。
+      //:  它是兜底 —— 正常路径由"状态确认同一条"撤掉；而万一服务端没接
+      //:  那条选择（装不上），只剩这里能把它撤下来（否则 chip 会一直说谎）。
+      setModelPin(null);
     }));
 
     //:一条会话线程刚被打开（新建任务的第一句落地 / `/clear`）——
@@ -2158,7 +2242,9 @@ function AppInner({ client }) {
     try {
       const r = await client.call("/api/computer-use/enable", jsonRequest("POST", {}));
       setTakeover(r || { enabled: true });
-      notify(t("接管已开启。不要在电脑上做其他操作；按 Esc 退出。"));
+      //: 后端在「锁屏检测不可用」时会带一句 warning（已按界面语言译好）。
+      //: 它不是失败 —— 但不说出来，用户会以为锁屏保护还在。
+      notify((r && r.warning) || t("接管已开启。不要在电脑上做其他操作；按 Esc 退出。"));
     } catch (e) { notify(e.message || String(e)); }
   }
   async function disableTakeover() {
@@ -2339,6 +2425,9 @@ function AppInner({ client }) {
     //:草稿态选的工作目录跟着这一条交出去（发送即锁）。
     //:它写在 `if (draft) body.new = true` 之前，但不改那一行的形状。
     if (draft && wsPath) body.workspace = wsPath;
+    //:草稿态选的模型同理 —— 服务端在新段铸好之后把它写进那一段
+    //:（`pre_process` 的 `segment["model"]`）。同样不改下面那一行的形状。
+    if (draft && pendingModel) body.model = pendingModel.config_id;
     if (draft) body.new = true;
     else if (viewing) body.thread = viewing.storage_id;
     //:`startNew` 要记下来：它决定"上翻口该不该清"（见下）。
@@ -2371,9 +2460,36 @@ function AppInner({ client }) {
     //:`""` = 草稿态（id 还没铸），不设栅栏。
     const sentViewKey = startNew ? "" : liveKey;
     setDraft(false);
-    //:发送即锁：那个选择已经跟着这一条落到那段对话上了，手里不再留。
+    //:发送即锁：那两个选择已经跟着这一条落到那段对话上了，手里不再留。
     //:留着的话，下一次「新建任务」会误带上上一段的选择。
     if (startNew) setWsPath("");
+    //:这一刻状态里报的是哪一段（"状态还没跟上"的判据，见 `modelPin`）。
+    const _fromSid = (status && status.session_model
+                      && status.session_model.storage_id) || "";
+    if (startNew) {
+      //:新段的 id 要等名册刷新才知道 —— 在状态换过来之前，chip 按刚选的那条
+      //:显示（`liveSessionModel`）。
+      if (pendingModel) {
+        setModelPin({ from: _fromSid, sid: "", ...pendingModel });
+      }
+      setPendingModel(null);
+      //:已经跟着这一条落进新段了 —— 存储里那份草稿选择要一起清掉，
+      //:否则下次「新建任务」会误带上这一段的模型（与 `wsPath` 同一条）。
+      saveDraftModel(null);
+    } else if (sessionModel && sessionModel.model) {
+      //:接着某一段发（含"看历史 → 发送"那一跳）：这一屏此刻显示的就是它的
+      //:模型。发送之后这一屏会换成状态里那个上一段的读数，得兜住。
+      //:  `sessionModel` 在渲染体后面才定义 —— `send()` 是那一帧的回调，
+      //:  执行时它早就初始化好了（不是 TDZ 里的那一下）。
+      const _target = (viewing && viewing.storage_id)
+        || ((threads.find((t) => t.is_current) || {}).storage_id) || "";
+      if (_target) {
+        setModelPin({ from: _fromSid, sid: _target,
+                      config_id: sessionModel.config_id || "",
+                      name: sessionModel.name || "",
+                      model: sessionModel.model });
+      }
+    }
     setViewing(null);
     // 不能无条件清 false："开一段新的"与"接着当前那段"是两件事 ——
     //   前者确实没有更早的（屏幕上只有刚打的那句）；后者有，清掉就是
@@ -2657,7 +2773,7 @@ function AppInner({ client }) {
    *
    *  它写的是持久化的"不许"（`settings.json` 的 `thread_notice_off`）——
    *    与「安全提示」那条存 `localStorage` 的正好相反。必须有一个
-   *    看得见的撤回口，那就是设置 → 对话 →「关掉存储提醒」那一格。
+   *    看得见的撤回口，那就是设置 → 对话 →「关闭存储提醒」那一格。
    *  写失败要出声：静默失败会让横幅下一次又冒出来，而用户以为已经关掉了
    *    （标签在说谎）。
    */
@@ -2731,7 +2847,7 @@ function AppInner({ client }) {
     const next = !ctxOpen;
     setCtxOpen(next);
     ctxOpenRef.current = next;
-    if (next) loadCtxReport();
+    if (next) { loadCtxReport(); setModelMenu(null); }
   }
   //:点面板外面就关。
   //:判据收在 `context.js::ctxPanelCloses` —— 面板与读数按钮两个都要排除，
@@ -2773,7 +2889,95 @@ function AppInner({ client }) {
   function toggleTasks(which) {
     const next = tasksOpen === which ? "" : which;
     setTasksOpen(next);
-    if (next) loadTasks();
+    if (next) { loadTasks(); setModelMenu(null); }
+  }
+
+  /** 点顶栏那枚模型 chip → 开/关这一段（或下一段）的模型下拉。
+   *
+   *  选中的是「这一屏的模型」，不是全局默认：看历史 / 活着的那一段 = 那一段，
+   *  草稿 = 跟着第一条消息交出去（服务端在新段铸好之后写进那一段）。
+   *  "一段一旦有回复就冻住"那条判据全在服务端（`core/session_model.py`），
+   *  这里只发意图 —— 界面不自己判"这一段有没有内容"。
+   */
+  async function toggleModelMenu() {
+    if (modelMenu) { setModelMenu(null); return; }
+    //:三个顶栏浮窗都锚在右上角 —— 开着两个会叠在一起（同左侧两枚 picker 那条）。
+    setCtxOpen(false); ctxOpenRef.current = false; setTasksOpen("");
+    let sid = draft ? ""
+      : (viewing && viewing.storage_id)
+        || ((status && status.session_model && status.session_model.storage_id) || "")
+        || ((threads.find((t) => t.is_current) || {}).storage_id || "");
+    if (!draft && !viewing) {
+      //:活着那一段的 id 现问一次。轮询是 5 秒一次，而"刚开了一段新的"
+      //:  那条绑定在服务端是立刻换的 —— 拿旧轮询值会把这一下的选择
+      //:  写到上一段对话上（静默改坏另一段）。问不到才回落旧值。
+      try {
+        const st = await client.call("/api/status");
+        const live = st && st.session_model && st.session_model.storage_id;
+        if (live) sid = live;
+      } catch { /* 回落上面那个值 */ }
+    }
+    setModelMenu({ sid, loading: true, data: null, err: "" });
+    try {
+      const d = await client.call(
+        `/api/session-model?storage_id=${encodeURIComponent(sid)}`);
+      setModelMenu((m) => (m && m.sid === sid
+        ? { ...m, loading: false, data: d, err: (d && d.error) || "" } : m));
+    } catch (e) {
+      setModelMenu((m) => (m && m.sid === sid
+        ? { ...m, loading: false, err: (e && e.message) || String(e) } : m));
+    }
+  }
+
+  /** 从顶栏那枚下拉里选一条。`opt = null` = 跟随默认。 */
+  async function pickHeaderModel(opt) {
+    const sid = (modelMenu && modelMenu.sid) || "";
+    const choice = opt
+      ? { config_id: opt.id, name: opt.name, model: opt.model } : null;
+    if (draft) {
+      //:草稿：这一段还不存在，选的值拿在手里（发送即锁，同 `wsPath`）。
+      //:同时写进 localStorage —— 用户可能不发消息就关掉窗口，
+      //:而这个选择是"下一段用哪条配置"，不该因为没按发送就丢。
+      setPendingModel(choice);
+      saveDraftModel(choice);
+      setModelMenu(null);
+      return;
+    }
+    if (!sid) {
+      //:不是草稿却拿不到那一段的 id —— 框架没起来（绑定表还是空的）。
+      //:  不能落到草稿那一支：那会把选择挂到"下一段"上，而用户看着的是这一段。
+      setModelMenu(null);
+      notify(t("请先启动 Agent"));
+      return;
+    }
+    try {
+      const out = await client.call("/api/session-model", jsonRequest("POST", {
+        storage_id: sid, config_id: opt ? opt.id : "",
+      }));
+      //:刚切过去的这条压住状态，直到状态自己报出同一条（最多一个轮询周期）。
+      //:  否则下一次轮询还可能带着切换前的快照回来，chip 会跳回去一下 ——
+      //:  而用户看到的正是"切了又变回去"。
+      if (choice) {
+        setModelPin({ from: sid, sid,
+                      config_id: choice.config_id, name: choice.name, model: choice.model });
+      } else {
+        //:跟随默认：状态里那个就是真值，没有更早的"新值"要压。
+        setModelPin(null);
+      }
+      if (viewing && viewing.storage_id === sid) {
+        //:看历史那一态：这份读数只有本页有，就地换掉（别等下次打开）。
+        setCurModel(choice ? { ...choice, source: "frozen" }
+                           : { config_id: "", name: "", model: "", source: "default" });
+      } else {
+        //:活着那一段：状态是真相（`/api/status.session_model`），现拉一次。
+        refresh();
+      }
+      setModelMenu(null);
+      notify((out && out.message) || t("已切换。"));
+    } catch (e) {
+      setModelMenu(null);
+      notify(e.message || String(e));
+    }
   }
 
   /** Ctrl+B：把这条会话正在前台跑的任务转到后台。
@@ -2808,6 +3012,66 @@ function AppInner({ client }) {
     document.addEventListener("mousedown", closeTasks);
     return () => document.removeEventListener("mousedown", closeTasks);
   }, [tasksOpen]);
+
+  //:正在看的那一段用的是哪条模型 —— 顶栏那枚 chip 要如实说（标签在说谎那条）。
+  //:草稿与群聊不查：草稿还没有那一段（选的值在 `pendingModel`），
+  //:  群聊的会话不是桌面线程（`/api/session-model` 那两条路不认它）。
+  //:活着的那一段不走这条 —— `/api/status.session_model` 给的就是当前绑定，
+  //:  而服务端铸新段之后它立刻就变（名册还要等 `task.end`）。
+  useEffect(() => {
+    const sid = (viewing && viewing.storage_id) || "";
+    if (!sid || chatGroup || page !== "chat") { setCurModel(null); return undefined; }
+    let alive = true;
+    client.call(`/api/session-model?storage_id=${encodeURIComponent(sid)}`)
+      .then((d) => { if (alive) setCurModel(d && d.ok ? d : null); })
+      .catch(() => { if (alive) setCurModel(null); });
+    return () => { alive = false; };
+  }, [viewing, chatGroup, page, client]);
+
+  //:状态一确认"同一段 + 同一条配置"，本地那个认定就退休（状态是真相）。
+  //:  草稿态那一条的"同一段"= 它已经不是 `from` 了；目标已知时 = 正好是它。
+  //:  第三种情况（状态指向别的段）= 用户已经走了，也不再拿它压状态。
+  useEffect(() => {
+    if (!modelPin) return;
+    const sm = status && status.session_model;
+    if (!sm) return;
+    const sid = sm.storage_id || "";
+    const cid = sm.config_id || "";
+    const want = modelPin.config_id || "";
+    if (modelPin.sid) {
+      if (sid && sid !== modelPin.sid && sid !== modelPin.from) {
+        setModelPin(null);
+        return;
+      }
+      if (sid === modelPin.sid && cid === want) setModelPin(null);
+    } else if (sid && sid !== modelPin.from && cid === want) {
+      setModelPin(null);
+    }
+  }, [status, modelPin]);
+
+  //:切换段 / 离开聊天页时收起下拉（它说的那一段已经不是这一屏了）。
+  useEffect(() => { setModelMenu(null); }, [viewing, draft, chatGroup, page]);
+
+  //:下拉的「点外面关」与 Esc。入口那一颗要排除 —— 否则 mousedown 先关、
+  //:click 再开，看着像"点了没反应"（同 `ctxPanelCloses` 那条）。
+  //:名字与上下文面板那条（`close`）分开：两条 listener 各认各的变量。
+  useEffect(() => {
+    if (!modelMenu) return undefined;
+    const closeMenu = (e) => {
+      const el = modelMenuRef.current;
+      const chip = modelChipRef.current;
+      if (el && e.target instanceof Node && el.contains(e.target)) return;
+      if (chip && e.target instanceof Node && chip.contains(e.target)) return;
+      setModelMenu(null);
+    };
+    const esc = (e) => { if (e.key === "Escape") setModelMenu(null); };
+    document.addEventListener("mousedown", closeMenu);
+    window.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", closeMenu);
+      window.removeEventListener("keydown", esc);
+    };
+  }, [modelMenu]);
 
   //: Ctrl+B 的键位只在真有可转的任务时才抢 —— 否则浏览器/系统那个
   //:   Ctrl+B（加粗之类的）被我们吃掉，而用户什么也没得到。
@@ -3104,6 +3368,48 @@ function AppInner({ client }) {
   //   欢迎页（他手上有活）。`draft` 把两半一起管住了：
   //   看过任何一段之后 `draft` 就是 false。
   const empty = draft && !messages.length && !provisional;
+  //:顶栏那枚模型 chip：这一屏实际（或即将）用的那条。
+  //:  草稿 = 刚选的那条（没有就回落默认）；看历史 = 那一段的读数；
+  //:  活着的那一段 = `/api/status.session_model`（服务端铸新段之后立刻变）。
+  //:  `modelPin` 是个短命的补位：刚切 / 刚发，状态还没跟上那几秒。
+  //:群聊不走这一格：`/api/status` 报的是私聊那一段的绑定，拿它当群聊的
+  //:  模型就是另一句假话（群聊的模型今天不可从这一颗 chip 改）。
+  const liveSessionModel = chatGroup ? null : (() => {
+    if (modelPin) {
+      const sm = status && status.session_model;
+      const sid = (sm && (sm.storage_id || "")) || "";
+      const cid = (sm && (sm.config_id || "")) || "";
+      const want = modelPin.config_id || "";
+      //:状态还停在"记下那一刻"（`from`）或没读到 = 它没跟上，按手里的认定。
+      //:到了目标那一段但还没报出同一条配置 = 那一帧还是旧的/中间态，也按认定。
+      //:指向第三段（用户已经走了）= 不再压着。
+      const third = !!modelPin.sid && !!sid
+        && sid !== modelPin.sid && sid !== modelPin.from;
+      const confirmed = modelPin.sid
+        ? (sid === modelPin.sid && cid === want)
+        : (!!sid && sid !== modelPin.from && cid === want);
+      if (!third && !confirmed) return modelPin;
+    }
+    return (status && status.session_model) || null;
+  })();
+  const sessionModel = draft ? pendingModel
+    : (viewing ? curModel : liveSessionModel);
+  //:那一段自己选了配置时，chip 说配置的模型名；否则说默认那条（`status.model`）。
+  //:「未配置」只属于默认那条 —— 这一段跑的是别的配置时，默认那条有没有钥匙
+  //:  与它无关（拿它去盖这一格就是第二份真相源）。
+  const chipModel = (sessionModel && sessionModel.model) || "";
+  //:默认那条的读数（进门前那一句 + 现在的模型名）。"未配置"只属于它 ——
+  //:  这一段跑了别的配置时，默认那条有没有钥匙与它无关。
+  const defaultModelLabel = status && status.model_api_ready === false ? t("未配置") : ((status && status.model) || "");
+  const chipLabel = chipModel || defaultModelLabel;
+  //:下拉里"当前那条"的高亮 —— 以打开那一刻服务端给的读数为准
+  //:（草稿态回包没有 `config_id`，那一格是高亮手里那个待定的）。
+  const modelMenuCurrent = ((modelMenu && modelMenu.data && modelMenu.data.config_id)
+                             || (draft && pendingModel && pendingModel.config_id) || "");
+  //:「跟随默认」那一行的图标 —— 它代表的就是默认那条配置。
+  //:没有默认 / 卡片没有图标（「其他」有意没有）时不画，但留同样的空位。
+  const modelMenuDefaultLogo = (modelMenu && modelMenu.data)
+    ? iconUrl(client, modelMenu.data.default_card) : "";
   //: 「此刻那一轮还在跑」—— 由最后一条是不是活着的活动块决定（渲染用；`delta` 用的是 ref）。
   //:与 `actRef` 同一个口径：回执不算"最后一条" —— 否则「已打断」那句
   //:   一落在活块后面，底部长出一条假的「正在处理」。
@@ -3442,7 +3748,15 @@ function AppInner({ client }) {
           <button className="round" title={t("展开右边栏")} onClick={toggleRail}><PanelRightOpen size={17} /></button>
         ) : null}
         <button className={"ctx-readout" + (readout.cls ? " " + readout.cls : "")}
-                title={t(readout.title)} onClick={toggleCtx}>{t(readout.text)}</button><span className={connected ? "online" : "offline"}><i />{connected ? (status?.framework_running ? t("就绪") : t("服务已连接")) : (everConnected ? t("服务未连接") : t("连接中…"))}</span>{status?.model && <em>{status.model_api_ready === false ? t("未配置") : status.model}</em>}<button className="round" onClick={openSettings}><SettingsIcon size={17} /></button></div></header>
+                title={t(readout.title)} onClick={toggleCtx}>{t(readout.text)}</button><span className={connected ? "online" : "offline"}><i />{connected ? (status?.framework_running ? t("就绪") : t("服务已连接")) : (everConnected ? t("服务未连接") : t("连接中…"))}</span>{(status?.model || chipModel) && (page === "chat" && !chatGroup ? (
+          // 这一屏的模型 —— 点开是这一段（草稿态 = 下一段）的配置列表。
+          //  要换"全局默认"请去端配置页：这条芯片改的是这一段，
+          //  而默认那条改了要下次启动才换 provider（`_apply_configured_model`）。
+          <button ref={modelChipRef} className={"model-chip" + (modelMenu ? " on" : "")}
+                  title={t("配置模型")} onClick={toggleModelMenu}>
+            <span className="model-chip-name">{chipLabel}</span><ChevronDown size={11} />
+          </button>
+        ) : <em>{chipLabel}</em>)}<button className="round" onClick={openSettings}><SettingsIcon size={17} /></button></div></header>
 
       {/* ── 点顶栏那一行展开的会话构成面板。
           它是 `.main` 的子元素（不是 `header` 的）—— `header` 高 57px 且不定位，
@@ -3475,6 +3789,60 @@ function AppInner({ client }) {
         </section>
       ) : null}
 
+      {/* ── 顶栏那枚模型 chip 点开的下拉。
+          形状与位置照上下文面板（`.main` 的子元素、同一个右上角）——
+          三个顶栏浮窗必须像同一个东西，开着的时候互斥。 */}
+      {modelMenu ? (
+        <section className="ctx-panel model-menu" ref={modelMenuRef}>
+          <div className="ctx-panel-head">
+            <b>{t("配置模型")}</b>
+            <button className="round" onClick={() => setModelMenu(null)}><X size={14} /></button>
+          </div>
+          {modelMenu.loading ? <p className="ctx-menu-note">{t("读取中…")}</p> : null}
+          {modelMenu.err ? <p className="ctx-error">{modelMenu.err}</p> : null}
+          {!modelMenu.loading && !modelMenu.err && modelMenu.data ? (
+            <>
+              {modelMenu.data.source === "frozen" ? (
+                <div className="ctx-menu-note">
+                  {t("此段模型已定：{ctxMenu.model.name}。之后的默认更改不再影响。",
+                     { "ctxMenu.model.name": modelMenu.data.name })}
+                </div>
+              ) : null}
+              <button className={"ctx-item" + (modelMenuCurrent ? "" : " on")}
+                      onClick={() => pickHeaderModel(null)}>
+                <span className="model-item-logo">
+                  {modelMenuDefaultLogo ? <img src={modelMenuDefaultLogo} alt="" /> : null}
+                </span>
+                {t("跟随默认")}
+                {modelMenu.data.default_name
+                  ? <span className="muted">{modelMenu.data.default_name}</span> : null}
+              </button>
+              {/* 只露 6 条（6 × 34px），多的在列表自己里滚 —— 用户口径
+                  「不要长长一条拉满屏」（同右键菜单那一层）。 */}
+              <div className="model-menu-list">
+                {(modelMenu.data.options || []).map((o) => {
+                  const logo = iconUrl(client, o.card);
+                  return (
+                    <button key={o.id}
+                            className={"ctx-item" + (o.id === modelMenuCurrent ? " on" : "")}
+                            onClick={() => pickHeaderModel(o)}>
+                      <span className="model-item-logo">
+                        {logo ? <img src={logo} alt="" /> : null}
+                      </span>
+                      <span className="model-item-name">{o.name}</span>
+                      <span className="muted">{o.model}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {(modelMenu.data.options || []).length ? null : (
+                <div className="ctx-menu-note">{t("还没有任何配置 —— 请前往「端配置」新建一条。")}</div>
+              )}
+            </>
+          ) : null}
+        </section>
+      ) : null}
+
       {/* ── 顶栏那两格点开的浮窗。
           与上下文面板同一个位置（`.main` 的子元素）—— 挂进 `header`
              会被它 57px 高、不定位的排版挤变形（同上面那条）。 */}
@@ -3486,7 +3854,27 @@ function AppInner({ client }) {
         // 草稿态与发送后走同一个节点（不是两份 JSX 分支）——
         //   否则"掉回下面"那条 `transition` 根本不会播
         //   （换父节点 = 组件重挂载，CSS 过渡无从谈起）。
-        <div className={"chat-main" + (empty ? " draft" : "")}>
+        <div className={"chat-main" + (empty ? " draft" : "")
+                        + (dropActive ? " dropping" : "")}
+             onDragOver={(e) => {
+               const types = e.dataTransfer && Array.from(e.dataTransfer.types || []);
+               if (!types || !types.includes("Files")) return;
+               e.preventDefault();
+               if (!dropActive) setDropActive(true);
+             }}
+             onDragLeave={(e) => {
+               if (e.currentTarget.contains(e.relatedTarget)) return;
+               setDropActive(false);
+             }}
+             onDrop={(e) => {
+               const dt = e.dataTransfer;
+               const types = dt && Array.from(dt.types || []);
+               if (!types || !types.includes("Files")) return;
+               e.preventDefault();
+               setDropActive(false);
+               const files = Array.from(dt.files || []);
+               if (files.length) setDroppedFiles({ files, at: Date.now() });
+             }}>
         {empty ? (
           <Welcome running={status?.framework_running} connected={connected} logo={LOGO} shown={shown} />
         ) : (
@@ -3740,7 +4128,7 @@ function AppInner({ client }) {
                     onClick={jumpToBottom}>
               <ScrollDownIcon size={22} />
             </button>
-            <Composer {...{ client, onSend: send, prefill, busy: busy && !liveElsewhere, mode, onMode: changeMode, effort, onEffort: changeEffort, connected, running: status?.framework_running, onStart: start, waiting: !!approval, retry: llmRetry, onCancel: stopTurn, onDismissError: () => setLlmRetry(null), compacting: compactState === "running", compactSince, compactFailed: compactState === "failed", compactNothing: compactState === "nothing", compactDone: compactState === "done", compactNotice: compactState === "notice", compactMessage, onDismissCompact: () => setCompactState(""), mentions: groupMode ? (chatGroup.members || []) : null, hideMode: !!chatGroup, takeover, onTakeover: toggleTakeover, apiReady: status ? status.model_api_ready : undefined, onGoEndpoint: () => nav("endpoint") }} />
+            <Composer {...{ client, droppedFiles, onSend: send, prefill, busy: busy && !liveElsewhere, mode, onMode: changeMode, effort, onEffort: changeEffort, connected, running: status?.framework_running, onStart: start, waiting: !!approval, retry: llmRetry, onCancel: stopTurn, onDismissError: () => setLlmRetry(null), compacting: compactState === "running", compactSince, compactFailed: compactState === "failed", compactNothing: compactState === "nothing", compactDone: compactState === "done", compactNotice: compactState === "notice", compactMessage, onDismissCompact: () => setCompactState(""), mentions: groupMode ? (chatGroup.members || []) : null, hideMode: !!chatGroup, takeover, onTakeover: toggleTakeover, apiReady: status ? status.model_api_ready : undefined, onGoEndpoint: () => nav("endpoint") }} />
             {empty ? (
               <>
                 <WorkdirPick client={client} value={wsPath} onPick={setWsPath}
@@ -3865,6 +4253,7 @@ function AppInner({ client }) {
       />
     )}
     {takeoverNotice && <TakeoverNotice audioUrl={client.asset("/static/audio/safety-mode.mp3")}
+                                       client={client}
                                        onConfirm={confirmTakeover}
                                        onCancel={() => setTakeoverNotice(false)}
                                        onAcknowledge={acknowledgeTakeover}

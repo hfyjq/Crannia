@@ -108,7 +108,8 @@ def run_once(backend: Backend, text: str,
         # 在审批到达的那一刻就收尾，而不是等 TURN_TIMEOUT。
         try:
             answered["reply"] = backend.post_json(
-                "/api/chat", {"text": text}, timeout=TURN_TIMEOUT)
+                "/api/chat", {"text": text, "surface": "tui"},
+                timeout=TURN_TIMEOUT)
         except Exception as exc:                             # noqa: BLE001
             answered["error"] = exc
         finally:

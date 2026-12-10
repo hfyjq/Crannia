@@ -125,16 +125,17 @@ def test_no_bare_resource_paths_in_the_frontend():
           not bad, "\n      ".join(bad))
 
 
-def test_the_data_file_is_loaded_relatively():
+def test_the_splash_art_is_loaded_relatively():
     print("\n-- 2. 启动小窗的素材是**相对**引的 --")
     p = _ROOT / "apps" / "desktop" / "splash.html"
     src = p.read_text(encoding="utf-8")
-    check("★ `<script src=\"splash-data.js\">`（不是 `/…`）",
-          re.search(r'<script\s+src="splash-data\.js"', src) is not None,
-          "裸斜杠的话，file:// 下同样会 404")
-    check("★ 而且**是经典脚本**，不是 `type=\"module\"`",
-          not re.search(r'<script[^>]*\bsrc="splash-data\.js"[^>]*type=', src),
-          "—— 虽然实测 Electron 里 module 也能读（实测过），但经典脚本少一层依赖")
+    check("★ `splash-tree.png` 与页面同目录、相对引用",
+          re.search(r'<img[^>]*\bsrc="splash-tree\.png"', src) is not None
+          and 'src="/' not in src,
+          "裸斜杠的话，file:// / crannia-app:// 下都会落空")
+    check("★ 素材真的在", (p.parent / "splash-tree.png").is_file(), "")
+    check("★ 掠影也用同一张图当遮罩",
+          'mask-image: url("splash-tree.png")' in src, "")
 
 
 def test_the_guard_can_go_red_and_does_not_overreach():

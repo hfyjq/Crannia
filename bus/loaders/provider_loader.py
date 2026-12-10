@@ -6,6 +6,7 @@ import importlib
 from pathlib import Path
 
 import yaml
+from core import yaml_loader as _yaml
 
 from bus.registry import register_provider
 from core import window_estimate
@@ -123,7 +124,7 @@ def build_provider(provider_dir: Path, config: dict):
         raise FileNotFoundError(f"Provider manifest not found: {manifest_path}")
 
     with open(manifest_path, "r", encoding="utf-8") as f:
-        manifest = yaml.safe_load(f)
+        manifest = _yaml.load(f)
 
     if manifest.get("kind") != "provider":
         raise ValueError(

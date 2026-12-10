@@ -659,7 +659,7 @@
   white-space:pre-wrap;word-break:break-word;color:var(--c-app-fg-02);font-size:12.5px;
   line-height:1.7;font-family:inherit}
 .attach-panel-meta{margin:12px 18px 0;color:var(--c-app-fg-21);font-size:11px}
-.composer.dropping{outline:2px dashed var(--c-accent-line-04);outline-offset:2px}
+.chat-main.dropping{outline:2px dashed var(--c-accent-line-04);outline-offset:-6px}
 
 /* ── 明确回复上的动作条（只在"对用户的回复"上，不在活动块里）── */
 .msg-actions{display:flex;gap:10px;margin:2px 0 0 40px}
@@ -1187,6 +1187,29 @@
 /* 模型那一层的配置列表：只露 6 条，多的在这里面滚 ——
    用户口径是「不要长长一个」。6 × 34px（`.ctx-item` 实测行高）。 */
 .ctx-model-list{max-height:204px;overflow-y:auto;overscroll-behavior:contain}
+/* 顶栏那枚模型 chip —— 与旁边那些只读 `<em>` 同一个形状，
+   只多一颗 chevron（“这里能点”的提示）。 */
+.model-chip{display:flex;align-items:center;gap:4px;max-width:190px;border:0;
+  padding:5px 9px;border-radius:13px;background:var(--c-app-bg-21);color:var(--muted);
+  font-size:10px;cursor:pointer}
+.model-chip:hover{background:var(--c-app-bg-27)}
+.model-chip.on{box-shadow:0 0 0 1px var(--c-accent-line-04) inset}
+.model-chip-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 下拉本体：形状照 `.ctx-panel`，宽度跟着最长的那一条走 ——
+   `max-content` 收窄，`max-width` 兜住长配置名（名字那一格自己省略）。 */
+.model-menu{width:max-content;min-width:196px;max-width:min(320px,80vw);padding:12px 10px 9px}
+/* 只露 6 条（6 × 34px），多的在列表自己里滚。 */
+.model-menu-list{max-height:204px;overflow-y:auto;overscroll-behavior:contain}
+/* 行内三段：logo / 条目名 / 模型名。模型名只隔一个缩进，不推到右边缘
+   （`margin-left:auto` 是"两列对齐"的排法，这里要读成一句话）。 */
+.model-menu .ctx-item .muted{margin-left:6px}
+.model-item-logo{display:inline-flex;align-items:center;justify-content:center;
+  flex:0 0 16px;width:16px;height:16px}
+.model-item-logo img{width:16px;height:16px;object-fit:contain;display:block}
+/* 那条固定宽度的长说明不参与"最宽那一行"的竞标：
+   否则冻结提示会把面板一路撑到上限，条目再短也一样宽。 */
+.model-menu .ctx-menu-note{width:min(250px,72vw)}
+.model-item-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 右键菜单里的输入行（「重命名这段对话」）—— 菜单本体 `position:fixed`，
    不该被窗口边缘夹掉的那套逻辑管；宽度铺满、点它不关菜单（容器已 stopPropagation）。 */
 .ctx-input{width:100%;margin:1px 0 4px;padding:6px 8px;border:1px solid var(--c-app-line-09);
@@ -1336,6 +1359,15 @@
   45%{color:var(--c-danger-fg-11);text-shadow:0 0 16px var(--c-danger-fg-12),0 0 3px var(--c-danger-fg-13)}
 }
 .safety-body{margin:0 0 22px;font-size:13px;line-height:1.95;color:var(--c-app-fg-11)}
+/* 本机接管能力：一行一面，缺件把"怎么补"写在下面。 */
+.safety-caps{margin:0 0 18px;padding:10px 12px;border:1px solid var(--c-app-line-01);border-radius:10px;background:var(--c-app-bg-57);font-size:12px;line-height:1.7;max-height:168px;overflow:auto}
+.safety-caps h4{margin:0 0 6px;font-size:12px;font-weight:600;letter-spacing:.08em;color:var(--c-app-fg-01)}
+.safety-caps ul{margin:0;padding:0;list-style:none}
+.safety-caps li{margin:2px 0;color:var(--c-app-fg-11)}
+.safety-caps li.no{color:var(--c-danger-fg-18)}
+.safety-caps .fix{display:block;margin-left:12px;color:var(--c-app-fg-21);word-break:break-all}
+.safety-caps .note{display:block;margin-left:12px;color:var(--c-app-fg-21)}
+.safety-caps-err{margin:-8px 0 16px;font-size:11px;color:var(--c-app-fg-21)}
 .safety-link{display:inline;padding:0;border:0;border-bottom:1px dashed var(--c-warn-line-04);background:transparent;color:var(--c-misc-fg-01);font:inherit;cursor:pointer}
 .safety-actions{display:flex;align-items:center;gap:10px}
 .safety-go{min-width:84px;height:34px;border:0;border-radius:8px;background:var(--c-danger-bg-02);color:var(--c-app-fg-41);

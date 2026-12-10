@@ -780,6 +780,39 @@ def test_the_scheduler_picks_up_the_default_entry():
     _fresh()
 
 
+def test_the_scheduler_honours_the_new_segment_model_pick():
+    """草稿屏选的模型：调度器在解析这一轮 provider 时就用它。
+
+    解析发生在 `pre_process` 之前 —— 那时新段还没铸出来，
+      `_resolve_turn_model` 只能问到"上一段冻的哪条"。
+      不在这一格补，第一句会用上一段的模型，而界面已经写着新选的那条。
+    """
+    MC = _fresh()
+    a = _mk(MC, name="默认那条", model="deepseek-v4-flash")["id"]
+    b = _mk(MC, card="glm", name="glm", model="glm-4-flash")["id"]
+    MC.set_default(a)
+
+    from core.pipeline.scheduler import PipelineScheduler
+
+    s = PipelineScheduler.__new__(PipelineScheduler)
+
+    class _E:
+        def __init__(self, segment):
+            self.extras = {"segment": segment} if segment is not None else {}
+
+    got = s._segment_model_pick(_E({"new": True, "model": b}))
+    check("★★ `new` + `model` -> 这一轮就用它（不是默认那条）",
+          isinstance(got, tuple) and got[0] == b
+          and getattr(got[1], "_model", "") == "glm-4-flash", repr(got))
+    check("★ 只开新段、没带模型 -> None（保持原样）",
+          s._segment_model_pick(_E({"new": True})) is None)
+    check("★★ 不是新段 -> 不认（换模型走 `/api/session-model`）",
+          s._segment_model_pick(_E({"thread": "session_x", "model": b})) is None)
+    check("★ 不存在的配置 -> None（fail-open，不把跑不起来的塞进这一轮）",
+          s._segment_model_pick(_E({"new": True, "model": "mNOPE"})) is None)
+    _fresh()
+
+
 def test_status_reads_the_provider_the_scheduler_swapped_in():
     """`/api/status` 的模型名读调度器那一个 —— 不是启动时按 config.yaml 造的老实例。
 
@@ -1166,6 +1199,7 @@ def main() -> int:
                        test_the_seed_is_one_shot,
                        test_the_entry_becomes_a_live_provider,
                        test_the_scheduler_picks_up_the_default_entry,
+                       test_the_scheduler_honours_the_new_segment_model_pick,
                        test_status_reads_the_provider_the_scheduler_swapped_in,
                        test_status_prefers_the_default_entry_over_the_running_instance,
                        test_the_preflight_only_walks_and_leaves_no_footprints,

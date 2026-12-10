@@ -23,6 +23,7 @@
 | 4 | 打安装包（`npm run package`） | —— |
 | 4b | TUI 独立包（`make_tui_package.py`） | 运行时 + 代码树 + 启动器；`--skip-tui` 可跳过 |
 | 5 | 验产物（`make_release.py --check-only`） | 解释器 / 依赖清单 / runtime.json / app 里的四件 |
+| 5c | 壳文件都在 asar 里（`test_desktop_package.py`） | 加了文件、忘加白名单 -> 双击弹 `Cannot find module` |
 | 6 | 真装一次 + 真启动一次 —— 人做 | 机械判不了"双击之后能不能用" |
 | 7 | 打印这一版的 `sha256` + 下一步（传 manifest） | —— |
 
@@ -254,6 +255,12 @@ def main(argv=None) -> int:
     #: 这一步用 `app.asar.unpacked` 里那一份 node-pty 真起一次（含 conpty.dll）。
     steps.append(("5b. 打包后的终端冒烟",
                   [py, "scripts/check_terminal_package.py"]))
+    #: 壳在 asar 里要打开的每个文件都必须真在包里 —— "加了文件、忘加白名单"
+    #:   打出来的 exe 双击就弹 `Cannot find module`，而它开发时永远发现不了
+    #:   （`electron .` 读的是源码目录）。1.2.3 真机现场就是这么炸的。
+    #:   读者住在 `tests/test_desktop_package.py`，这里只是把它放进门禁。
+    steps.append(("5c. 壳文件都在 asar 里",
+                  [py, "tests/test_desktop_package.py"]))
 
     for name, cmd in steps:
         ok, why = _run(name, cmd, cwd=work_root)

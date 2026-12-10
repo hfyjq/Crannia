@@ -13,9 +13,24 @@ import React, { useEffect, useRef, useState } from "react";
 // 《接管模式说明》不存在，按占位渲染、不装成链接
 //   （不许"点了没反应"）。
 import { t } from "./i18n.js";
-export function TakeoverNotice({ audioUrl, onConfirm, onCancel, onAcknowledge, onOpenDoc }) {
+export function TakeoverNotice({ audioUrl, client, onConfirm, onCancel, onAcknowledge, onOpenDoc }) {
   const [left, setLeft] = useState(3);
+  const [caps, setCaps] = useState(null);
+  const [capsErr, setCapsErr] = useState("");
   const audioRef = useRef(null);
+
+  //: 本机能力（按需拉一次）。`report()` 会连 X server / 问 D-Bus，
+  //: 所以不塞进每 5 秒轮询的 `/api/status`，只在打开这张卡片时问一次。
+  useEffect(() => {
+    if (!client || typeof client.call !== "function") return undefined;
+    let alive = true;
+    Promise.resolve(client.call("/api/computer-use/capabilities"))
+      .then((r) => { if (alive) setCaps(r); })
+      .catch((e) => {
+        if (alive) setCapsErr(e && e.message ? e.message : String(e));
+      });
+    return () => { alive = false; };
+  }, [client]);
 
   // 与 `SafetyNotice` 同一条：音频在挂载那一刻播（弹窗是点出来的 = 有用户手势）。
   useEffect(() => {
@@ -56,6 +71,30 @@ export function TakeoverNotice({ audioUrl, onConfirm, onCancel, onAcknowledge, o
           <button type="button" className="safety-link"
                   onClick={() => onOpenDoc && onOpenDoc("takeover")}>{t("《接管模式说明》")}</button>。
         </p>
+        {capsErr ? (
+          <p className="safety-caps-err">
+            {t("读不到本机能力：{why}", { "why": capsErr })}
+          </p>
+        ) : (caps && Array.isArray(caps.items) && caps.items.length > 0) ? (
+          <div className="safety-caps">
+            <h4>{t("本机接管能力")}</h4>
+            <ul>
+              {caps.items.map((it, i) => {
+                const name = String((it && it.name) || "");
+                const fix = String((it && it.how_to_fix) || "");
+                const note = String((it && it.note) || "");
+                const granted = Boolean(it && it.granted);
+                return (
+                  <li key={i} className={granted ? "ok" : "no"}>
+                    {t(name)}{" — "}{granted ? t("可用") : t("不可用")}
+                    {fix && !granted ? <span className="fix">{t(fix)}</span> : null}
+                    {note ? <span className="note">{t(note)}</span> : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ) : null}
         <div className="safety-actions">
           <button className="safety-go" disabled={left > 0} onClick={() => onConfirm()}>
             {left > 0 ? t("启用（{left} 秒）", { "left": left }) : t("启用")}

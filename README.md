@@ -11,6 +11,9 @@
     <img alt="Python" src="https://img.shields.io/badge/python-3.11%2B-blue">
     <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-f97316">
   </p>
+  <p>
+    <a href="https://origintech.live/products/crannia" target="_blank"><img src="https://origintech.live/badge.svg" alt="Crannia — featured on Origin Tech" width="200" height="44"></a>
+  </p>
 </div>
 
 Crannia is an open-source general-purpose agent. It helps you get things done, or
@@ -74,7 +77,7 @@ The AppImage needs FUSE 2 (`libfuse2t64` on Ubuntu 24.04 and newer). Without it,
 run the same file with `--appimage-extract-and-run`.
 
 > The Linux build covers the desktop GUI, the terminal UI and the agent core.
-> Desktop takeover (computer use) is currently Windows-only.
+> Desktop takeover (computer use) is still under testing and not fully supported yet.
 >
 > **Support scope**: note that the Linux build has only been verified on
 > **Ubuntu 24.04 (x64, whose system Python is 3.12)** and may not work on other

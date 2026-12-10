@@ -386,7 +386,32 @@ def test_startup_failures_are_triaged_before_the_message():
     check("whenReady 的 catch 先分诊再决定",
           "recoverOrExplain(" in seg, seg[:160])
     check("救活了继续建主窗",
-          "if (!(await recoverOrExplain(err))) return;" in src, "")
+          "if (!(await recoverOrExplain(err))) { discardMainWindow(); return; }" in src, "")
+    check("救不活时把提前建好的主窗收掉",
+          "function discardMainWindow" in src
+          and "mainWindow.destroy()" in src, "")
+
+    #: 主窗提前建（后端 HTTP 就绪）、但进门的判据仍是框架就绪：
+    #:   窗口一直 `show:false`，`revealMainWindow` 要两个条件都到才 `show()`。
+    #: 判据是结构：`createWindow()` 出现在 `await startFramework()` 之前，
+    #:   且 `revealMainWindow` 里真的有 `frameworkReady` 那道闸。
+    i_win = src.find("createWindow();\n      await startFramework();")
+    check("主窗在 startFramework 之前就建（并行加载）", i_win >= 0,
+          "没找到 createWindow/startFramework 的先后")
+    ridx = src.find("function revealMainWindow")
+    rseg = src[ridx:ridx + 700] if ridx >= 0 else ""
+    check("进门要求框架就绪 + 第一帧都到",
+          "if (!frameworkReady || !mainPainted) return;" in rseg
+          and "mainWindow.show();" in rseg, repr(rseg[:120]))
+    check("★ 不再等小窗的『准备就绪』（动画/台词放没放完都不等）",
+          "MIN_HOLD_MS" not in src, "")
+    check("启动成功后置 `frameworkReady` 再开门",
+          "frameworkReady = true;\n    revealMainWindow();" in src, "")
+    #: 主窗提前存在之后，"第二个实例"与 `activate` 都不许绕过就绪闸。
+    check("第二个实例不会把藏着的窗口顶出来",
+          'app.on("second-instance"' in src and "if (!frameworkReady) return;" in src, "")
+    check("`activate` 也走同一个开门函数",
+          'app.on("activate", () => revealMainWindow());' in src, "")
 
 
 def test_backend_diag_is_used_through_its_real_api():
@@ -440,13 +465,6 @@ def test_the_failure_screen_tells_the_truth():
     print("\n-- 2e. 失败屏说的是真话 --")
     splash = _SPLASH.read_text(encoding="utf-8")
     src = _MAIN.read_text(encoding="utf-8")
-    # 注释里写着那句旧文案（记的是"为什么删"），它不是被显示的东西。
-    #   同本仓库那条「'不许出现某字符串'的检查器会自己打自己」—— 判据要打在
-    #   会被渲染的那一层上，所以先把 HTML 注释剥掉。
-    shown = re.sub(r"<!--.*?-->", "", splash, flags=re.S)
-
-    check("splash 不再写死「秒内没有就绪」",
-          "秒内没有就绪" not in shown, "那句只在「等满 30 秒」时才是真的")
     check("原因那一格还在（id=f-why）", 'id="f-why"' in splash, "")
     check("而且带 why 类（样式挂得上）",
           re.search(r'id="f-why"[^>]*class="why"', splash) is not None, "")

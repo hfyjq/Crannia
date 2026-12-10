@@ -648,7 +648,7 @@ class CranniaApp(App):
         if prompt is None:
             return
         self._approval_dismiss()
-        payload = {"request_id": prompt.request_id}
+        payload = {"request_id": prompt.request_id, "surface": "tui"}
         if text:
             payload["text"] = text
         else:
@@ -1459,7 +1459,9 @@ class CranniaApp(App):
             self._post(text, False)
 
     def _post(self, text: str, new: bool, images: list[str] | None = None) -> None:
-        payload = {"text": text}
+        #: `surface`：这一轮是终端界面发起的 —— 桌面壳据此不弹完成通知
+        #:   （用户正看着这个终端）。
+        payload = {"text": text, "surface": "tui"}
         if new:
             payload["new"] = True
         if images:

@@ -78,7 +78,7 @@ class _Handler(BaseHTTPRequestHandler):
         if data.get("id") != "m22222222":
             return self._send(400, {"ok": False, "error": "没有这条配置"})
         self._send(200, {"ok": True, "default": "m22222222",
-                         "message": "已设为默认：「备用」。新对话生效；当前这个需重启。"})
+                         "message": "已设为默认：「备用」。新对话生效"})
 
     def log_message(self, *args):
         pass

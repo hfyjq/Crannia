@@ -73,15 +73,16 @@ LEDGER: dict[str, tuple[bool, str]] = {
                          "★★ 它是兜底闸今天**唯一**会对它生效的工具（爆炸半径 = 1）。"),
     # office_parser
     "create_document": (False, "**账本**：它自己**不**删东西（`target.unlink()` 那一跳来自 "
-                               "`export_document`，它内部就调那个）。按判定规则：覆盖的是"
+                               "`convert_document(op=export)`，它内部就调那个）。按判定规则：覆盖的是"
                                "**调用者点名要写的产出路径** -> 损失是本意，不是附带。"),
-    "export_document": (False, "**账本**：`target.unlink()` + `candidate.rename(target)` —— "
-                               "删的是**同名的上一版产物**（agent 自己刚建的工作文件正被改名成"
-                               "成品名），两个端点都过 `validate_path(..., \"write\")`。"
-                               "按判定规则：目标路径是**调用者点名的** -> 损失是本意。"),
-    "manage_worksheet": (False, "**账本**：`op=rename` 走 `shutil.move(tmp, path)`"
-                                "**原地重建覆盖** —— 与 `export_document` 同一族；"
-                                "`op=copy` 只新增一张表。按判定规则：同 `export_document`。"),
+    "convert_document": (False, "**账本**：`target.unlink()` + `candidate.rename(target)` —— "
+                                "删的是**同名的上一版产物**（agent 自己刚建的工作文件正被改名成"
+                                "成品名），两个端点都过 `validate_path(..., \"write\")`。"
+                                "按判定规则：目标路径是**调用者点名的** -> 损失是本意。"),
+    "excel_structure": (False, "**账本**：`op=rename` 走 `shutil.move(tmp, path)`"
+                               "**原地重建覆盖** —— 与 `convert_document(op=export)` 同一族；"
+                               "`op=duplicate` 只新增一张表；merge / copy / insert "
+                               "只改本文件内的结构。按判定规则：同 `convert_document(op=export)`。"),
     "extract_archive": (False, "**误报**：`shutil.rmtree` 删的是它**自己刚解出来的**临时目录"
                                "（`except` 清理，`handler.py:613`）—— 不是用户的文件，"
                                "也不是「没要求的损失」（那次解压就是调用者的要求）。"),

@@ -3,6 +3,7 @@ import { ChevronRight, Plug, Plus, Wrench, X } from "lucide-react";
 import { jsonRequest } from "./api.js";
 import { McpPanel } from "./McpPanel.jsx";
 import { useModalClose } from "./use-modal-close.js";
+import { loadLastDir, saveLastDir } from "./last-dir.js";
 import {
   BLOCKED_MARK, blockedText, groupSkills, isBlocked, sourceBadge, uninstallMessage,
   uninstallMode, visibleSkills,
@@ -168,15 +169,17 @@ export function Skills({ skills, connected, client, notify, onRefresh }) {
    *  浏览器里没有选择器，明说"只有桌面端支持"，不做假的输入框。 */
   async function pickAndInstall() {
     const pick = typeof window !== "undefined" && window.crannia
-      && window.crannia.pickSkillDir;
+      && window.crannia.pickFolder;
     if (!pick) return notify(t("只有桌面端支持选择目录"));
     let dir = "";
     try {
-      dir = await pick();
+      dir = await pick({ title: t("选择技能目录"),
+                         defaultPath: loadLastDir() });
     } catch (e) {
       return notify((e && e.message) || t("选择目录失败"));
     }
     if (!dir) return;                       // 用户取消 —— 什么都不说
+    saveLastDir(dir);
     setBusy("__install__");
     try {
       const r = await client.call("/api/skills/install",

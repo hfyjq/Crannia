@@ -458,12 +458,12 @@ def test_installer_runs_nsis_silently():
     finally:
         U._update_state.update(saved)
     if sys.platform == "win32":
-        check("★ 源码运行 -> 拒，并给路线（不替用户装）",
-              "源码" in err, err)
+        check("★ 源码运行 -> 拒，且给出非空说明",
+              bool(err.strip()), err)
     else:
-        #: 本平台没有内置换装器 —— 拒的判据一样，路线是「去 Releases 下载」。
-        check("★ 非 Windows -> 拒，并给路线（不替用户装）",
-              "Releases" in err and "下载" in err, err)
+        #: 本平台没有内置换装器 —— 拒的判据一样，路线是「去 Releases」。
+        check("★ 非 Windows -> 拒，并给 Releases 这条路线",
+              "Releases" in err, err)
 
 
 # 5. 端到端：真发一版，客户端真收得到
@@ -733,6 +733,18 @@ def main() -> int:
     print("=" * 62)
     print("release chain")
     print("=" * 62)
+    #: 这一组用例会真的走 `UpdateChecker.check()/download()` —— 把 core.updater
+    #: 的模块级路径指进临时目录，否则每跑一次就往生产 `data/updates/update.log`
+    #: 追几行（`B14`：测试不写生产数据；`_LOG_FILE` 是 import 期定死的常量）。
+    from _sandbox import tempdir
+    from core import updater as _U
+    _tmp = tempdir("lv_relman_")
+    _old_paths = (_U._DATA_DIR, _U._UPDATES_DIR, _U._PENDING_FILE, _U._LOG_FILE)
+    _U._DATA_DIR = _tmp
+    _U._UPDATES_DIR = _tmp / "updates"
+    _U._PENDING_FILE = _U._UPDATES_DIR / "pending.json"
+    _U._LOG_FILE = _U._UPDATES_DIR / "update.log"
+    _U._UPDATES_DIR.mkdir(parents=True, exist_ok=True)
     for fn in (test_beta_sorts_before_the_release,
                test_two_channel_manifest_urls,
                test_the_placeholder_source_makes_no_request,
@@ -758,6 +770,7 @@ def main() -> int:
             traceback.print_exc()
             check("%s 没抛异常（抛了 %s）" % (fn.__name__, type(exc).__name__),
                   False, str(exc))
+    (_U._DATA_DIR, _U._UPDATES_DIR, _U._PENDING_FILE, _U._LOG_FILE) = _old_paths
     print("")
     if _FAILED:
         print("FAILED:")

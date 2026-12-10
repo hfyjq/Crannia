@@ -2313,3 +2313,155 @@ def set_excel_outline(
                                "下方" if summary_below else "上方"))}
     except Exception as e:
         return {"success": False, "error": f"分级显示失败: {type(e).__name__}: {e}"}
+
+
+# ------------------------------------------------------------------
+# 按 op 派发的两件（格式 / 结构）
+# ------------------------------------------------------------------
+# 合并工具只改变模型的入口，不改变底层实现：每个 op 的参数与原来
+# 那几件工具逐字一致，缺参数时带 op 名报错，不静默挑一个默认动作。
+
+def excel_format(
+    op: str = "",
+    file_path: str = "",
+    sheet_name: str = "",
+    start_cell: str = "",
+    end_cell: str = "",
+    bold: bool = False,
+    italic: bool = False,
+    underline: bool = False,
+    font_size: Optional[int] = None,
+    font_color: Optional[str] = None,
+    bg_color: Optional[str] = None,
+    border_style: Optional[str] = None,
+    border_color: Optional[str] = None,
+    number_format: Optional[str] = None,
+    alignment: Optional[str] = None,
+    wrap_text: bool = False,
+    merge_cells: bool = False,
+    conditional_format: Optional[Dict[str, Any]] = None,
+    column_width: Optional[float] = None,
+    row_height: Optional[float] = None,
+    auto_width: bool = False,
+    cell_range: str = "",
+    rule_type: str = "cellIs",
+    operator: str = "greaterThan",
+    formula: Optional[List[str]] = None,
+    fill_color: str = "FFC7CE",
+    validation_type: str = "list",
+    formula1: str = "",
+    formula2: str = "",
+    allow_blank: bool = True,
+    error_message: str = "",
+    orientation: str = "",
+    paper_size: str = "",
+    print_title_rows: str = "",
+    print_title_cols: str = "",
+    header_left: str = "",
+    header_center: str = "",
+    header_right: str = "",
+    footer_left: str = "",
+    footer_center: str = "",
+    footer_right: str = "",
+    print_area: str = "",
+    fit_to_width: int = 0,
+    rows: Optional[List[Dict[str, Any]]] = None,
+    cols: Optional[List[Dict[str, Any]]] = None,
+    summary_below: bool = True,
+    summary_right: bool = False,
+) -> dict:
+    """按 `op` 派发 Excel 格式类动作。
+
+    op = format / conditional / validation / print / outline；
+    各 op 的参数与原来那几件工具逐字一致。
+    """
+    o = str(op or "").strip().lower()
+    if not file_path or not sheet_name:
+        return {"success": False,
+                "error": "op=%s 需要 file_path / sheet_name。" % (o or "?")}
+    if o == "format":
+        if not start_cell:
+            return {"success": False, "error": "op=format 需要 start_cell。"}
+        return format_excel_range(
+            file_path, sheet_name, start_cell,
+            end_cell or None, bold, italic, underline, font_size,
+            font_color or None, bg_color, border_style, border_color,
+            number_format, alignment, wrap_text, merge_cells,
+            conditional_format, column_width, row_height, auto_width)
+    if o == "conditional":
+        if not cell_range:
+            return {"success": False, "error": "op=conditional 需要 cell_range。"}
+        return set_excel_conditional_format(
+            file_path, sheet_name, cell_range, rule_type, operator,
+            formula, fill_color, font_color or "")
+    if o == "validation":
+        if not cell_range or not formula1:
+            return {"success": False,
+                    "error": "op=validation 需要 cell_range / formula1。"}
+        return add_excel_data_validation(
+            file_path, sheet_name, cell_range, validation_type,
+            formula1, formula2, allow_blank, error_message)
+    if o == "print":
+        return set_excel_print_setup(
+            file_path, sheet_name, orientation, paper_size,
+            print_title_rows, print_title_cols, header_left, header_center,
+            header_right, footer_left, footer_center, footer_right,
+            print_area, fit_to_width)
+    if o == "outline":
+        return set_excel_outline(file_path, sheet_name, rows, cols,
+                                 summary_below, summary_right)
+    return {"success": False,
+            "error": "op 不认识: %r。可选: format / conditional / validation / "
+                     "print / outline" % op}
+
+
+def excel_structure(
+    op: str = "",
+    file_path: str = "",
+    sheet_name: str = "",
+    start_cell: str = "",
+    end_cell: str = "",
+    merge: bool = True,
+    source_start: str = "",
+    source_end: str = "",
+    target_start: str = "",
+    target_sheet: Optional[str] = None,
+    axis: str = "row",
+    index: Optional[int] = None,
+    count: int = 1,
+    new_name: str = "",
+) -> dict:
+    """按 `op` 派发 Excel 结构类动作（不动单元格内容）。
+
+    op = merge / copy / insert / duplicate / rename；
+    各 op 的参数与原来那几件工具逐字一致。
+    """
+    o = str(op or "").strip().lower()
+    if not file_path or not sheet_name:
+        return {"success": False,
+                "error": "op=%s 需要 file_path / sheet_name。" % (o or "?")}
+    if o == "merge":
+        if not start_cell or not end_cell:
+            return {"success": False, "error": "op=merge 需要 start_cell / end_cell。"}
+        return merge_excel_cells(file_path, sheet_name, start_cell, end_cell, merge)
+    if o == "copy":
+        if not source_start or not source_end or not target_start:
+            return {"success": False,
+                    "error": "op=copy 需要 source_start / source_end / target_start。"}
+        return copy_excel_range(file_path, sheet_name, source_start,
+                                source_end, target_start, target_sheet)
+    if o == "insert":
+        if index is None:
+            return {"success": False, "error": "op=insert 需要 index。"}
+        return insert_excel_cells(file_path, sheet_name, axis, index, count)
+    if o == "duplicate":
+        if not new_name:
+            return {"success": False, "error": "op=duplicate 需要 new_name。"}
+        return manage_worksheet(file_path, "copy", sheet_name, new_name)
+    if o == "rename":
+        if not new_name:
+            return {"success": False, "error": "op=rename 需要 new_name。"}
+        return manage_worksheet(file_path, "rename", sheet_name, new_name)
+    return {"success": False,
+            "error": "op 不认识: %r。可选: merge / copy / insert / duplicate / "
+                     "rename" % op}

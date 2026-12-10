@@ -104,7 +104,7 @@ tools:
       往返，写一次摘要会因此膨胀到 ~40 次调用 / 23 万 tokens。
       add_block 只用于图片这类结构化块（它有 20 块上限）。
 
-      PPT：建会话后用 add_slide 逐步构建，export_document 渲染。
+      PPT：建会话后用 add_slide 逐步构建，convert_document(op="export") 渲染。
       Excel：直接用 write_excel_data（无需 session）。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
@@ -132,7 +132,7 @@ tools:
             ⚠️ 图片仍不在里面 —— 走 `add_block(block_type="image", image_path=...)`。
         output_name:
           type: string
-          description: "给了它就在同一次调用里导出成最终文件名（省掉 export_document）"
+          description: "给了它就在同一次调用里导出成最终文件名（省掉 convert_document 的 export 那一趟）"
         source_file:
           type: string
           description: >
@@ -224,30 +224,83 @@ tools:
           description: "Row data (for table slide)"
       required: ["session_id", "slide_type"]
 
-  - name: export_document
+  - name: convert_pdf
     permission: write
     destructive: false
     description: >
-      Word: 重命名工作文件为最终文件名（add_block 已实时写盘，无需渲染）。
-      ★ 目标文件**已存在**时必须先读过它（`get_document_text`）—— 这一步是**整本覆盖**，盖掉一份你没读过的文件会被拒。
-      PPT/PPT_SVG: 从累积的幻灯片渲染为 .pptx 文件并保存到磁盘。
-      ★ **生成完还能继续改**：背景 / 裁剪 / 音频 / 母版样式 / 隐藏母版图形交给**幻灯片美化**那几件（`set_ppt_background`（含 `kind=graphics` 的母版图形开关）· `crop_ppt_picture` · `add_ppt_audio` · `set_ppt_master_text_style`）—— 那些是 SVG 表达不了的东西。
-      【中文】把会话里的内容**渲染成最终文件**（Word 是重命名，PPT 是从累积的幻灯片导出 .pptx）。
+      PDF 与 Office 互转，按 op 选择：to_pdf（把 docx / xlsx / pptx 转成 PDF，
+      走 LibreOffice 无头模式）、from_pdf（把 PDF 转成 Word 或 Excel，
+      target_format=word / excel）。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
       properties:
+        op:
+          type: string
+          enum: [to_pdf, from_pdf]
+        filename:
+          type: string
+          description: "要转换的文件名，如 report.docx 或 document.pdf"
+        target_format:
+          type: string
+          enum: [word, excel]
+          default: word
+          description: "op=from_pdf：转成 Word 还是 Excel"
+      required: ["op", "filename"]
+
+
+  - name: convert_document
+    permission: write
+    destructive: false
+    description: >
+      导出与表格整理，按 op 选择：export（把会话里的内容落成最终文件：Word 是
+      重命名为最终文件名，PPT 是从累积的幻灯片渲染成 .pptx）、
+      to_csv（把一张工作表导成 CSV，默认带 BOM，Excel 打开中文不乱码）、
+      merge（把多个工作簿并成一个：mode=sheets 每本搬成一张表，
+      mode=append_rows 把第一张表叠行）。
+      ★ 目标文件已存在时必须先用读侧工具读过它（盖掉一份没读过的文件会被拒）。
+    inputSchema:
+      $schema: "https://json-schema.org/draft/2020-12/schema"
+      type: object
+      properties:
+        op:
+          type: string
+          enum: [export, to_csv, merge]
         session_id:
           type: string
-          description: "Word: 文件路径。PPT: create_document() 返回的 session_id"
+          description: "op=export：Word 是工作文件路径；PPT 是 create_document() 返回的 session_id"
         output_name:
           type: string
-          description: "输出文件名 (e.g. 'report.docx', 'slides.pptx')"
-      required: ["session_id"]
+          description: "输出文件名，如 report.docx / slides.pptx / data.csv / merged.xlsx"
+        file_path:
+          type: string
+          description: "op=to_csv 的 .xlsx 路径"
+        sheet_name:
+          type: string
+          description: "op=to_csv：哪张表（省略 = 第一张）"
+        delimiter:
+          type: string
+          default: ","
+          description: "op=to_csv 的分隔符（一个字符）"
+        encoding:
+          type: string
+          default: utf-8-sig
+        file_paths:
+          type: array
+          items:
+            type: string
+          description: "op=merge 要合并的文件列表"
+        mode:
+          type: string
+          enum: [sheets, append_rows]
+          default: sheets
+          description: "op=merge：每本搬成一张表 / 叠行"
+        has_header:
+          type: boolean
+          default: true
+          description: "op=merge 且 mode=append_rows：第一行是表头"
+      required: ["op"]
 
-  # ==================================================================
-  # v0.5.0: Full Excel manipulation suite (ported from excel-mcp-server)
-  # ==================================================================
 
   - name: read_excel_data
     permission: read
@@ -385,17 +438,23 @@ tools:
           description: "Excel 公式，如 '=SUM(A1:A10)'"
       required: ["file_path", "sheet_name", "cell", "formula"]
 
-  - name: format_excel_range
+  - name: excel_format
     permission: write
     destructive: false
     description: >
-      对单元格区域应用格式：字体（加粗/斜体/下划线/大小/颜色）、
-      背景色、边框（样式/颜色）、数字格式、对齐方式、自动换行、
-      合并单元格、条件格式（色阶/数据条/图标集/公式规则）。
+      设置 Excel 的展示格式与规则，按 op 选择：format（字体加粗/斜体/下划线/字号/颜色、
+      背景色、边框、数字格式、对齐居中、自动换行、合并单元格、行高列宽、自动列宽）、
+      conditional（条件格式：大于/小于某个数就标红标绿、色阶、数据条、图标集、公式规则）、
+      validation（数据验证：下拉列表、整数/小数/日期/文本长度限制）、
+      print（打印选项：纸张方向/大小、打印区域、打印标题行、页眉页脚、缩放到几页宽）、
+      outline（分级显示：把若干行/列折叠成一组、展开收起）。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
       properties:
+        op:
+          type: string
+          enum: [format, conditional, validation, print, outline]
         file_path:
           type: string
           description: ".xlsx 文件路径"
@@ -403,10 +462,10 @@ tools:
           type: string
         start_cell:
           type: string
-          description: "起始单元格，如 'A1'"
+          description: "op=format 的起始单元格，如 'A1'"
         end_cell:
           type: string
-          description: "结束单元格（可选，不提供则只格式化起始格）"
+          description: "op=format 的结束单元格（可选；不提供时只格式化起始格）"
         bold:
           type: boolean
           default: false
@@ -418,50 +477,153 @@ tools:
           default: false
         font_size:
           type: integer
-          description: "字体大小（磅）"
+          description: "字号大小（整数）"
         font_color:
           type: string
-          description: "字体颜色，6位hex如 'FF0000'"
+          description: "字体颜色（6 位 hex，如 'FF0000'）"
         bg_color:
           type: string
-          description: "背景色，6位hex如 'FFFF00'"
+          description: "背景色（6 位 hex，如 'FFFF00'）"
         border_style:
           type: string
-          enum: ["thin", "medium", "thick", "double", "dashed", "dotted"]
+          enum: [thin, medium, thick, double, dashed, dotted]
         border_color:
           type: string
-          description: "边框颜色，6位hex"
+          description: "边框颜色（6 位 hex）"
         number_format:
           type: string
           description: "数字格式，如 '#,##0.00' 或 'YYYY-MM-DD'"
         alignment:
           type: string
-          enum: ["left", "center", "right", "justify"]
+          enum: [left, center, right, justify]
         wrap_text:
           type: boolean
           default: false
         merge_cells:
           type: boolean
           default: false
-          description: "是否合并该区域"
+          description: "op=format 时是否把区域合并"
         conditional_format:
           type: object
-          description: >
-            条件格式规则，例如 {"type":"color_scale","params":{...}}
-            支持: color_scale, data_bar, icon_set, formula, cell_is
+          description: "op=format 里顺带挂的规则，形如 {\"type\":\"color_scale\",\"params\":{...}}，支持 color_scale / data_bar / icon_set / formula / cell_is"
         column_width:
           type: number
-          description: "列宽（Excel 的字符数单位）。区域跨 B:D 就给这三列都设一遍。"
+          description: "列宽（Excel 字符数单位；给 'B:D' 这类会按区间逐列套用）"
         row_height:
           type: number
-          description: "行高（磅）。区域里的每一行都设一遍。"
+          description: "行高（区间里的每一行都套用）"
         auto_width:
           type: boolean
           default: false
-          description: >
-            按每列**最长的内容**自动估列宽（中文按两倍宽算）。表格内容宽窄不一时用这个，
-            比手填 column_width 省事；两者都给时以 column_width 为准。
-      required: ["file_path", "sheet_name", "start_cell"]
+          description: "按每列最长内容自动估列宽（中文按两倍宽算）；与 column_width 都给时以 column_width 为准"
+        cell_range:
+          type: string
+          description: "op=conditional / validation 作用的区域，如 'B2:B20'"
+        rule_type:
+          type: string
+          enum: [cellIs, formula, colorScale]
+          default: cellIs
+          description: "op=conditional 的规则类型"
+        operator:
+          type: string
+          default: greaterThan
+          description: "op=conditional 且 rule_type=cellIs 时的比较方式：greaterThan / lessThan / greaterThanOrEqual / lessThanOrEqual / equal / notEqual / between / notBetween"
+        formula:
+          type: array
+          items:
+            type: string
+          description: "op=conditional 的比较值 / 公式 / 色阶边界；公式写 '$A1>100'"
+        fill_color:
+          type: string
+          default: FFC7CE
+          description: "op=conditional 的填充色（6 或 8 位十六进制，可带 #）"
+        validation_type:
+          type: string
+          enum: [list, whole, decimal, date, time, textLength, custom]
+          default: list
+          description: "op=validation 的验证类型"
+        formula1:
+          type: string
+          description: "op=validation 的选项串（list 时用逗号分隔，如 '合格,不合格'）或下限"
+        formula2:
+          type: string
+          description: "op=validation 且 between 时的上限"
+        allow_blank:
+          type: boolean
+          default: true
+          description: "op=validation 时是否允许空值"
+        error_message:
+          type: string
+          description: "op=validation 的输入不合规提示"
+        orientation:
+          type: string
+          enum: [portrait, landscape]
+          description: "op=print 的纸张方向"
+        paper_size:
+          type: string
+          description: "op=print 的纸型：a3 / a4 / a5 / b4 / b5 / letter / legal / tabloid"
+        print_title_rows:
+          type: string
+          description: "op=print 的每页重复打印行，如 '1:1'"
+        print_title_cols:
+          type: string
+          description: "op=print 的每页重复打印列，如 'A:A'"
+        header_left:
+          type: string
+        header_center:
+          type: string
+        header_right:
+          type: string
+        footer_left:
+          type: string
+        footer_center:
+          type: string
+          description: "页脚居中，页码写 '第 &[Page] 页 / 共 &[Pages] 页'"
+        footer_right:
+          type: string
+        print_area:
+          type: string
+          description: "op=print 的打印区域，如 'A1:F20'"
+        fit_to_width:
+          type: integer
+          description: "op=print 时缩放到 N 页宽（0 = 不缩放）"
+        rows:
+          type: array
+          items:
+            type: object
+            properties:
+              row:
+                type: integer
+              start:
+                type: integer
+              end:
+                type: integer
+              level:
+                type: integer
+          description: "op=outline 的行分组，如 [{\"start\":2,\"end\":10,\"level\":1}]；level=0 表示取消这一行的分组"
+        cols:
+          type: array
+          items:
+            type: object
+            properties:
+              col:
+                type: integer
+              start_col:
+                type: integer
+              end_col:
+                type: integer
+              level:
+                type: integer
+          description: "op=outline 的列分组，形状同 rows"
+        summary_below:
+          type: boolean
+          default: true
+          description: "op=outline：明细在汇总行下方（Excel 默认）"
+        summary_right:
+          type: boolean
+          default: false
+      required: ["op", "file_path", "sheet_name"]
+
 
   - name: create_excel_chart
     permission: write
@@ -584,56 +746,64 @@ tools:
           default: "sum"
       required: ["file_path", "sheet_name", "data_range", "rows", "values"]
 
-  - name: merge_excel_cells
+  - name: excel_structure
     permission: write
     destructive: false
     description: >
-      合并或取消合并单元格区域（`merge=true` 合并 / `merge=false` 取消合并）。
+      调整 Excel 的结构（不动单元格里的值），按 op 选择：merge（合并单元格；
+      merge=false 取消合并）、copy（把一整块区域复制到别的位置，连格式一起，
+      可跨工作表）、insert（在指定行列之前插入行或列）、duplicate（复制一张工作表）、
+      rename（给工作表改名）。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
       properties:
+        op:
+          type: string
+          enum: [merge, copy, insert, duplicate, rename]
         file_path:
           type: string
         sheet_name:
           type: string
         start_cell:
           type: string
+          description: "op=merge 的区域起始单元格"
         end_cell:
           type: string
+          description: "op=merge 的区域结束单元格"
         merge:
           type: boolean
           default: true
-          description: "true 合并 / false 取消合并"
-      required: ["file_path", "sheet_name", "start_cell", "end_cell"]
-
-
-  - name: copy_excel_range
-    permission: write
-    destructive: false
-    description: >
-      将单元格区域复制到另一个位置（同工作表或跨工作表）。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        sheet_name:
-          type: string
+          description: "op=merge：true 合并 / false 取消合并"
         source_start:
           type: string
-          description: "源起始单元格"
+          description: "op=copy 的源区域起始单元格"
         source_end:
           type: string
-          description: "源结束单元格"
+          description: "op=copy 的源区域结束单元格"
         target_start:
           type: string
-          description: "目标起始单元格"
+          description: "op=copy 的目标起始单元格"
         target_sheet:
           type: string
-          description: "目标工作表（可选，默认同工作表）"
-      required: ["file_path", "sheet_name", "source_start", "source_end", "target_start"]
+          description: "op=copy 的目标工作表（可选，默认同工作表）"
+        axis:
+          type: string
+          enum: [row, column]
+          default: row
+          description: "op=insert 插行还是插列"
+        index:
+          type: integer
+          description: "op=insert 从哪一行/列开始插（0 基）"
+        count:
+          type: integer
+          default: 1
+          description: "op=insert 插几行/几列"
+        new_name:
+          type: string
+          description: "op=duplicate / rename 的目标表名"
+      required: ["op", "file_path", "sheet_name"]
+
 
   - name: get_document_text
     permission: read
@@ -768,7 +938,7 @@ tools:
       （如「请在此插入目录」）；给 `paragraph_index` 就插在**那一段之后**；
       都不给就插在正文最前。
       ★★ **图目录 / 表目录的前提是那些图标题已经是题注** ——
-      手写的 `图1 系统架构` 收不进来，得先用 `replace_manual_captions` 换掉编号。
+      手写的 `图1 系统架构` 收不进来，得先用 `word_captions(op="replace")` 换掉编号。
       ★ 域要有内容得让引擎算一次：Word/WPS 打开时会提示更新（我们开了
       `updateFields`），LibreOffice 自己重算；在那之前那处显示占位符。
     inputSchema:
@@ -906,246 +1076,138 @@ tools:
           description: "字体名"
       required: ["file_path", "paragraph_index", "start_pos", "end_pos"]
 
-  - name: format_word_table
+  - name: word_table_format
     permission: write
     destructive: false
     description: >
-      对 Word 表格应用边框样式（single/double/thick/none）和表头加粗。
+      Word 表格样式，用 op 选择动作：op=table 套边框样式（single/double/thick/none）
+      并按需加粗表头行；op=shade 给某个单元格设底纹/背景色；op=stripes 铺斑马纹
+      （交替行颜色）；op=header 高亮表头行（背景色 + 白色粗体）；op=merge 合并矩形
+      区域的单元格；op=align 设置文本对齐（给 row_index/col_index 只改那一格，
+      省略则整张表）；op=width 设置整表宽度 / 某列宽度 / 列宽自适应；op=cell_text
+      设置单元格的文本内容与字体（加粗/斜体/下划线/颜色/字体名/字号）；op=padding
+      设置单元格内边距（上/下/左/右，points 或 percent）。
+      所有 op 都要 file_path 与 table_index（0-based）。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
       properties:
+        op:
+          type: string
+          enum: ["table", "shade", "stripes", "header", "merge", "align",
+                 "width", "cell_text", "padding"]
+          description: "要做的动作"
         file_path:
           type: string
+          description: "Word 文件路径"
         table_index:
           type: integer
           description: "表格索引（0-based）"
         has_header_row:
           type: boolean
           default: false
+          description: "op=table：是否加粗第一行"
         border_style:
           type: string
           enum: ["single", "double", "thick", "none"]
-      required: ["file_path", "table_index"]
-
-  - name: set_table_cell_shading
-    permission: write
-    destructive: false
-    description: >
-      为 Word 表格指定单元格设置背景色。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        table_index:
-          type: integer
+          description: "op=table：边框样式"
         row_index:
           type: integer
+          description: "行索引（0-based；shade/align/cell_text/padding 用）"
         col_index:
           type: integer
+          description: "列索引（0-based；shade/align/cell_text/padding/width=column 用）"
         fill_color:
           type: string
-          description: "背景色 hex，如 'FF0000'"
-      required: ["file_path", "table_index", "row_index", "col_index", "fill_color"]
-
-  - name: apply_table_alternating_rows
-    permission: write
-    destructive: false
-    description: >
-      为 Word 表格应用交替行颜色（斑马条纹）。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        table_index:
-          type: integer
+          description: "op=shade：背景色（hex，如 FFE699）"
         color1:
           type: string
           default: "FFFFFF"
-          description: "奇数行颜色 hex"
+          description: "op=stripes：第一种行颜色"
         color2:
           type: string
           default: "F2F2F2"
-          description: "偶数行颜色 hex"
-      required: ["file_path", "table_index"]
-
-  - name: highlight_table_header
-    permission: write
-    destructive: false
-    description: >
-      高亮 Word 表格的表头行（背景色+白色粗体文字）。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        table_index:
-          type: integer
+          description: "op=stripes：第二种行颜色"
         header_color:
           type: string
           default: "4472C4"
-          description: "表头背景色 hex（默认蓝色）"
+          description: "op=header：表头背景色"
         text_color:
           type: string
           default: "FFFFFF"
-          description: "表头文字颜色 hex（默认白色）"
-      required: ["file_path", "table_index"]
-
-  - name: merge_table_cells
-    permission: write
-    destructive: false
-    description: >
-      合并 Word 表格的矩形区域单元格。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        table_index:
-          type: integer
+          description: "op=header：表头文字颜色"
         start_row:
           type: integer
+          description: "op=merge：起始行（0-based）"
         start_col:
           type: integer
+          description: "op=merge：起始列（0-based）"
         end_row:
           type: integer
+          description: "op=merge：结束行（0-based，含）"
         end_col:
           type: integer
-      required: ["file_path", "table_index", "start_row", "start_col", "end_row", "end_col"]
-
-  - name: set_table_cell_alignment
-    permission: write
-    destructive: false
-    description: >
-      设置 Word 表格文本对齐（水平+垂直）。给 row_index/col_index 就只改那一格；
-      省略它们就改整张表。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        table_index:
-          type: integer
-        row_index:
-          type: integer
-          description: "省略（连同 col_index）就作用于整张表"
-        col_index:
-          type: integer
+          description: "op=merge：结束列（0-based，含）"
         horizontal:
           type: string
-          enum: ["left", "center", "right", "justify"]
           default: "left"
+          description: "op=align：水平对齐（left/center/right）"
         vertical:
           type: string
-          enum: ["top", "center", "bottom"]
           default: "top"
-      required: ["file_path", "table_index"]
-
-
-  - name: set_table_width
-    permission: write
-    destructive: false
-    description: >
-      设置 Word 表格宽度。`mode=table` 改整表（需要 width）；`mode=column`
-      改某一列（需要 col_index + width）；`mode=auto` 按内容自适应。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        table_index:
-          type: integer
+          description: "op=align：垂直对齐（top/center/bottom）"
         mode:
           type: string
           enum: ["table", "column", "auto"]
           default: "table"
-        col_index:
-          type: integer
-          description: "mode=column 时必填"
+          description: "op=width：改整表 / 某一列 / 按内容自适应"
         width:
           type: number
-          description: "mode=table/column 时必填"
+          description: "op=width：宽度（mode=table/column 时必填）"
         width_type:
           type: string
-          enum: ["points", "inches", "cm", "percent"]
+          enum: ["points", "inches", "cm", "percent", "auto"]
           default: "percent"
-      required: ["file_path", "table_index"]
-
-
-  - name: format_table_cell_text
-    permission: write
-    destructive: false
-    description: >
-      格式化 Word 表格指定单元格的文本（内容/加粗/斜体/下划线/颜色/字体/大小）。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        table_index:
-          type: integer
-        row_index:
-          type: integer
-        col_index:
-          type: integer
+          description: "op=width：宽度单位"
         text_content:
           type: string
-          description: "可选的新文本内容"
+          description: "op=cell_text：要写入的文本（省略 = 只改格式）"
         bold:
           type: boolean
+          description: "op=cell_text：加粗"
         italic:
           type: boolean
+          description: "op=cell_text：斜体"
         underline:
           type: boolean
+          description: "op=cell_text：下划线"
         color:
           type: string
+          description: "op=cell_text：字体颜色"
         font_size:
           type: integer
+          description: "op=cell_text：字号（磅）"
         font_name:
           type: string
-      required: ["file_path", "table_index", "row_index", "col_index"]
-
-  - name: set_table_cell_padding
-    permission: write
-    destructive: false
-    description: >
-      设置 Word 表格指定单元格的内边距（上/下/左/右），支持 points/percent。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        table_index:
-          type: integer
-        row_index:
-          type: integer
-        col_index:
-          type: integer
+          description: "op=cell_text：字体名"
         top:
           type: number
+          description: "op=padding：上内边距"
         bottom:
           type: number
+          description: "op=padding：下内边距"
         left:
           type: number
+          description: "op=padding：左内边距"
         right:
           type: number
+          description: "op=padding：右内边距"
         unit:
           type: string
           enum: ["points", "percent"]
           default: "points"
-      required: ["file_path", "table_index", "row_index", "col_index"]
-
-  # -- Comments --
+          description: "op=padding：内边距单位"
+      required: ["op", "file_path", "table_index"]
 
   - name: add_footnote
     permission: write
@@ -1168,46 +1230,6 @@ tools:
 
   # ==================================================================
   # v0.3.0: PDF format conversion (merged from AstroShim test_office)
-  # ==================================================================
-
-  - name: convert_to_pdf
-    permission: write
-    destructive: false
-    description: >
-      把 Office 文件转换为 PDF。支持 .docx/.doc、.xlsx/.xls、.pptx/.ppt。
-      使用 LibreOffice 无头模式进行跨平台转换。输出保存至 workspace/。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        filename:
-          type: string
-          description: "要转换的 Office 文件名，例如 report.docx。"
-      required: [filename]
-
-  - name: convert_from_pdf
-    permission: write
-    destructive: false
-    description: >
-      把 PDF 文件转换为 Word (.docx) 或 Excel (.xlsx) 格式。
-      使用 docvortex 进行 PDF→Word 转换，pdfplumber 进行 PDF→Excel 转换。
-      输出保存至 workspace/。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        filename:
-          type: string
-          description: "要转换的 PDF 文件名，例如 document.pdf。"
-        target_format:
-          type: string
-          enum: ["word", "excel"]
-          default: "word"
-          description: "目标格式，word 或 excel。"
-      required: [filename]
-
-  # ==================================================================
-  # v0.4.0: AI-driven PPT generation (SVG → native DrawingML)
   # ==================================================================
 
   - name: mock_image
@@ -1250,7 +1272,7 @@ tools:
       Write a validated SVG slide definition to the session's SVG directory
       for later conversion to native PPTX shapes. The SVG content is validated
       for XML well-formedness, viewBox presence, and safe tag usage before
-      writing. Slides accumulate until export_document or svgs_to_pptx is called.
+      writing. Slides accumulate until convert_document(op="export") or svgs_to_pptx is called.
 
       **Layout Library**: Before generating SVG, read references/layout_library.md
       to pick a pre-validated layout skeleton. Copy the skeleton and replace
@@ -1312,50 +1334,127 @@ tools:
           description: "Output filename (e.g. 'presentation.pptx'). Defaults to '<title>.pptx'"
       required: ["session_id"]
 
-  - name: set_slide_design
+  - name: ppt_design
     permission: write
     destructive: false
     description: >
-      Set or update the design specification (spec_lock) for a ppt_svg session.
-      Choose from presets in references/spec_lock.md: Dark Professional,
-      Light Professional, Warm/Human, or Minimal Corporate. This spec is injected
-      into the LLM context at the start of each generation segment to maintain
-      visual consistency across slides. Each JSON field is optional — only
-      provided fields are changed (partial update).
-      【中文】设定本次演示文稿的**整体视觉风格**（配色/字体/版式基调），在写第一页之前调一次，之后每一页都按它来。
-      ★ 本仓库的 **PPT 制作指南**（来自上游 PPT Master，MIT）在 `references/ppt-master/`：主流程 `SKILL.md` · 视觉风格 `references/visual-styles/` · 改造已有 pptx 的四种做法在 `workflows/`。
+      PPT 美化与版式，按 op 选择：design（设定整套演示的视觉风格：配色、字体、
+      版式基调、画布比例，作用在 ppt_svg 会话上，写第一页之前调一次）、
+      background（给若干页设背景色 / 渐变 / 纹理，或隐藏母版上的 LOGO）、
+      crop（裁剪某页上的第 N 张图片，按四边 0~1 的比例，可裁成圆形）、
+      audio（往某页插入背景音乐，文件嵌进包里）、
+      master_text（改母版的标题 / 正文文字样式：字体、字号、颜色、加粗、对齐）。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
       properties:
+        op:
+          type: string
+          enum: [design, background, crop, audio, master_text]
+        file_path:
+          type: string
+          description: "op=design 之外都要 .pptx 文件路径"
         session_id:
           type: string
-          description: "From create_document(doc_type='ppt_svg')"
+          description: "op=design 的 ppt_svg 会话 id（来自 create_document(doc_type='ppt_svg')）"
         colors_json:
           type: string
-          description: >
-            JSON object with color palette. Known keys: primary, secondary,
-            accent, background, text, text_light. Values are hex colors.
-            Example: {"primary":"#1A73E8","background":"#FFFFFF","text":"#202124"}
+          description: "op=design：配色 JSON，键 like primary / secondary / accent / background / text，值为十六进制"
         fonts_json:
           type: string
-          description: >
-            JSON object with font specs. Known keys: title, body, title_size,
-            body_size. Example: {"title":"Arial","body":"Arial","title_size":"48px","body_size":"24px"}
+          description: "op=design：字体 JSON，键 like title / body / title_size / body_size"
         layout_json:
           type: string
-          description: >
-            JSON object with layout conventions. Known keys: margins, title_area,
-            content_flow. Example: {"margins":"60 80","title_area":"top","content_flow":"top-down"}
+          description: "op=design：版式 JSON，键 like margins / title_area / content_flow"
         canvas_format:
           type: string
-          enum: ["ppt169", "ppt43", "ppt1610"]
-          description: "Slide dimensions. ppt169=16:9(default), ppt43=4:3, ppt1610=16:10"
+          enum: [ppt169, ppt43, ppt1610]
+          description: "op=design：画布比例，ppt169=16:9 / ppt43=4:3 / ppt1610=16:10"
         target_pages:
           type: integer
-          description: "Target number of slides. When set, LLM will plan its outline to hit this count. 0 = auto-determined from content."
           default: 0
-      required: ["session_id"]
+          description: "op=design：目标页数，0 = 按内容自动"
+        slides:
+          type: string
+          default: all
+          description: "op=background：all / 单个页号 / 逗号分隔页号（1 起）"
+        background_kind:
+          type: string
+          enum: [solid, gradient, texture, graphics]
+          default: solid
+          description: "op=background：纯色 / 渐变 / 纹理 / 母版背景图形"
+        color_hex:
+          type: string
+          description: "6 位十六进制，如 1F4E79"
+        color_hex2:
+          type: string
+          description: "op=background 渐变的第二个色"
+        texture_path:
+          type: string
+          description: "op=background 且 background_kind=texture 时的图片路径"
+        angle:
+          type: integer
+          description: "op=background 的渐变角度 0~359"
+        show_master_graphics:
+          type: boolean
+          description: "op=background 且 background_kind=graphics：true 显示 / false 隐藏母版背景图形"
+        slide_index:
+          type: integer
+          description: "op=crop / audio 的第几页（1 起）"
+        picture_index:
+          type: integer
+          default: 1
+          description: "op=crop：这一页上的第几张图（1 起）"
+        left:
+          type: number
+          description: "op=crop：左边裁掉的比例（0~1）"
+        right:
+          type: number
+          description: "op=crop：右边裁掉的比例（0~1）"
+        top:
+          type: number
+          description: "op=crop：上边裁掉的比例（0~1）"
+        bottom:
+          type: number
+          description: "op=crop：下边裁掉的比例（0~1）"
+        to_shape:
+          type: string
+          enum: [circle]
+          description: "op=crop：circle = 裁成内切圆"
+        media_path:
+          type: string
+          description: "op=audio 的音频文件路径"
+        left_cm:
+          type: number
+          default: 1.0
+        top_cm:
+          type: number
+          default: 1.0
+        autoplay:
+          type: boolean
+          default: true
+          description: "op=audio：进入这一页就播"
+        text_kind:
+          type: string
+          enum: [title, body]
+          default: body
+          description: "op=master_text：改标题样式还是正文样式"
+        level:
+          type: integer
+          description: "op=master_text 且 text_kind=body：正文级别 1~9"
+        font_name:
+          type: string
+          description: "op=master_text：字体（中文会同时写 latin 与 ea）"
+        size_pt:
+          type: number
+          description: "op=master_text：字号"
+        bold:
+          type: boolean
+        align:
+          type: string
+          enum: [left, center, right, justify]
+      required: ["op"]
+
 
   - name: get_design_context
     permission: read
@@ -1375,96 +1474,6 @@ tools:
           type: string
           description: "From create_document(doc_type='ppt_svg')"
       required: ["session_id"]
-
-  - name: set_excel_conditional_format
-    permission: write
-    destructive: false
-    description: >
-      给 Excel 单元格区域加条件格式 —— 也就是「**大于 / 小于 / 等于**某个数就
-      **标红**、标绿、标黄」，或按数值区间上色、按公式高亮。
-      规则三种：cellIs（比较数值）· formula（自定义公式）· colorScale（色阶）。
-      cellIs 的 operator 取 greaterThan/lessThan/greaterThanOrEqual/
-      lessThanOrEqual/equal/notEqual/between/notBetween，formula 给 1~2 个比较值；
-      formula 的 formula[0] 形如 "$A1>100"；colorScale 不需要 formula。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: "Excel 文件路径"
-        sheet_name:
-          type: string
-          description: "工作表名称"
-        cell_range:
-          type: string
-          description: "作用区域，如 B2:B20"
-        rule_type:
-          type: string
-          enum: ["cellIs", "formula", "colorScale"]
-          default: "cellIs"
-          description: "规则类型"
-        operator:
-          type: string
-          default: "greaterThan"
-          description: "仅 cellIs 用：比较运算符"
-        formula:
-          type: array
-          items:
-            type: string
-          description: "比较值 / 公式 / 色阶边界"
-        fill_color:
-          type: string
-          default: "FFC7CE"
-          description: "填充色（6 或 8 位十六进制，不带 #）"
-        font_color:
-          type: string
-          description: "文字颜色（可选，同格式）"
-      required: ["file_path", "sheet_name", "cell_range"]
-
-  - name: add_excel_data_validation
-    permission: write
-    destructive: false
-    description: >
-      给 Excel 单元格区域加数据验证（下拉列表 / 整数 / 小数 / 日期 / 文本长度）。
-      list 类型时 formula1 是逗号分隔的选项（如 "合格,不合格"）或区域（如 "=$E$1:$E$5"）。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-          description: "Excel 文件路径"
-        sheet_name:
-          type: string
-          description: "工作表名称"
-        cell_range:
-          type: string
-          description: "作用区域，如 C2:C50"
-        validation_type:
-          type: string
-          enum: ["list", "whole", "decimal", "date", "time", "textLength", "custom"]
-          default: "list"
-          description: "验证类型"
-        formula1:
-          type: string
-          description: "选项串 / 区域 / 下界"
-        formula2:
-          type: string
-          description: "上界（between 那类才需要）"
-        allow_blank:
-          type: boolean
-          default: true
-          description: "是否允许留空"
-        error_message:
-          type: string
-          description: "输入不合规时弹出的提示文字"
-      required: ["file_path", "sheet_name", "cell_range", "formula1"]
-
-  # ==================================================================
-  # Excel 读侧查询三件
-  # 判据来自一张真表（9 张月表的经营总结）—— 见 excel_query.py 的模块说明
-  # ==================================================================
 
   - name: profile_excel_data
     permission: read
@@ -1635,44 +1644,6 @@ tools:
         has_header: {type: boolean, default: true}
       required: ["file_path", "sheet_name", "cell_range"]
 
-  - name: export_excel_to_csv
-    permission: write
-    destructive: false
-    description: >
-      把一张工作表**流式**导出成 CSV，默认 utf-8-sig（带 BOM）——
-      不带 BOM 的话 Excel 打开中文会乱码，而"导出给 Excel 用"正是这个工具最常见的用途。
-      只导点名的那张表（省略 = 第一张）。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path: {type: string}
-        sheet_name: {type: string, description: "哪张表（省略 = 第一张）"}
-        output_name: {type: string, description: "输出 csv 文件名（默认 <源名>_<表名>.csv）"}
-        delimiter: {type: string, default: ",", description: "分隔符（一个字符）"}
-        encoding: {type: string, default: "utf-8-sig"}
-      required: ["file_path"]
-
-  - name: merge_excel_workbooks
-    permission: write
-    destructive: false
-    description: >
-      把多个工作簿合并成一个。mode="sheets" 每个来源原样搬成一张表（重名自动加后缀）；
-      mode="append_rows" 把各簿的第一张表叠行（表头只留第一份）。
-      ★ 输出文件**已存在**时必须先读过它（`read_excel_data`）—— 产出是**一个全新工作簿**，盖掉一份你没读过的表会被拒。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_paths:
-          type: array
-          items: {type: string}
-          description: "要合并的文件列表"
-        output_name: {type: string, default: "merged.xlsx"}
-        mode: {type: string, enum: ["sheets", "append_rows"], default: "sheets"}
-        has_header: {type: boolean, default: true, description: "append_rows 用"}
-      required: ["file_paths"]
-
   - name: recalculate_excel_formulas
     permission: write
     destructive: true
@@ -1721,91 +1692,6 @@ tools:
         y_label: {type: string}
         output_name: {type: string, description: "输出 png 名（默认 <源名>_图.png）"}
       required: ["file_path", "cell_range"]
-
-  - name: set_excel_print_setup
-    permission: write
-    destructive: false
-    description: >
-      设置工作表的**打印选项**：纸张 / 方向 / 每页都打印的标题行与列 /
-      页眉页脚 / 打印区域 / 按页宽缩放。
-      ★ 页码用 OOXML 的原生域写：`第 &[Page] 页，共 &[Pages] 页`
-      （`&D` = 日期，`&F` = 文件名）—— 由**打开它的软件**渲染，我们不算页数。
-      ★ 「每页都打印表标题和列名称」= print_title_rows="1:1" + print_title_cols。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path: {type: string}
-        sheet_name: {type: string}
-        orientation:
-          type: string
-          enum: ["portrait", "landscape"]
-          description: "portrait 纵向 / landscape 横向"
-        paper_size:
-          type: string
-          description: "a3 / a4 / a5 / b4 / b5 / letter / legal / tabloid，或 OOXML 数字"
-        print_title_rows:
-          type: string
-          description: "每页都打印的行，如 '1:1'（第 1 行）或 '1:2'"
-        print_title_cols:
-          type: string
-          description: "每页都打印的列，如 'A:A'"
-        header_left: {type: string}
-        header_center: {type: string}
-        header_right: {type: string}
-        footer_left: {type: string}
-        footer_center:
-          type: string
-          description: "页脚正中；页码域如 '第 &[Page] 页，共 &[Pages] 页'"
-        footer_right: {type: string}
-        print_area:
-          type: string
-          description: "打印区域，如 'A1:F20'"
-        fit_to_width:
-          type: integer
-          description: "按 N 页宽缩放（0 = 不缩放）"
-      required: ["file_path", "sheet_name"]
-
-  - name: set_excel_outline
-    permission: write
-    destructive: false
-    description: >
-      给工作表设**分级显示**（outlineLevel）—— 分类汇总那套的"级别"那一半。
-      rows=[{"start":2,"end":10,"level":1}]（单行写 {"row":5,"level":1}），cols 同形。
-      ★ level=0 是**取消这一行的分组**（不是"第 0 级"）。
-      ⚠️ 它**只标级别**，**不替你把明细行变成汇总行** —— 算出汇总值是引擎的事。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path: {type: string}
-        sheet_name: {type: string}
-        rows:
-          type: array
-          items:
-            type: object
-            properties:
-              row: {type: integer}
-              start: {type: integer}
-              end: {type: integer}
-              level: {type: integer}
-        cols:
-          type: array
-          items:
-            type: object
-            properties:
-              col: {type: integer}
-              start_col: {type: integer}
-              end_col: {type: integer}
-              level: {type: integer}
-        summary_below:
-          type: boolean
-          default: true
-          description: "明细在汇总行下方（Excel 默认）"
-        summary_right:
-          type: boolean
-          default: false
-      required: ["file_path", "sheet_name"]
 
   - name: set_word_page_setup
     permission: write
@@ -1887,107 +1773,6 @@ tools:
           description: "先清空该节的页眉/页脚再写"
       required: ["file_path"]
 
-  - name: set_ppt_background
-    permission: write
-    destructive: false
-    description: >
-      给若干页设**背景**（solid / gradient / texture），或切换这几页的
-      **母版背景图形**（kind=graphics：隐藏母版上的 LOGO，让标题页不显示它）。
-      ★ slides="all" 或页号（**1 起**）或页号列表。
-      ⚠️ 设的是**这一页自己的背景**，不是母版 —— "应用至全部页面"用 slides="all"。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path: {type: string}
-        slides:
-          type: string
-          description: "all / 单个页号 / 逗号隔开的页号，如 '1' 或 '1,3,5'（**1 起**）"
-        kind: {type: string, enum: ["solid", "gradient", "texture", "graphics"]}
-        color_hex: {type: string, description: "6 位十六进制，如 1F4E79"}
-        color_hex2: {type: string, description: "渐变的第二个色"}
-        texture_path: {type: string, description: "kind=texture 时的图片路径"}
-        angle: {type: integer, description: "渐变角度 0~359"}
-        show_master_graphics:
-          type: boolean
-          description: "kind=graphics：true 显示 / false 隐藏母版背景图形（默认 false = 隐藏）"
-      required: ["file_path", "kind"]
-
-  - name: crop_ppt_picture
-    permission: write
-    destructive: false
-    description: >
-      裁剪某张幻灯片上的第 N 张图片。四个方向是 **0~1 的比例**（0.1 = 裁掉 10%）。
-      ★ to_shape="circle" = 裁成**内切圆**（四边各裁约 14.64%）。
-      ⚠️ 只做**裁剪比例**；"圆形边框 / 柔化边缘 / 倒影"那类**效果**本工具不做。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path: {type: string}
-        slide_index: {type: integer, description: "第几张（1 起）"}
-        picture_index: {type: integer, default: 1, description: "这一张上的第几张图（1 起）"}
-        left: {type: number}
-        right: {type: number}
-        top: {type: number}
-        bottom: {type: number}
-        to_shape: {type: string, enum: ["circle"]}
-      required: ["file_path", "slide_index"]
-
-  - name: add_ppt_audio
-    permission: write
-    destructive: false
-    description: >
-      往某张幻灯片插一个**音频**（背景音乐）。★ 文件是**嵌进**包里的，
-      所以共享出去仍然能播（链接一换机器就断）。
-      ⚠️ autoplay 只写播放时机；"跨页播放"那类开关在 timing 里，本工具不做。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path: {type: string}
-        slide_index: {type: integer, description: "第几张（1 起）"}
-        media_path: {type: string}
-        left_cm: {type: number, default: 1.0}
-        top_cm: {type: number, default: 1.0}
-        autoplay: {type: boolean, default: true}
-      required: ["file_path", "slide_index", "media_path"]
-
-  - name: set_ppt_master_text_style
-    permission: write
-    destructive: false
-    description: >
-      改**母版**上的文字样式（对所有用这套版式的页生效）。
-      kind="title" 改标题样式；kind="body" + level=1..9 改正文第 N 级。
-      ★ 中文字体会**同时**写 latin 与 ea 两个字型 —— 只写 latin 的话中文会退回默认字体。
-      ⚠️ 改母版影响**所有**页；只改某一页的文本框用别的工具。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path: {type: string}
-        kind: {type: string, enum: ["title", "body"]}
-        level: {type: integer, description: "kind=body 时的级别 1~9"}
-        font_name: {type: string}
-        size_pt: {type: number}
-        color_hex: {type: string}
-        bold: {type: boolean}
-        align: {type: string, enum: ["left", "center", "right", "justify"]}
-      required: ["file_path"]
-
-  # ================================================================
-  # 读侧两件 —— "重排用户给的那份 pptx"缺的入口
-  # 上游那条美化流程的第一步就是这两件（`ppt_to_md` 提取内容 +
-  #   `beautify_identity` 继承视觉身份），而我们两样都没有 —— 见
-  #   `references/ppt-master/SOURCE.md` §5 那张映射表。
-  #
-  # 没照搬上游那两个脚本（理由写在 `ppt_tools.py` 里）：一个自带
-  #   "pin python-pptx<0.7" 而我们装的是 1.0.2；另一个依赖一整套 `pptx_to_svg`
-  #   子系统。所以按我们的口径重写。
-  #
-  # 两件都是"读来的内容"（第三方写的 pptx），所以 `output_kind: prose`，
-  #   进隔离包裹。别改成 structured —— 那是在说"这份内容可信"。
-
   - name: extract_pptx_identity
     permission: read
     destructive: false
@@ -2062,142 +1847,72 @@ tools:
   #   而没有排版引擎的地方（本仓库的 `get_document_text`、某些预览器）
   #   看到的就是那个近似值 —— 这一点在回执里如实说了。
 
-  - name: add_word_caption
-    permission: write
-    destructive: false
-    description: >
-      给某个段落末尾（或开头）加一个**题注** —— 形状是「图 1 系统架构」，
-      其中编号是 **`SEQ` 域**、并且被一个书签包着 ⇒ 后面可以用
-      `add_word_cross_reference` 引用它。
-      ★★ 它做的是「**编号可以自动排序和更新**」：中间插一张图，后面的编号**自己会变**。
-      ★ 回执里给 `bookmark` —— 引用它就把那个名字交给 `add_word_cross_reference`。
-      ★ 「图标题里的手动编号换成题注」这类要求就是它（先删掉手写的编号，再加一次）。
-      ⚠️ 写进去的是**域**不是死文本：Word/WPS 打开时会重算（会提示一下），
-      而没有排版引擎的地方看到的是**近似值**。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path: {type: string}
-        paragraph_index:
-          type: integer
-          description: "第几段（0 起）"
-        label:
-          type: string
-          default: "图"
-          description: "题注前缀，如 图 / 表 / Figure / Table"
-        text:
-          type: string
-          description: "题注正文，如「系统架构」"
-        at_end:
-          type: boolean
-          default: true
-          description: "true 加在段落末尾，false 加在开头"
-      required: ["file_path", "paragraph_index"]
-
-  - name: add_word_cross_reference
-    permission: write
-    destructive: false
-    description: >
-      在某个段落末尾加一个**交叉引用**（`REF` 域），指向 `add_word_caption` 给的书签。
-      ★★ 它做的是「**引用能在编号变化时自动更新**」：插一张图之后，
-      正文里那句「见图 1」**自己会变**。
-      kind：number 只要编号 / text 只要文字 / full 整条题注。
-      ⚠️ 书签必须**真的存在**（指向空气的引用在 Word 里是「错误！未找到引用源」）
-      —— 所以先 `add_word_caption` 拿名字。
-      ⚠️ 与题注同一套边界：写进去是域，重算靠引擎，没引擎的地方看到的是近似值。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path: {type: string}
-        paragraph_index:
-          type: integer
-          description: "第几段（0 起）"
-        bookmark:
-          type: string
-          description: "`add_word_caption` 回执里的那个书签名，如 _Ref1"
-        kind:
-          type: string
-          enum: ["number", "text", "full"]
-          default: "number"
-        hyperlink:
-          type: boolean
-          default: true
-          description: "加 \\h —— 按住 Ctrl 点它能跳到题注"
-      required: ["file_path", "paragraph_index", "bookmark"]
-
-  - name: replace_manual_captions
+  - name: word_captions
     permission: write
     destructive: false
     output_kind: structured
     description: >
-      把文档里**已有的手写编号**就地换成**题注域**（`SEQ`），一个段落一个，
-      并给每个加书签（回执给书签名，交给 `add_word_cross_reference` 引用）。
-      ★★ 它做的是「**按顺序全部替换**」那一半：卷子上写「将 7 个图标题中的编号
-      全部替换为题注」「将所有图标题中的**手动编号**按照顺序全部替换」——
-      换完之后，中间插一张图，后面那些编号**自己会重排**。
-      ★ `label`：`图` / `表` / `Figure` / `Table` 都行，一次只换一种。
-      ★ `chapter_level=1` = **包含章节号**（如 `图1-1`）：章号取自
-      `标题1` 样式的**自动编号**。⚠️ 标题若还是**手写编号**，章号取不到 ——
-      回执会说出来，先把手动编号换成自动多级编号再重跑。
-      ★ `separator` 是章号与序号之间的那一个字符（默认 `-`）。
-      ⚠️ **它会改文档里已有的文字**，判据是启发式的 ⇒ 拿不准先 `dry_run=true`
-      看一眼（回执列出「要改的」与「跳过并给了理由的」两张表，
-      `skipped` 里那些**不会**被静默丢掉）。点名的用 `paragraph_indices`。
+      题注与交叉引用（写的是 SEQ / REF 域，编号能自动排序、引用能自动更新），
+      按 op 选择：caption（给某个段落加上/插入题注，形状「图 1 系统架构」，
+      回执给书签名）、reference（在段落里加交叉引用，指向 caption 给的书签，
+      kind=number 只要编号 / text 只要文字 / full 整条题注）、
+      replace（把文档里已有的手写编号按顺序全部替换成题注域，一个段落一个；
+      chapter_level=1 时包含章节号，如「图1-1」；拿不准先 dry_run=true 看一眼）。
+      ⚠️ 写进去的是域不是死文本：Word/WPS 打开时会重算，没有排版引擎的地方看到的是近似值。
     inputSchema:
       $schema: "https://json-schema.org/draft/2020-12/schema"
       type: object
       properties:
+        op:
+          type: string
+          enum: [caption, reference, replace]
         file_path:
           type: string
+        paragraph_index:
+          type: integer
+          description: "op=caption / reference 的段落号（0 起）"
         label:
           type: string
-          default: "图"
+          default: 图
           description: "题注前缀：图 / 表 / Figure / Table"
+        text:
+          type: string
+          description: "op=caption 的题注正文，如「系统架构」"
+        at_end:
+          type: boolean
+          default: true
+          description: "op=caption：true 加在段落末尾，false 加在开头"
+        bookmark:
+          type: string
+          description: "op=reference 指向的书签名（caption 回执里的那个，如 _Ref1）"
+        kind:
+          type: string
+          enum: [number, text, full]
+          default: number
+          description: "op=reference 引用哪一部分"
+        hyperlink:
+          type: boolean
+          default: true
+          description: "op=reference：开启超链接 —— 按住 Ctrl 点它能跳到题注"
         chapter_level:
           type: integer
           default: 0
-          description: "0=不带章节号（图 1）；1=包含章节号（图 1-1，章号取自标题1）"
+          description: "op=replace：0 不带章节号（图 1）；1 包含章节号（图 1-1，章号取自标题1）"
         separator:
           type: string
           default: "-"
-          description: "章节号与序号之间的分隔符，如 - 或 ."
+          description: "op=replace：章节号与序号之间的分隔符"
         paragraph_indices:
           type: array
-          items: {type: integer}
-          description: "只改这几段（0 起）；越过自动判据。不给就扫全部"
+          items:
+            type: integer
+          description: "op=replace：只改这几段（0 起）；不给就扫全部"
         dry_run:
           type: boolean
           default: false
-          description: "true = 只看不改（先看一眼到底会动哪几段）"
-      required: ["file_path"]
+          description: "op=replace：true = 只看不改"
+      required: ["op", "file_path"]
 
-  - name: insert_excel_cells
-    permission: write
-    destructive: false
-    description: >
-      在 Excel 工作表插入行或列：`axis=row` 在 `index` 行之前插，`axis=column`
-      在 `index` 列之前插；`index` 是 0 基，`count` 默认 1。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        sheet_name:
-          type: string
-        axis:
-          type: string
-          enum: ["row", "column"]
-          default: "row"
-        index:
-          type: integer
-          description: "从哪一行/列开始插（0 基）"
-        count:
-          type: integer
-          default: 1
-      required: ["file_path", "sheet_name", "index"]
 
   - name: delete_excel_cells
     permission: write
@@ -2223,29 +1938,6 @@ tools:
           type: integer
           default: 1
       required: ["file_path", "sheet_name", "index"]
-
-  - name: manage_worksheet
-    permission: write
-    destructive: false
-    description: >
-      工作表管理：`op=copy`（sheet_name 复制成 new_name）、`op=rename`
-      （sheet_name 改成 new_name）。删除工作表用 `delete_worksheet`。
-    inputSchema:
-      $schema: "https://json-schema.org/draft/2020-12/schema"
-      type: object
-      properties:
-        file_path:
-          type: string
-        op:
-          type: string
-          enum: ["copy", "rename"]
-        sheet_name:
-          type: string
-          description: "被操作的工作表名"
-        new_name:
-          type: string
-          description: "copy/rename 时的目标名"
-      required: ["file_path", "op", "sheet_name"]
 
   - name: add_table_cells
     permission: write

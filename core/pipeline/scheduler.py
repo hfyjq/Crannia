@@ -1087,6 +1087,32 @@ class PipelineScheduler:
                   f"{type(exc).__name__}: {exc}")
             return None
 
+    def _segment_model_pick(self, event):
+        """这一轮带来的「新段用哪条模型」（`segment["model"]`）。
+
+        返回 `(config_id, provider)`；没带 / 不是开新段 / 装不上，回 `None`
+        （调用方保持原样 —— fail-open，与 `_resolve_turn_model` 同一条）。
+
+        它补的是「解析早于新段存在」那一段空档：`_resolve_turn_model` 问的是
+        「这一段冻的是哪条」，而新段要等 `pre_process` 才铸出来。
+        """
+        try:
+            _seg = (getattr(event, "extras", None) or {}).get("segment") or {}
+            if not _seg.get("new"):
+                return None
+            cid = str(_seg.get("model") or "").strip()
+            if not cid:
+                return None
+            from core import model_configs as _mc
+            inst = _mc.instance_for(cid, fallback=None)
+            if inst is None:
+                return None
+            return cid, inst
+        except Exception as exc:                          # noqa: BLE001
+            print("[scheduler] segment model pick ignored (%s: %s)"
+                  % (type(exc).__name__, exc))
+            return None
+
     def _resolve_turn_model(self, session_key: str):
         """这一轮该用哪条配置、哪个 provider。
 
@@ -1301,6 +1327,14 @@ class PipelineScheduler:
             # 任何解析失败都回退到进程 provider（fail-open，与
             #   `_apply_configured_model` 相同）：行为零变化。
             _mcid, _turn_provider = self._resolve_turn_model(session_key)
+            # 草稿屏选了模型的第一句：这一轮就该用它。
+            # 为什么必须在这里补一次：`_resolve_turn_model` 问的是
+            #   "这一段冻的是哪条"，而新段要等 `pre_process` 才铸出来、
+            #   才写进 `session_models` —— 不补的话，第一句会拿上一段的
+            #   模型跑，而界面已经写着新选的那条（"切了没生效"的形状）。
+            _picked = self._segment_model_pick(event)
+            if _picked is not None:
+                _mcid, _turn_provider = _picked
 
             # 框架代笔的 user 消息（后台任务回报 / 定时任务）：
             #    它们会落成 `role=user` 的行，于是重新加载时会长成一个用户气泡
@@ -1675,6 +1709,10 @@ class PipelineScheduler:
                     #   空列表 = "这一轮没有多余的"（那是一个事实，不是兜底值）。
                     steer_leftover=_steer_left,
                     origin=_origin_of(event),
+                    # 这一轮是哪个界面发起的（`tui` / 空 = 未声明）。
+                    #   桌面壳据此压掉"完成通知"：用户正看着 TUI 时，
+                    #   后台那个桌面窗不该再弹一条。
+                    surface=str(((event.extras or {}).get("surface") or "")),
                 )
 
             # 本轮改过的文件

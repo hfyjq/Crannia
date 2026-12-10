@@ -206,6 +206,24 @@ class PreProcessStage(Stage):
                 # `_cmd_clear` 会把 `ctx.messages` 换成新段（空的）——
                 #    这一轮的用户消息由下面的正常路径接上去，不要在这里动它。
                 ctx = self._cmd_clear(ctx, "/clear", announce=False)
+                # 草稿屏选的那条模型配置 —— 新段的 id 刚刚铸出来，只能在这里
+                #   落。判据同 `POST /api/session-model`：先试装、装得上才写；
+                #   装不上就不写（那一段跟随默认）——"写了却跑不起来"会让
+                #   界面写 A、实际跑 B（标签在说谎）。
+                _mcid = str(_seg.get("model") or "").strip()
+                if _mcid:
+                    try:
+                        from core import model_configs as _mc
+                        from core import session_model as _sm
+                        _why = _mc.preflight(_mcid)
+                        if _why:
+                            print("[segment] model config not applied (%s): %s"
+                                  % (_mcid[:16], _why))
+                        else:
+                            _sm.set_for(ctx.storage_id, _mcid)
+                    except Exception as _exc:                  # noqa: BLE001
+                        print("[segment] model config apply failed (ignored)"
+                              " - %s: %s" % (type(_exc).__name__, _exc))
             else:
                 _want = str(_seg.get("thread") or "")
                 if not pool.thread_belongs_to(session_key, _want):
@@ -648,7 +666,7 @@ class PreProcessStage(Stage):
             if not arg:
                 ctx.response = usage
                 return ctx
-            got = PI.preview(arg, ref)
+            got = PI.preview_package(arg, ref)
             if not got.get("success"):
                 ctx.response = got.get("error", "预览失败。")
                 return ctx
@@ -1814,7 +1832,10 @@ def _handle_takeover(parts: list, session_key: str) -> str:
     ok, msg = _cs.enable(session_key)
     if not ok:
         return tr("启用接管失败：%s") % msg
-    return tr("已启用接管模式，使用/takeover off以取消")
+    #: `msg` 非空 = 启用那一刻的提醒（今天只有「锁屏检测不可用」一种）。
+    #: 它不是错误 —— 接管确实开了，但用户要知道危险侧默认怎么处理。
+    line = tr("已启用接管模式，使用/takeover off以取消")
+    return (line + "\n" + msg) if msg else line
 
 
 def _handle_mode(parts: list, session_key: str) -> str:

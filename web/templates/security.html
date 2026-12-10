@@ -2417,20 +2417,9 @@ async function setPrimaryWs(id) {
 }
 
 function browseWgFolder() {
-  // Use the server-side native folder dialog (localhost only).
-  // Falls back to prompting the user if the API is unavailable.
-  api('/api/browse-folder', {method:'POST'}).then(r => {
-    if (r.ok && r.path) {
-      document.getElementById('wg-path').value = r.path;
-    } else if (r.error) {
-      // Fallback: ask user to type the path manually
-      const manual = prompt(r.error + '\n\n请手动输入完整目录路径（例如 D:/Projects）：');
-      if (manual) document.getElementById('wg-path').value = manual;
-    }
-  }).catch(() => {
-    const manual = prompt('无法打开文件夹选择器。\n请手动输入完整目录路径（例如 D:/Projects）：');
-    if (manual) document.getElementById('wg-path').value = manual;
-  });
+  // 旧页面没有系统原生选择器（桌面端走壳的 pickFolder）：直接让用户填。
+  const manual = prompt('请手动输入完整目录路径（例如 D:/Projects）：');
+  if (manual) document.getElementById('wg-path').value = manual;
 }
 function onWgFolderPicked(input) { /* no-op — using server-side dialog */ }
 
@@ -2526,18 +2515,9 @@ function addWatcherFolder() {
 function closeWatcherFolder() { document.getElementById('watcher-folder-modal').style.display = 'none'; }
 
 function browseWfFolder() {
-  // Use the server-side native folder dialog (localhost only).
-  api('/api/browse-folder', {method:'POST'}).then(r => {
-    if (r.ok && r.path) {
-      document.getElementById('wf-path').value = r.path;
-    } else if (r.error) {
-      const manual = prompt(r.error + '\n\n请手动输入完整目录路径（例如 C:/Users/你的用户名/Downloads）：');
-      if (manual) document.getElementById('wf-path').value = manual;
-    }
-  }).catch(() => {
-    const manual = prompt('无法打开文件夹选择器。\n请手动输入完整目录路径（例如 C:/Users/你的用户名/Downloads）：');
-    if (manual) document.getElementById('wf-path').value = manual;
-  });
+  // 旧页面没有系统原生选择器（桌面端走壳的 pickFolder）：直接让用户填。
+  const manual = prompt('请手动输入完整目录路径（例如 C:/Users/你的用户名/Downloads）：');
+  if (manual) document.getElementById('wf-path').value = manual;
 }
 function onWfFolderPicked(input) { /* no-op — using server-side dialog */ }
 

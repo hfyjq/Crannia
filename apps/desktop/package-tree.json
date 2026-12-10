@@ -16,8 +16,12 @@
   ],
   "files": [
     "locales/en.json",
+    "locales/fr.json",
+    "locales/ru.json",
+    "locales/zh-TW.json",
     "data/settings.example.json",
     "config.yaml",
+    "SKILL_SPEC.md",
     "main.py",
     "crannia_tray.py",
     "requirements.txt",

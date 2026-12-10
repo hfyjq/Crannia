@@ -21,6 +21,7 @@ import os
 from dataclasses import dataclass
 
 from . import win32
+from .backend import LockState, backend
 
 
 @dataclass(frozen=True)
@@ -43,20 +44,28 @@ def deny(reason: str) -> Decision:
 #: 判据是"这个目标一旦被自动化，这一下就可能让围栏失效或被对方钓鱼"。
 #: 终端是第一条 —— 因为终端里的任意命令会绕开整道围栏。
 DENY_EXES: frozenset[str] = frozenset({
-    # 终端 / shell
+    # 终端 / shell（Windows）
     "cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe",
     "conhost.exe", "openconsole.exe", "mintty.exe", "bash.exe", "wsl.exe",
     "wslhost.exe", "ubuntu.exe", "debian.exe",
+    # 终端 / shell（Linux，WM_CLASS 通常就是这些名字）
+    "gnome-terminal", "gnome-terminal-server", "konsole", "xterm", "uxterm",
+    "xfce4-terminal", "mate-terminal", "lxterminal", "terminator", "tilix",
+    "alacritty", "kitty", "foot", "wezterm", "guake", "tilda", "sakura",
+    "ptyxis", "kgx",
     # 登录 / UAC / 锁屏
     "logonui.exe", "lockapp.exe", "consent.exe", "credentialuibroker.exe",
     "useraccountcontrolsettings.exe", "wuaudt.exe",
     # 密码管理器
-    "keepass.exe", "keepassxc.exe", "1password.exe", "bitwarden.exe",
+    "keepass.exe", "keepassxc.exe", "keepassx", "1password.exe", "bitwarden.exe",
     "lastpass.exe", "dashlane.exe", "keeper.exe", "roboform.exe",
+    "seahorse", "kwalletmanager",
     # Windows 安全 / 系统设置 / 注册表 / 任务管理器
     "securityhealthui.exe", "msascui.exe", "mpcmdrun.exe", "windowsdefender.exe",
     "systemsettings.exe", "regedit.exe", "taskmgr.exe", "mmc.exe",
     "secpol.msc", "gpedit.msc", "services.msc", "eventvwr.exe",
+    # Linux 系统设置
+    "gnome-control-center", "systemsettings5",
 })
 
 #: 窗口类层面的补充（exe 可能藏在 `ApplicationFrameHost` 后面）。
@@ -177,14 +186,26 @@ def launch_decision(target: str) -> Decision:
 # 运行前预检
 def preflight(target_pid: int) -> Decision:
     """锁屏 / 完整性级别。在真正注入之前跑。"""
-    if win32.is_locked():
+    try:
+        lock = backend.permission.lock_state()
+    except Exception:                               # noqa: BLE001
+        lock = None
+    if lock is LockState.LOCKED:
         return deny("[SESSION_LOCKED] 桌面已锁屏 —— 接管立即停止（不许去点锁屏界面）")
+    if lock is LockState.UNKNOWN:
+        #: 读不到 ≠ 没锁（`LockState.UNKNOWN`）。危险的那半边默认停：
+        #: 只有启用那一刻用户已被告知风险并确认过的会话才放行 —— 给一条
+        #: 兑现得了的路（退出再启用），不是一句空话。
+        from . import session as _session
+        if not _session.unknown_lock_allowed():
+            return deny(
+                "[LOCK_STATE_UNKNOWN] 锁屏检测不可用 —— 无法确认桌面是否已锁。"
+                "请先退出接管、再重新启用以确认风险（观察/截图不受影响）。")
     if target_pid:
-        theirs = win32.integrity_rid(target_pid)
-        ours = win32.current_integrity_rid()
-        if theirs is not None and ours is not None and theirs > ours:
+        higher, why = backend.permission.elevated(target_pid)
+        if higher:
             return deny("[ELEVATED_TARGET] 目标进程的权限比我们高（提权窗口）—— "
-                        "Windows 会**静默**挡掉注入，所以这里直接说够不到")
+                        "Windows 会**静默**挡掉注入，所以这里直接说够不到（%s）" % why)
     return OK
 
 
@@ -194,9 +215,9 @@ def foreground_decision(hwnd: int) -> Decision:
     用户一动（或者把我们的窗口点到前面）就中止 —— 这一条比"退出接管"
       更细：它保证即使退出信号还没到，也不会把键打进别的窗口。
     """
-    if not win32.is_foreground(hwnd):
-        current = win32.foreground_hwnd()
-        info = win32.window_info(current) if current else None
+    if not backend.window.is_foreground(hwnd):
+        current = backend.window.foreground()
+        info = backend.window.window_info(current) if current else None
         return deny("前台已经变了（现在是「%s」）—— 动作已中止，重新观察后再试"
                     % (info.label if info else "未知窗口"))
     return OK
@@ -208,5 +229,5 @@ def our_window(hwnd: int) -> bool:
     落在这些窗口上的物理输入不算"干预" ——
       否则逐应用授权和停止按钮一点就退出接管。
     """
-    info = win32.window_info(hwnd) if hwnd else None
-    return bool(info and info.pid in win32.our_pids())
+    info = backend.window.window_info(hwnd) if hwnd else None
+    return bool(info and info.pid in backend.permission.our_pids())

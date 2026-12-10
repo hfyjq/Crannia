@@ -178,7 +178,7 @@ export const ROWS = [
   //   与「安全提示」那条存 `localStorage` 的相反 —— 那一条换设备就自己回来了。
   //   阈值取自常量（不许在这里再写死一个 50）。
   { id: "thread_notice", section: "chat", kind: "toggle", key: "thread_notice_off",
-    label: "关掉存储提醒",
+    label: "关闭存储提醒",
     //   这句是纯文本（`App.jsx` 那边是 `<span>{row.note}</span>`）
     //   不许写 markdown 的粗体记号，那会原样显示成星号。
     //   模板串 + `noteVars`，不要用 `${…}` 插值：插值在 import 时
@@ -265,6 +265,12 @@ export const ROWS = [
   { id: "net_all", section: "safe", kind: "toggle", key: "allowlist_egress_all",
     allowlist: "egress", label: "网络策略 · 全部放行",
     note: "开启后，出网审批会移交自动审查，绝大部分情况下，Agent 将不再就此询问您" },
+  // 整张预批准表的总闸：默认关（= 内置预批准域名照常生效）。
+  //   打开后 `core/egress_gate.py::is_granted` 不再查
+  //   `core/egress_preapproved.py`，用户白名单 / 通配 / 会话授权照旧。
+  { id: "net_disable_preapproved", section: "safe", kind: "toggle",
+    key: "egress_disable_preapproved", label: "禁用预批准",
+    note: "禁用内置预批准域名，所有非用户白名单的网站都需要访问许可" },
   // 访问白名单是一个真编辑器。
   //    审批弹窗里点「信任此站点，以后不再询问」会写进 `data/allowlist.json`
   //    —— 而看得见、撤得掉是那条破例的代价（界面必须一直看得见授权被改过）。

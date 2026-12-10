@@ -485,7 +485,8 @@ def test_group_approval_is_reachable() -> None:
         # ③ 答：POST 也要带着它跑（否则结算落进别的会话 = 看得见却答不上）
         seen = {}
 
-        def _fake_turn(text, images=None, segment=None, group="", workspace=""):
+        def _fake_turn(text, images=None, segment=None, group="", workspace="",
+                       surface=""):
             seen.update({"text": text, "group": group})
             return "ok-reply"
 

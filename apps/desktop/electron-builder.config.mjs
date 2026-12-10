@@ -48,8 +48,9 @@ const ROOT = join(here, "..", "..");
  *
  *  - `vendor/ripgrep`：`core/rg.py` 的执行层。漏了 = 装出来的包里没有二进制，
  *    `grep` 当场报"找不到 ripgrep"；许可文本与二进制同目录，一起发。
- *  - `locales/en.json`：`core/i18n.available()` 扫安装根下的 `locales/`，
- *    漏了 = 安装版没有英语可选（开发树相对 cwd，一切正常）。
+ *  - `locales/*.json`（en / fr / ru / zh-TW）：`core/i18n.available()` 扫安装根下的
+ *    `locales/`，漏任何一门 = 安装版没有它可选（开发树相对 cwd，一切正常）。
+ *    名单住在 `package-tree.json`。
  *  - `THIRD-PARTY*` / `LICENSE` / `NOTICE` / `licenses/` / `sbom.json`：
  *    MIT / LGPL / MPL 的履约材料，必须随发行包走。
  *  - 本机的 `__pycache__` 目录与 `.pyc` 文件：不发。
@@ -78,6 +79,9 @@ const SHELL_FILES = [
   //: 本机渲染端点（`main.cjs` 顶层 require）—— 离屏截图用，不带它打出来的
   //:   exe 双击就弹 `Cannot find module`。
   "apps/desktop/render-server.cjs",
+  //: 预览会话表（`main.cjs` 顶层 require）—— 同一个坑，1.2.3 真机现场：
+  //:   漏进白名单，装出来的 exe 一启动就弹 `Cannot find module`。
+  "apps/desktop/preview-sessions.cjs",
   "apps/desktop/renderer-gone.cjs",
   "apps/desktop/ipc-guard.cjs",
   "apps/desktop/backend-lifecycle.cjs",
@@ -92,9 +96,14 @@ const SHELL_FILES = [
   //: 版本化 payload 的指针（`resources/current.json`）。`main.cjs` 顶层 require 它，
   //:   漏进白名单 = 装出来的 exe 双击弹 `Cannot find module`。
   "apps/desktop/payload-pointer.cjs",
+  //: 主窗几何的纯逻辑（顶层 `require`）—— 首次展开按比例算 / 恢复上次尺寸。
+  //:   同一个坑：加了文件不加白名单，装出来的 exe 双击就弹 `Cannot find module`。
+  "apps/desktop/window-geometry.cjs",
   "apps/desktop/splash.html",
   "apps/desktop/splash-preload.cjs",
-  "apps/desktop/splash-data.js",
+  //: 启动窗那棵白线树（`splash.html` 的 `<img>` 与 `mask-image` 都读它）。
+  //:   漏进白名单 = 装出来的包里小窗一片黑（图 404），而开发树永远发现不了。
+  "apps/desktop/splash-tree.png",
   //: 接管横幅那一对 —— 走 `crannia-app://overlay/overlay.html`，同样从
   //:   `__dirname`（= asar 里）读。漏了不崩，只是接管时横幅一片空白（更坏查）。
   "apps/desktop/overlay.html",

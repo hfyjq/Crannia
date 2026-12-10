@@ -204,10 +204,75 @@ def test_broken_pack_does_not_throw() -> None:
 
 
 def test_supplement_does_not_duplicate_base() -> None:
-    base, sup = _base(), _supplement()
-    check(bool(base), "找不到基表 —— 这道检查会空转")
-    dupes = sorted(set(sup) & set(base))
-    check(not dupes, "补集与基表重复（同一句话两个家）：%r" % (dupes[:8],))
+    I.configure("en", home=ROOT)
+    for lang in I.available():
+        if lang == "zh":
+            continue
+        base = _read_pack(ROOT / "locales" / ("%s.json" % lang), strip_values=True)
+        sup = _read_pack(PKG / "locales" / ("%s.json" % lang), strip_values=False)
+        dupes = sorted(set(sup) & set(base))
+        check(not dupes, "%s 的补集与基表重复（同一句话两个家）：%r"
+              % (lang, dupes[:8]))
+
+
+def test_every_language_covers_the_tui_strings() -> None:
+    """每一门语言都要把 TUI 独有的话译出来（基表管不到它们）。
+
+    判据是「能查到」：补集里有、或基表里有，都算。少一条就是那句话在
+    该语言界面里回落中文 —— 这正是 A2「TUI 不覆盖新语言」的形状。
+    """
+    I.configure("en", home=ROOT)
+    en = _supplement()
+    check(len(en) > 200, "英文补集只有 %d 条 —— 扫描器坏了？" % len(en))
+    for lang in I.available():
+        if lang == "zh":
+            continue
+        base = _read_pack(ROOT / "locales" / ("%s.json" % lang), strip_values=True)
+        sup = (_supplement() if lang == "en"
+               else _read_pack(PKG / "locales" / ("%s.json" % lang),
+                               strip_values=False))
+        missing = sorted(k for k in en
+                         if k.strip() not in sup and k.strip() not in base)
+        check(not missing, "%s 有 %d 条没有译文：%r"
+              % (lang, len(missing), missing[:8]))
+
+
+def test_placeholders_are_preserved_in_every_language() -> None:
+    I.configure("en", home=ROOT)
+    for lang in I.available():
+        if lang == "zh":
+            continue
+        pack = (_supplement() if lang == "en"
+                else _read_pack(PKG / "locales" / ("%s.json" % lang),
+                                strip_values=False))
+        bad = []
+        for key, value in pack.items():
+            if sorted(_PH.findall(key)) != sorted(_PH.findall(value)):
+                bad.append((key, value))
+        check(not bad, "%s 的占位符个数对不上：%r" % (lang, bad[:6]))
+
+
+def test_language_codes_keep_the_filename_case() -> None:
+    """语言码要保留文件名原样（`zh-TW`），不能折成小写去拼路径。
+
+    Windows 文件系统大小写不敏感、Linux 敏感 —— 折小写在本机能跑，
+    到了 Linux 包里繁中整片回落中文，且没有任何报错。
+    """
+    stems = {p.stem for p in (PKG / "locales").glob("*.json")}
+    check("zh-TW" in stems, repr(sorted(stems)))
+    I.configure("zh-TW", home=ROOT)
+    check(I.current() == "zh-TW", I.current())
+    check(I.current() in stems, "%r 不是磁盘上真实的文件名" % I.current())
+    check(I.t("待审批") == "待審批", I.t("待审批"))
+    # 系统标签一律小写（`zh-tw`）—— 比对折、拼路径不折。
+    I.configure("zh-tw", home=ROOT)
+    check(I.current() == "zh-TW", I.current())
+    check(I.t("待审批") == "待審批", I.t("待审批"))
+    # 带地区的标签落到基语言。
+    I.configure("fr-FR", home=ROOT)
+    check(I.current() == "fr", I.current())
+    I.configure("ru_RU", home=ROOT)
+    check(I.current() == "ru", I.current())
 
 
 def test_every_used_string_has_a_translation() -> None:
@@ -292,7 +357,7 @@ def test_every_chinese_literal_is_wrapped_or_in_a_table() -> None:
 
 def test_available_lists_the_supplement() -> None:
     langs = I.available()
-    check("zh" in langs and "en" in langs, repr(langs))
+    check({"zh", "en", "fr", "ru", "zh-TW"} <= set(langs), repr(langs))
 
 
 def test_help_is_built_after_the_language_is_known() -> None:
@@ -336,20 +401,45 @@ def test_language_probe_prepares_the_data_root() -> None:
         "from core import paths as _paths; _paths.prepare()"), M._LANG_CODE)
 
 
+def test_every_test_function_is_registered() -> None:
+    """两向读者：模块里的 `test_*` 与 `main()` 的清单必须相等。
+
+    这个文件是手写 runner —— 新加一个测试而忘了登记，它会静默不跑，
+    而输出仍然写着"N/N passed"（2026-12-10 当场踩到：加了 4 个测试，
+    计数仍是 33）。
+    """
+    found = {n for n, o in globals().items()
+             if n.startswith("test_") and callable(o)}
+    listed = {f.__name__ for f in _TESTS}
+    check(not (found - listed), "这些测试没登记进 main()：%r"
+          % sorted(found - listed))
+    check(not (listed - found), "清单里有点不存在的测试：%r"
+          % sorted(listed - found))
+
+
+_TESTS = [
+    test_source_language_is_the_original,
+    test_whitespace_is_restored,
+    test_base_and_supplement,
+    test_broken_pack_does_not_throw,
+    test_supplement_does_not_duplicate_base,
+    test_every_language_covers_the_tui_strings,
+    test_every_used_string_has_a_translation,
+    test_every_module_is_scanned,
+    test_table_values_have_translations,
+    test_placeholders_are_preserved,
+    test_placeholders_are_preserved_in_every_language,
+    test_every_chinese_literal_is_wrapped_or_in_a_table,
+    test_available_lists_the_supplement,
+    test_language_codes_keep_the_filename_case,
+    test_help_is_built_after_the_language_is_known,
+    test_language_probe_prepares_the_data_root,
+    test_every_test_function_is_registered,
+]
+
+
 def main() -> int:
-    for fn in [test_source_language_is_the_original,
-               test_whitespace_is_restored,
-               test_base_and_supplement,
-               test_broken_pack_does_not_throw,
-               test_supplement_does_not_duplicate_base,
-               test_every_used_string_has_a_translation,
-               test_every_module_is_scanned,
-               test_table_values_have_translations,
-               test_placeholders_are_preserved,
-               test_every_chinese_literal_is_wrapped_or_in_a_table,
-               test_available_lists_the_supplement,
-               test_help_is_built_after_the_language_is_known,
-               test_language_probe_prepares_the_data_root]:
+    for fn in _TESTS:
         fn()
     I.configure(None)
     print(f"{_n} checks: {_n} passed, 0 failed")

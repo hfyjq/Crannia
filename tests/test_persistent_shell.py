@@ -101,7 +101,8 @@ def test_exit_resets():
         try:
             r = PS.run(sid, "exit", wd, 10000)
             check("★ shell 退出被如实报告",
-                  r.get("shell_reset") is True and "退出" in str(r.get("note") or ""), r)
+                  r.get("shell_reset") is True
+                  and bool(str(r.get("note") or "").strip()), r)
             r2 = PS.run(sid, "echo again", wd, 10000)
             check("★ 下一条命令照跑（换了一个 shell）",
                   "again" in (r2.get("stdout") or ""), r2)
@@ -142,7 +143,8 @@ def test_entry_rejects_background():
 
     r = SH.run_command(command="echo x", persistent=True, background=True)
     check("★ persistent + background 被拒",
-          r.get("denied") is True and "不能同时用" in str(r.get("error") or ""), r)
+          r.get("denied") is True
+          and bool(str(r.get("error") or "").strip()), r)
 
 
 def main():

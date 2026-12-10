@@ -673,17 +673,23 @@ def assemble_system_prompt(memory_context: str = "",
     # 取而代之：告诉模型"还有更多，用 search_tools 找"。工具按需发现，
     # 见 bus/registry.py 的「模型驱动的工具发现」。
     try:
-        from bus.registry import get_tool_summaries
+        from bus.registry import get_tool_summaries, takeover_tools_note
         _tool_total = len(get_tool_summaries())
+        #: 接管类能力常驻这一句（名字由注册表算，不在这里手抄）。
+        #: 判据：用户卡住时模型未必会去搜，所以这条路必须在"没搜"的时候
+        #: 也知道；措辞已经重量过（92 tokens/请求）。
+        _takeover_note = takeover_tools_note()
     except Exception:
         _tool_total = 0
+        _takeover_note = ""
     sections.append(
         "<tool_discovery>\n"
         "The full definitions of the callable tools are sent with this request's tools parameter; that is the source of truth.\n"
         f"The registry holds {_tool_total} tools in total; the commonly used ones are already supplied with the request, the rest are retrieved on demand.\n"
         "**When the capability you need is not among the available tools, call search_tools(query)** — "
         "describe what you want to do in natural language; the tools it finds are available immediately.\n"
-        "</tool_discovery>"
+        + (_takeover_note + "\n" if _takeover_note else "")
+        + "</tool_discovery>"
     )
 
     # 6. Memory context (only when provided by MemoryManager)

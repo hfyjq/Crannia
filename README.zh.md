@@ -11,6 +11,9 @@
     <img alt="Python" src="https://img.shields.io/badge/python-3.11%2B-blue">
     <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-f97316">
   </p>
+  <p>
+    <a href="https://origintech.live/products/crannia" target="_blank"><img src="https://origintech.live/badge.svg" alt="Crannia — featured on Origin Tech" width="200" height="44"></a>
+  </p>
 </div>
 
 Crannia 是一个开源的通用型 Agent，可以协助完成事项，或构筑您的想法。
@@ -65,7 +68,7 @@ chmod +x crannia-*-linux-x64.AppImage
 
 AppImage 需要 FUSE 2（Ubuntu 24.04 及更新版本上是 `libfuse2t64`）。缺失时应当通过 `--appimage-extract-and-run` 运行同一个文件
 
-> Linux 版支持桌面 GUI、终端界面与 Agent 核心功能；桌面接管目前仅支持 Windows。
+> Linux 版支持桌面 GUI、终端界面与 Agent 核心功能；桌面接管目前仍在测试中，未完全支持。
 >
 > **支持范围**：需要注意，Linux 版目前**仅在 Ubuntu 24.04（x64，系统含 Python 3.12）上得到验证**，可能不适用于其他系统。
 > AppImage 与 TUI 独立包**自带 Python 运行时**，不依赖系统 Python；只有从源码运行才需要

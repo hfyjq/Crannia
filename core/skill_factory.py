@@ -72,6 +72,20 @@ _MAX_FILE_BYTES = 64 * 1024
 #: 但它挡住"模型一口气生成五百个工具"那种。
 _MAX_TOOLS = 80
 
+#: 规范的绝对路径 —— 安装版的进程 cwd 是数据根，相对路径找不到它。
+#: 这份文件与代码树一起发（`apps/desktop/package-tree.json` 的白名单）。
+_SPEC_PATH = Path(__file__).resolve().parent.parent / "SKILL_SPEC.md"
+
+
+def _spec_path_text() -> str:
+    """给模型看的路径：正斜杠 —— 反斜杠在提示里要么被转义、要么被读成转义符。"""
+    return str(_SPEC_PATH).replace("\\", "/")
+
+
+def _spec_read_hint() -> str:
+    """给模型的「先读规范」那句话 —— 带上运行时算出来的绝对路径。"""
+    return "先 `read_file('%s')` 看格式" % _spec_path_text()
+
 
 def _err(message: str, hint: str = "", **extra) -> dict:
     out = {"success": False, "error": message}
@@ -119,8 +133,8 @@ def create_skill(name: str = "", manifest_yaml=None, handler_py=None,
     `draft`、`kind`、`name` 三个字段由本工具写死，模型给什么都会被覆盖 ——
     这不是"不信任格式"，是不变量 ②（模型设不了 `draft`）。
 
-    用之前请先 `read_file("SKILL_SPEC.md")` 看清格式；也先 `search_tools`
-    看看有没有现成的 —— 别造重复的。
+    用之前请先读 `SKILL_SPEC.md`（路径见 `_SPEC_PATH`）看清格式；
+    也先 `search_tools` 看看有没有现成的 —— 别造重复的。
     """
     from core import skill_doctor as SD
 
@@ -145,7 +159,7 @@ def create_skill(name: str = "", manifest_yaml=None, handler_py=None,
 
     if not manifest_yaml or not handler_py:
         return _err("manifest_yaml 与 handler_py 都是必填的（给全文，不是摘要）",
-                    hint="先 read_file(\"SKILL_SPEC.md\") 看格式。")
+                    hint=_spec_read_hint() + "。")
 
     for label, text in (("manifest_yaml", manifest_yaml),
                         ("handler_py", handler_py),
@@ -364,7 +378,9 @@ CREATE_SKILL_SCHEMA: dict = {
     "description": (
         "造一个新的 skill（技能）。★ 它只产出**草稿**：人看过 `/skill check` 再 "
         "`/skill approve` 才生效 —— 所以你不会当场改变框架的行为。"
-        "★ 造之前先 `read_file('SKILL_SPEC.md')` 看格式，再 `search_tools` 确认没有现成的。"
+        "★ 造之前先 "
+        + _spec_read_hint()
+        + "，再 `search_tools` 确认没有现成的。"
     ),
     "inputSchema": {
         "type": "object",

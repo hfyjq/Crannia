@@ -32,6 +32,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from core import yaml_loader as _yaml
+
 __all__ = [
     "REQUIRES_KEY", "all_skills", "configured", "declared", "forget_session",
     "is_secret_target", "missing_for", "note_fill_once", "warnings", "where",
@@ -55,8 +57,7 @@ def _skills_dir(skills_dir: Path | str | None = None) -> Path:
 
 def _manifest_at(root: Path, name: str) -> dict:
     try:
-        import yaml
-        data = yaml.safe_load((root / name / "manifest.yaml").read_text(encoding="utf-8"))
+        data = _yaml.load_path(root / name / "manifest.yaml")
     except Exception:                                  # noqa: BLE001
         return {}
     return data if isinstance(data, dict) else {}

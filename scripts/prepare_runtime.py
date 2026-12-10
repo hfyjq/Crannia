@@ -54,13 +54,17 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
+import marshal
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -113,8 +117,16 @@ _TARGETS: dict[str, dict] = {
             ("include", "C 头文件 —— 只有编译扩展才要（1.8 MB / 264 文件）"),
             ("libs", "Windows 的 .lib 导入库，同理"),
             ("Lib/site-packages/pythonwin", "pywin32 的 IDE；我们要的是它的 `win32*` API"),
+            # Tcl/Tk：壳是 Electron，后端与 TUI 都没有 tkinter 读者
+            #   （后端那条 `browse-folder` 已删；绘图是 Agg）。
+            ("Lib/tkinter", "Tk 界面库 —— 没有读者"),
+            ("tcl", "Tcl/Tk 的运行期数据（1270 个文件）—— 没有读者"),
         ),
         "prune_files": ("Scripts/magika.exe",),
+        #: 版本号跟着 Python 走（3.13 是 tcl86t / tk86t），用通配不写死。
+        "prune_globs": ("DLLs/_tkinter*.pyd",
+                        "DLLs/tcl8*.dll", "DLLs/tk8*.dll",
+                        "DLLs/tcl9*.dll", "DLLs/tk9*.dll"),
     },
     "linux-x64": {
         "platform": "linux", "arch": "x64",
@@ -132,6 +144,11 @@ _TARGETS: dict[str, dict] = {
             ("include", "C 头文件 —— 只有编译扩展才要"),
         ),
         "prune_files": (),                 # Windows 的 magika.exe 在 Linux 布局里是 bin/magika
+        #: Tcl/Tk 与 Windows 同一条判据；目录名随版本走，用通配。
+        "prune_globs": ("lib/python3.*/tkinter",
+                        "lib/python3.*/lib-dynload/_tkinter*.so",
+                        "lib/tcl8*", "lib/tk8*", "lib/tcl9*", "lib/tk9*",
+                        "lib/libtcl*.so*", "lib/libtk*.so*"),
     },
 }
 
@@ -160,8 +177,10 @@ def target_platform(target: str) -> tuple[str, str]:
 def load_lock(path: Path = _LOCK) -> dict:
     """读锁。校验它是这个脚本认得的形状（`format`），别拿一份陌生的当自己的。"""
     raw = json.loads(path.read_text(encoding="utf-8"))
-    if raw.get("format") != 1:
-        raise SystemExit("锁文件 format=%r —— 这个脚本只认 1" % raw.get("format"))
+    #: 2 = 2026-12-09 的瘦身规则变了（Tcl/Tk + jieba 可选子模块）；
+    #:   读法没变，所以 1 也继续认 —— 但别拿一份陌生的当自己的。
+    if raw.get("format") not in (1, 2):
+        raise SystemExit("锁文件 format=%r —— 这个脚本只认 1 / 2" % raw.get("format"))
     for key in ("target", "pythonVersion", "pythonRelease", "pythonTarget",
                 "flavor", "sha256"):
         if not raw.get(key):
@@ -539,7 +558,7 @@ def assemble(lock: dict, archive: Path, out_dir: Path = RUNTIME_DIR,
         token_info = vendor_tiktoken_cache(payload) if tiktoken else {"skipped": True}
         prune_info = prune_runtime(payload, target) if prune else {"skipped": True}
         #: 聚合在瘦身后（测试目录 / .pyc 已经删掉，zip 里不会带它们）。
-        aggregate_info = (aggregate_pure_python(payload, target)
+        aggregate_info = (aggregate_pure_python(payload, target, lock=lock)
                           if aggregate else {"skipped": True})
 
         plat, arch = target_platform(lock["target"])
@@ -573,6 +592,25 @@ def assemble(lock: dict, archive: Path, out_dir: Path = RUNTIME_DIR,
         shutil.rmtree(staging, ignore_errors=True)
 
 
+def _replace_with_retry(src: Path, dst: Path, *, attempts: int = 20,
+                        delay: float = 1.5) -> None:
+    """改名，拿不到就等一会儿再试。
+
+    Windows 上刚写完/正在被扫描的大目录会被短暂占用（`PermissionError: WinError 5`）。
+    判据不是"永不失败"：试满还拿不到就照抛 —— 不许把失败当成成功。
+    """
+    last: OSError | None = None
+    for _ in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as exc:
+            last = exc
+            time.sleep(delay)
+    assert last is not None
+    raise last
+
+
 def land(payload: Path, out_dir: Path) -> None:
     """事务式落地（判据 5）—— 旧的那份改名成 `.previous`，不是删掉。
 
@@ -586,12 +624,12 @@ def land(payload: Path, out_dir: Path) -> None:
         shutil.rmtree(prev)
     out_dir.parent.mkdir(parents=True, exist_ok=True)
     if out_dir.exists():
-        os.replace(out_dir, prev)
+        _replace_with_retry(out_dir, prev)
     try:
         shutil.move(str(payload), str(out_dir))
     except Exception:
         if prev.exists() and not out_dir.exists():
-            os.replace(prev, out_dir)          # 回滚
+            _replace_with_retry(prev, out_dir)   # 回滚
         raise
     #: 成了才清（失败那条路上它是唯一的一份）。
     if prev.exists():
@@ -605,6 +643,29 @@ def land(payload: Path, out_dir: Path) -> None:
 #: 点名的二进制等 per-target 清单进了 `_TARGETS[target]["prune_files"]`。
 #: 两种布局共用的一条：包自带的测试目录整个删。
 PRUNE_PKG_SUBDIRS = ("tests", "test")
+
+#: 嵌套的 `tests/` 也删 —— 旧规则只到 `site/<包>/tests` 这一层，
+#:   `numpy/lib/tests` 这类漏在包里（普查：499 个文件）。
+#:   `testing/` 不在此列：`numpy/testing` / `matplotlib/testing` 是运行时模块，
+#:   只删它里面的 `tests/`，不删它自己。
+NESTED_TEST_DIRS = ("tests", "test")
+
+#: 只服务「构建 / 编译 / 类型检查」的文件，运行期没有读者
+#:   （普查：`.pyi` 648 · `py.typed` 117 · 构建产物 260）。
+#:   判据不是"看着没用"，是"运行期没有任何一条路会打开它"：
+#:   类型桩只给类型检查器；头文件 / 导入库 / Fortran / Cython 源只给编译。
+PRUNE_DEV_SUFFIXES = (".pyi", ".h", ".lib", ".f90", ".pxi",
+                      ".c", ".cpp", ".pyx")
+PRUNE_DEV_NAMES = ("py.typed",)
+
+#: 站点包里的可选子模块 —— 判据是「我们只调这一条 API，它不 import 其余」。
+#:   jieba：全仓只用 `jieba.cut`（`core/retriever.py` / `bus/registry.py`），
+#:   词性标注 / 关键词 / LAC 模型都没有读者，却占 29 MB。
+PRUNE_SITE_DIRS = (
+    ("jieba/lac_small", "jieba 的 LAC 模型 —— 只用 jieba.cut"),
+    ("jieba/posseg", "jieba 的词性标注 —— 没有读者"),
+    ("jieba/analyse", "jieba 的关键词/摘要 —— 没有读者"),
+)
 #: pip 不删：`run_command` 允许模型跑 `pip install`（服务端有专门的审批规则），
 #:   而装进自带运行时是它唯一的一条路。874 个文件（10.7 MB）买这个能力，值。
 
@@ -665,14 +726,54 @@ def prune_runtime(payload: Path, target: str) -> dict:
         _rm(py / rel, why)
     for rel in spec["prune_files"]:
         _rm(py / rel, "命令行二进制，运行期不走它")
+    #: 通配删除（目录名 / DLL 名带版本，写死会随 Python 升级失配）。
+    for pattern in spec.get("prune_globs", ()):
+        for hit in sorted(py.glob(pattern)):
+            _rm(hit, "与 Tcl/Tk 有关 —— 没有读者（见 prune_dirs 那条）")
 
     site = _site_dir(py, target)
     if site.is_dir():
+        for rel, why in PRUNE_SITE_DIRS:
+            _rm(site / rel, why)
         for pkg in sorted(site.iterdir()):
             if not pkg.is_dir():
                 continue
             for name in PRUNE_PKG_SUBDIRS:
                 _rm(pkg / name, "包自带的测试")
+            #: 嵌套测试目录（`numpy/lib/tests` / `win32comext/*/test` 这一层）——
+            #:   只认名字恰好是 `tests` / `test` 的目录；`testing/` 是运行时
+            #:   模块（`numpy/testing`），不能动。
+            for nested in sorted({p for name in NESTED_TEST_DIRS
+                                  for p in pkg.rglob(name)}):
+                if nested.is_dir():
+                    _rm(nested, "包自带的嵌套测试")
+
+        #: 开发期文件（类型桩 / 头文件 / 构建源）—— 按规则聚合计数，
+        #:   不逐条写 `runtime.json`（同下面 `.pyc` 那一块）。
+        dev_slots: dict[str, list[int]] = {}
+        for dp, _dn, fn in os.walk(site):
+            for f in fn:
+                low = f.lower()
+                if low in PRUNE_DEV_NAMES:
+                    label = "**/" + low
+                elif low.endswith(PRUNE_DEV_SUFFIXES):
+                    label = "**/*" + low[low.rfind("."):]
+                else:
+                    continue
+                p = Path(dp) / f
+                try:
+                    size = p.stat().st_size
+                    p.unlink()
+                except OSError:
+                    continue
+                slot = dev_slots.setdefault(label, [0, 0])
+                slot[0] += 1
+                slot[1] += size
+        for label, (n, s) in sorted(dev_slots.items()):
+            removed_files += n
+            removed_bytes += s
+            detail.append({"path": label, "files": n, "bytes": s,
+                           "why": "开发期文件，运行期没有读者"})
 
     #: `.pyc` 单独数（一万多个，逐条进 detail 会把 runtime.json 撑成大文件）。
     pyc_n = pyc_s = 0
@@ -741,7 +842,33 @@ ZIP_PTH_NAME = "_crannia_pkgs.pth"
 _NATIVE_SUFFIXES = (".pyd", ".so", ".dylib", ".dll")
 
 
-def aggregate_pure_python(payload: Path, target: str) -> dict:
+def _pyc_bytes(source: bytes, arcname: str) -> bytes | None:
+    """把一段源码编成 zip 里能直接 import 的 `.pyc`（只放字节码）。
+
+    zipimport 不会为 zip 里的 `.py` 生成缓存 —— 每次启动都把
+    `lark_oapi` / `openai` / `pydantic` 那几千个模块重新编译一遍。
+    实测：`import openai` 1.38 s，其中约 1.1 s 是 zipimport 里的 `compile`。
+    预先编好（用构建时的 3.13，与目标运行时同一个 minor）后，启动只解 marshal。
+
+    头里的 mtime/size 填 0：zip 里不再放源码，zipimport 不拿它做新鲜度比对
+    （放源码反而可能因为 zip 的 DOS 时间对不上而退回源码、重新编译）。
+    """
+    try:
+        code = compile(source, arcname, "exec", dont_inherit=True)
+    except Exception:                                         # noqa: BLE001
+        return None
+    header = (importlib.util.MAGIC_NUMBER
+              + struct.pack("<I", 0)      # flags（0 = timestamp 型）
+              + struct.pack("<I", 0)      # mtime
+              + struct.pack("<I", 0))     # source size
+    try:
+        return header + marshal.dumps(code)
+    except Exception:                                         # noqa: BLE001
+        return None
+
+
+def aggregate_pure_python(payload: Path, target: str,
+                          lock: dict | None = None) -> dict:
     """把 `ZIP_SAFE_PACKAGES` 收成 `<python>/site-packages.zip`。
 
     只在构建期做：落地之前、瘦身之后。`runtime.json.aggregate` 记读数。
@@ -770,20 +897,50 @@ def aggregate_pure_python(payload: Path, target: str) -> dict:
         return {"skipped": True, "why": "nothing eligible",
                 "packages": [], "skipped": skipped}
 
+    #: 目标运行时与构建解释器必须同一个 minor —— `.pyc` 的 magic 只认这个。
+    #:   不同就退回源码（启动慢一点，但不装一个 import 不起来的包）。
+    #: 没有锁就不猜目标版本（单元测试那条路）—— 退回源码，保证 zip 一定 import 得动。
+    precompile = False
+    if lock is not None:
+        want = ".".join(str(lock.get("pythonVersion") or "").split(".")[:2])
+        have = "%d.%d" % sys.version_info[:2]
+        precompile = (want == have)
+        if not precompile:
+            print("[runtime] 聚合：构建解释器 %s 与目标 %s 不同 —— 不预编译，退回源码"
+                  % (have, want or "?"))
+
     zip_path = py / ZIP_NAME
     files_before = bytes_before = 0
+    compiled = fallback = 0
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED,
                          compresslevel=6) as zf:
         for pkg in picked:
             for p in pkg.rglob("*"):
-                if p.is_file():
-                    zf.write(p, p.relative_to(site).as_posix())
-            #: ① namespace 目录补空 `__init__.py`（zipimport 不认 PEP 420）。
+                if not p.is_file():
+                    continue
+                arc = p.relative_to(site).as_posix()
+                data = p.read_bytes()
+                if precompile and p.suffix.lower() == ".py":
+                    pyc = _pyc_bytes(data, arc)
+                    if pyc is not None:
+                        zf.writestr(arc + "c", pyc)
+                        compiled += 1
+                        continue
+                    fallback += 1
+                zf.writestr(arc, data)
+            #: ① namespace 目录补空 `__init__`（zipimport 不认 PEP 420）。
             for d in sorted(pkg.rglob("*")):
                 if not d.is_dir() or "__pycache__" in d.parts:
                     continue
                 if not (d / "__init__.py").exists():
-                    zf.writestr(d.relative_to(site).as_posix() + "/__init__.py", b"")
+                    arc = d.relative_to(site).as_posix() + "/__init__"
+                    if precompile:
+                        pyc = _pyc_bytes(b"", arc + ".py")
+                        if pyc is not None:
+                            zf.writestr(arc + ".pyc", pyc)
+                            compiled += 1
+                            continue
+                    zf.writestr(arc + ".py", b"")
 
     #: `.pth` 里的相对路径，基准是 `.pth` 自己所在的目录（= site-packages）。
     rel = os.path.relpath(zip_path, site).replace(os.sep, "/")
@@ -799,6 +956,9 @@ def aggregate_pure_python(payload: Path, target: str) -> dict:
     print("[runtime] 聚合：%d 个包 / %d 个文件 / %.1f MB -> %s（%.1f MB）"
           % (len(picked), files_before, bytes_before / 1e6,
              ZIP_NAME, zip_bytes / 1e6))
+    if precompile:
+        print("[runtime] 聚合：预编译 %d 个模块（源码兜底 %d 个）"
+              % (compiled, fallback))
     for item in skipped:
         print("[runtime] 聚合跳过 %s：%s（%s）"
               % (item["package"], item["why"], item["sample"]))
@@ -809,6 +969,9 @@ def aggregate_pure_python(payload: Path, target: str) -> dict:
         "zip": ZIP_NAME,
         "zip_bytes": zip_bytes,
         "pth": ZIP_PTH_NAME,
+        "precompiled": precompile,
+        "compiled": compiled,
+        "source_fallback": fallback,
         "skipped": skipped,
     }
 
