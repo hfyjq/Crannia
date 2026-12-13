@@ -81,7 +81,7 @@ _SANITIZED_BLOCKS = {
     "git_status": ("core/prompt_assembler.py", "_get_git_status",
                    "git log 的提交信息（用户文本）"),
     "background_context": ("core/memory/manager.py", "get_context",
-                           "会话笔记（§8.8 7c 切流后只剩这一段；画像/facts 已删）"),
+                           "会话笔记（只剩这一段；画像/facts 已删）"),
     "conversation_history": ("core/memory/manager.py", "load_session",
                              "恢复的历史对话（**均衡档=默认**，整块拼一个字符串）"),
     "historical_context": ("core/memory/compressor.py", "_summary_block",

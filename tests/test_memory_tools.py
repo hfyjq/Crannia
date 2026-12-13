@@ -88,7 +88,7 @@ def test_isolation_and_plain_text_classification():
         assert n in AL._TRUSTED_OUTPUT_TOOLS, (
             f"{n} 不在豁免表 —— 分类必须是**手动做过决定**的（它名字不落读家族，"
             "反查读者不会替它报警）")
-        assert AL._isolation_decision_for(n) is False, "记忆被隔离了 —— 违反 §8.3 #26"
+        assert AL._isolation_decision_for(n) is False, "记忆被隔离了 —— 记忆是背景事实，不套不可信内容"
     from core.file_tools import PLAIN_TEXT_TOOLS, as_text
 
     for n in ("memory_read", "memory_search"):

@@ -20,7 +20,7 @@ Crannia is an open-source general-purpose agent. It helps you get things done, o
 build what you have in mind.
 
 <p align="center">
-  <img src="docs/screenshots/demo-en.png" alt="Crannia main window (privacy-mode demo screen)" width="920">
+  <img src="docs/screenshots/demo-en.png" alt="Crannia main window" width="920">
 </p>
 
 ## Quick start
@@ -122,7 +122,7 @@ see the table below for how far each one goes.
 
 | Component | Where we read | Support |
 |---|---|---|
-| Skills | `skills/` · `data/skills/` (yours) · `.agents/skills/` · `~/.agents/skills/` · `~/.claude/skills/` · `~/.codex/skills/.system` | `SKILL.md` frontmatter (`name` / `description`) plus the body. Note that this does not include types with a `manifest.yaml`; those are covered by another method. |
+| Skills | `skills/` · `data/skills/` (yours) · `.agents/skills/` · `~/.agents/skills/` · `~/.claude/skills/` · `~/.codex/skills/.system` · plugin packages (`plugins/` etc., incl. the two plugin caches) | `SKILL.md` frontmatter (`name` / `description`) plus the body. Note that this does not include types with a `manifest.yaml`; those are covered by another method. |
 | Subagents | `agents/` · `.agents/agents/` · `~/.agents/agents/` · `~/.claude/agents/` | `name` · `description` · `tools` · `maxTurns`; the body is the role description. It can only lower the current tier's budget, never raise it — use `maxTurns` to change it. |
 | Hooks | `data/hooks.json` · `~/.claude/settings.json` · `<workspace>/.crannia/hooks.json` · `<workspace>/.claude/settings.json` | The events are treated as a subset — see below. |
 | Plugins | `plugins/` · `.agents/plugins/` · `~/.agents/plugins/` · two plugin caches | `plugin.json` · `.mcp.json` · `skills/` · `agents/` · `hooks/hooks.json`. Entries under `commands/` can be read, but there is no corresponding loader. |

@@ -4,6 +4,8 @@ MCP Manager — lifecycle, built-in server loading, external connection manageme
 
 from __future__ import annotations
 
+from core.i18n import t as tr
+
 import os
 import re
 from dataclasses import dataclass, field
@@ -17,6 +19,15 @@ from typing import Any
 #: 而真正的原因是这台机器少了那个可执行文件 —— 装上就好，
 #: 和"这个插件坏了"是两件完全不同的事（标签在说谎）。
 MCP_MISSING_RUNTIME = "mcp_missing_runtime"
+
+#: 一次连接最多等多久（秒）。
+#:
+#: 没有它，一台卡住的服务器会把整个框架启动按在这里不动：
+#: `connect_external` 是 `submit(...)` 同步等结果，而 `submit` 默认
+#: 无限等。现场（2026-12-13 实测）：`@apify/actors-mcp-server` 缺 token 时
+#: 打印一句要求、然后不退出也不回 initialize —— 界面一直停在小窗。
+#: 60 秒覆盖 npx / uvx 首次下载安装的常态开销。
+MCP_CONNECT_TIMEOUT_SECONDS = 60.0
 
 #: 缺哪个可执行文件时该怎么跟用户说。只影响文案，不影响判定。
 _RUNTIME_HINTS = {
@@ -57,11 +68,74 @@ def missing_runtime_reason(name: str, cmd: str) -> str:
     """给用户看的那句话。不出现「不兼容 / 不支持 / 已屏蔽」。"""
     hint = _RUNTIME_HINTS.get(cmd.lower().replace(".cmd", "").replace(".exe", ""),
                               "它依赖的那个程序")
-    return ("外部 MCP 服务器「%s」要用命令 %s 启动，当前环境找不到此对象。"
-            "这不是兼容性问题 —— 装上%s之后重启尝试；"
-            "或改用 Python（python -m …）或 HTTP 型的 MCP 服务器。"
+    return (tr("外部 MCP 服务器「%s」需要命令 %s 启动，当前环境找不到此对象。"
+               "这不是兼容性问题，请在安装%s之后重启以尝试；"
+               "或改用 Python（python -m …）或 HTTP 型的 MCP 服务器。")
             % (name, cmd, hint))
 
+
+def _is_cancelled(exc: BaseException) -> bool:
+    import asyncio
+    seen: set = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, asyncio.CancelledError):
+            return True
+        if isinstance(cur, BaseExceptionGroup):
+            if any(_is_cancelled(e) for e in cur.exceptions):
+                return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
+def explain_connect_error(exc: BaseException) -> str:
+    """把异常（可能被 anyio 包成 ExceptionGroup）压成一句能看懂的话。"""
+    seen: set = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, BaseExceptionGroup) and cur.exceptions:
+            cur = cur.exceptions[0]
+            continue
+        if isinstance(cur, TimeoutError):
+            return tr("连接超时（%d 秒内未完成初始化），这可能是服务器被阻塞，"
+              "或者首次下载/安装太慢") % int(MCP_CONNECT_TIMEOUT_SECONDS)
+        text = str(cur).strip()
+        if text:
+            return "%s: %s" % (type(cur).__name__, text)
+        cur = cur.__cause__ or cur.__context__
+    return type(exc).__name__
+
+
+#: stderr 里这些形状的尾巴先打码再给用户看 —— 服务器自己可能会把凭据
+#: 原样打进错误里（不是我们的错误信息，但展示层在替它背书）。
+_STDERR_SECRET_PATTERNS = (
+    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-]{8,}"), r"\1***"),
+    (re.compile(r"(?i)((?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password)"
+                r"\s*[=:]\s*)\S+"), r"\1***"),
+    (re.compile(r"sk-[A-Za-z0-9_\-]{10,}"), "sk-***"),
+)
+
+
+def _with_server_output(name: str, log_start, reason: str) -> str:
+    """把服务器自己在 stderr 上说的最后一两句话接到原因后面。
+
+    现场（2026-12-13 实测）：`@sentry/mcp-server` 初始化时退出，stderr 写着
+    「Not authenticated. Run 'npx ... auth login' first.」，`brave` 写着
+    「BRAVE_API_KEY environment variable is required」—— 而用户看到的是
+    `McpError: Connection closed`。服务器已经说清楚了，是我们没接出来。
+    """
+    try:
+        from mcpx.client import mcp_stderr_tail
+        tail = mcp_stderr_tail(name, log_start)
+    except Exception:                                        # noqa: BLE001
+        tail = ""
+    if not tail:
+        return reason
+    for pattern, repl in _STDERR_SECRET_PATTERNS:
+        tail = pattern.sub(repl, tail)
+    return tr("%s；服务器输出：%s") % (reason, tail)
 
 @dataclass
 class MCPManager:
@@ -143,6 +217,11 @@ class MCPManager:
                 continue
 
             try:
+                from mcpx.client import mcp_log_size
+                log_start = mcp_log_size(name)
+            except Exception:                                    # noqa: BLE001
+                log_start = None
+            try:
                 if transport == "stdio":
                     server = submit(_connect_stdio(name, cfg))
                 elif transport in ("sse", "streamable_http"):
@@ -166,17 +245,133 @@ class MCPManager:
                     #   （`hits` 已经不是 1）。一个"修好也没救"的死结。
                     self._clear(name)
             except Exception as e:
+                # "需要登录"不是"坏了"：不记账、不屏蔽 —— 状态由令牌目录判定，
+                #   登录一次就恢复（见 `core/component_status` 的 needs_auth）。
+                try:
+                    from core.mcp_oauth import NeedsAuth
+                    if isinstance(e, NeedsAuth):
+                        print(f"[mcp] '{name}' 需要登录（令牌缺失或过期）")
+                        continue
+                except ImportError:
+                    pass
                 print(f"[mcp] WARNING: Failed to connect '{name}': {e}")
                 # 连不上的外部服务器要记账 + 屏蔽。
                 #   只 print 一行、不落任何状态时 —— "这台服务器挂了"
                 #   只在启动那一刻的终端里有一行字，而工具要么没注册（模型说
                 #   "我没有这个工具"），要么注册了、调用时才抛（模型自己去猜）。
+                reason = tr("无法连接外部 MCP 服务器：") + explain_connect_error(e)
+                reason = _with_server_output(name, log_start, reason)
                 self._record(name, code="mcp_connect_failed",
-                             reason="外部 MCP 服务器连不上：%s: %s" % (type(e).__name__, e),
-                             detail=str(e)[:2000])
+                             reason=reason, detail=str(e)[:2000])
 
         self._tools_registered += total
         return total
+
+
+    def reconnect(self, name: str) -> dict:
+        """按当前配置重连一台外部服务器（状态卡片上的「重连」）。
+
+        返回给界面的事实：成功给工具数；需要登录给 `needs_auth`；
+        缺运行环境 / 缺变量给具体缺什么；其余失败给异常名与消息。
+        失败时照旧记账（与启动那条同一套），失败原因才看得见。
+        """
+        from core.async_loop import submit
+        from core.mcp_oauth import NeedsAuth
+        from mcpx.client import register_external_server
+
+        name = str(name or "").strip()
+        if not name:
+            return {"ok": False, "error": "缺少 name"}
+
+        try:
+            loaded = {c.get("name"): c for c in _load_external_config()}
+        except Exception:                                        # noqa: BLE001
+            loaded = {}
+        raw: dict = {}
+        try:
+            from core.component_status import raw_external_servers
+            raw = next((c for c in raw_external_servers()
+                        if c.get("name") == name), {})
+        except Exception:                                        # noqa: BLE001
+            raw = {}
+        cfg = dict(loaded.get(name) or raw)
+        cfg["name"] = name
+        if not cfg.get("command") and not cfg.get("url"):
+            return {"ok": False, "error": "没有这台外部 MCP 服务器：%s" % name}
+        # 配置里写了但被变量筛掉的，先如实说缺什么 —— 别拿字面量去连。
+        try:
+            from core.component_status import missing_env_names
+            names = []
+            for key in ("headers", "env"):
+                block = raw.get(key) if isinstance(raw.get(key), dict) else {}
+                names += missing_env_names(*block.values())
+            if names:
+                return {"ok": False, "missing_env": sorted(set(names)),
+                        "error": "缺环境变量：%s" % "、".join(sorted(set(names)))}
+        except Exception:                                        # noqa: BLE001
+            pass
+        missing = missing_runtime(cfg)
+        if missing:
+            return {"ok": False, "missing_runtime": missing,
+                    "error": "找不到启动命令：%s" % missing}
+
+        old = self._external_servers.pop(name, None)
+        if old is not None:
+            try:
+                submit(old.aclose())
+            except Exception:                                    # noqa: BLE001
+                pass
+            try:
+                from bus.registry import unregister_owner
+                unregister_owner("mcp:" + name)
+            except Exception:                                    # noqa: BLE001
+                pass
+
+        import time as _time
+        try:
+            from mcpx.client import mcp_log_size
+            log_start = mcp_log_size(name)
+        except Exception:                                        # noqa: BLE001
+            log_start = None
+        transport = str(cfg.get("transport") or "stdio")
+        server = None
+        last: Exception | None = None
+        for attempt in (1, 2):
+            try:
+                if transport == "stdio":
+                    server = submit(_connect_stdio(name, cfg))
+                elif transport in ("sse", "streamable_http"):
+                    server = submit(_connect_http(name, cfg))
+                else:
+                    return {"ok": False, "error": "未知传输方式：%s" % transport}
+                last = None
+                break
+            except NeedsAuth as exc:
+                return {"ok": False, "needs_auth": True, "error": str(exc)}
+            except Exception as exc:                             # noqa: BLE001
+                last = exc
+                # 取消类错误往往是一次性断流：等半秒再试一次，
+                #   别把"重试一下就好"记成永久失败。
+                if attempt == 1 and _is_cancelled(exc):
+                    _time.sleep(0.5)
+                    continue
+                break
+        if last is not None:
+            reason = tr("重连失败：") + explain_connect_error(last)
+            reason = _with_server_output(name, log_start, reason)
+            self._record(name, code="mcp_connect_failed",
+                         reason=reason, detail=str(last)[:2000])
+            return {"ok": False, "error": reason}
+
+        if server and server._tools:
+            n = register_external_server(
+                server, trusted_output=cfg.get("trusted_output") is True,
+                egress=cfg.get("egress"))
+            self._external_servers[name] = server
+            self._clear(name)
+            self._tools_registered += n
+            return {"ok": True, "tools": n}
+        return {"ok": False, "error": "连接建立但没发现工具"}
 
     @staticmethod
     def _record(name: str, *, code: str, reason: str, detail: str = "") -> None:
@@ -338,8 +533,10 @@ class MCPManager:
 
 async def _connect_stdio(name: str, cfg: dict):
     """Async helper for stdio connections."""
+    import asyncio
+
     from mcpx.client import connect_stdio_server
-    return await connect_stdio_server(
+    return await asyncio.wait_for(connect_stdio_server(
         name=name,
         command=cfg["command"],
         args=cfg.get("args", []),
@@ -347,17 +544,28 @@ async def _connect_stdio(name: str, cfg: dict):
         # `plugin_root` 不是从配置里推断出来的，而是"这个 server 住在哪个
         #   插件目录"；入口只有这一个，显式声明才认。
         plugin_root=cfg.get("plugin_root"),
-    )
+    ), MCP_CONNECT_TIMEOUT_SECONDS)
 
 
 async def _connect_http(name: str, cfg: dict):
     """Async helper for HTTP connections."""
+    import asyncio
+
     from mcpx.client import connect_http_server
-    return await connect_http_server(
+    wants_oauth = bool(cfg.get("oauth")) or str(cfg.get("auth") or "").lower() == "oauth"
+    #: 传输方式取自配置（`sse` / `streamable_http`）；`http` 当作后者的别名。
+    transport = str(cfg.get("transport") or "streamable_http").strip().lower()
+    if transport == "http":
+        transport = "streamable_http"
+    if transport not in ("sse", "streamable_http"):
+        transport = "streamable_http"
+    return await asyncio.wait_for(connect_http_server(
         name=name,
         url=cfg["url"],
         headers=cfg.get("headers") or None,
-    )
+        oauth=wants_oauth,
+        transport=transport,
+    ), MCP_CONNECT_TIMEOUT_SECONDS)
 
 
 # ------------------------------------------------------------------
@@ -559,8 +767,12 @@ def _entries_from_servers(servers: dict, default_root: str | None = None) -> lis
             if _root:
                 entry["plugin_root"] = _root
         elif cfg.get("url"):
-            # HTTP transport (has a URL)
-            entry["transport"] = "streamable_http"
+            # HTTP transport (has a URL)。用户显式写了 `sse` 就照着连；
+            #   不写或写了别的，一律按 streamable_http（`http` 是它的别名）。
+            _t = str(cfg.get("transport") or "").strip().lower()
+            if _t == "http":
+                _t = "streamable_http"
+            entry["transport"] = _t if _t in ("sse", "streamable_http") else "streamable_http"
             entry["url"] = cfg["url"]
             # 认证头：展开 `${VAR}`；缺变量就跳过这个 server 并出声
             #   （fail-closed —— 发一个空 token 上去只会得到一次 401，而
@@ -572,6 +784,11 @@ def _entries_from_servers(servers: dict, default_root: str | None = None) -> lis
                 continue
             if hdrs:
                 entry["headers"] = hdrs
+            # 认证配置必须跟着走这一跳：消费点读的是转换后的条目，
+            #   只收在原始 cfg 里等于没写（症状是"配了 oauth 却按匿名连"）。
+            for key in ("oauth", "auth", "client_id", "client_secret", "scopes"):
+                if cfg.get(key) not in (None, ""):
+                    entry[key] = cfg[key]
         else:
             print(f"[mcp] WARNING: Server '{name}' missing 'command' or 'url' — skipped")
             continue

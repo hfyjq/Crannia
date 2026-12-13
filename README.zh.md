@@ -19,7 +19,7 @@
 Crannia 是一个开源的通用型 Agent，可以协助完成事项，或构筑您的想法。
 
 <p align="center">
-  <img src="docs/screenshots/demo-zh.png" alt="Crannia 主界面（隐私模式演示页）" width="920">
+  <img src="docs/screenshots/demo-zh.png" alt="Crannia 主界面" width="920">
 </p>
 
 ## 快速开始
@@ -106,7 +106,7 @@ Crannia 会读取 Claude Code、Codex、WorkBuddy 等应用的技能 / 钩子 / 
 
 | 组件 | 读取位置 | 支持度 |
 |---|---|---|
-| 技能 | `skills/` · `data/skills/`（用户自装） · `.agents/skills/` · `~/.agents/skills/` · `~/.claude/skills/` · `~/.codex/skills/.system` | `SKILL.md` 的 frontmatter（`name` / `description`）＋正文。注意，这里不包含带 `manifest.yaml` 的类型，此类型会被包含在其它方法中 |
+| 技能 | `skills/` · `data/skills/`（用户自装） · `.agents/skills/` · `~/.agents/skills/` · `~/.claude/skills/` · `~/.codex/skills/.system` · 插件包（`plugins/` 等，含两个插件缓存） | `SKILL.md` 的 frontmatter（`name` / `description`）＋正文。注意，这里不包含带 `manifest.yaml` 的类型，此类型会被包含在其它方法中 |
 | 子 agent | `agents/` · `.agents/agents/` · `~/.agents/agents/` · `~/.claude/agents/` | `name` · `description` · `tools` · `maxTurns`；正文为角色说明。仅能压低当前档位的预算，不允许向上，使用 `maxTurns` 以变动。 |
 | 钩子 | `data/hooks.json` · `~/.claude/settings.json` · `<工作区>/.crannia/hooks.json` · `<工作区>/.claude/settings.json` | 事件被认作一个子集，见下。 |
 | 插件包 | `plugins/` · `.agents/plugins/` · `~/.agents/plugins/` · 两个插件缓存目录 | `plugin.json` · `.mcp.json` · `skills/` · `agents/` · `hooks/hooks.json`。`commands/`，在此类别的条目是可以读取的，但并没有对应的装载器 |
@@ -124,7 +124,7 @@ Crannia 会读取 Claude Code、Codex、WorkBuddy 等应用的技能 / 钩子 / 
 
 ## 安全边界
 
-Crannia 提供的是围栏，不是沙箱。在有重要数据的机器上运行之前，请先阅读下文并明确您充分了解了内容：
+Crannia 提供的是围栏，而非沙箱。在有重要数据的机器上运行之前，请先阅读下文并明确您充分了解了内容：
 
 - **可执行代码的入口不止一个。** `run_command`（跑 shell）与 `run_program`（子进程里
   跑 Python，带 `-I` 隔离）是两条任意代码路径；钩子、外部 MCP 服务器，以及技能与

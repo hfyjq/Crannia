@@ -464,7 +464,7 @@ def test_channels_do_not_await_execute():
     bad = []
     for p in sorted((root / "channels").rglob("*.py")):
         if p.parent.name == "cli_channel":
-            continue          # CLI：`input()` 阻塞是它自己的语义（设计 §6 残余①）
+            continue          # CLI：`input()` 阻塞是它自己的语义（残余①）
         try:
             if _execute_calls(p.read_text(encoding="utf-8", errors="replace")):
                 bad.append(str(p.relative_to(root)))

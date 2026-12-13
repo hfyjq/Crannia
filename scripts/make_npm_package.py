@@ -192,7 +192,12 @@ def main(argv=None) -> int:
     if args.stamp_manifest:
         return _stamp(Path(args.stamp_manifest), str(__version__))
     if args.wait_mirror:
-        return _mirror_meta(str(__version__)) is not None and 0 or 1
+        # 写清楚，别用 `X is not None and 0 or 1` —— 那个表达式的优先级
+        # 让成功也返回 1（`True and 0` 得到 0，再 `0 or 1` 得到 1），
+        # 于是"镜像已同步"被上游当成失败（2026-12-13 实测，日志明明是 in sync）。
+        if _mirror_meta(str(__version__)) is not None:
+            return 0
+        return 1
 
     if not (SRC / "core" / "version.py").is_file():
         print("[npm] 找不到 %s —— 先 npm run package" % SRC)

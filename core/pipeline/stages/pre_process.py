@@ -460,7 +460,8 @@ class PreProcessStage(Stage):
     def _cmd_mcp(self, ctx: StageContext, user_input: str) -> StageContext:
         # ---- /mcp ----
         ctx.metadata["stop"] = True
-        ctx.response = _handle_mcp_command()
+        rest = user_input[len("/mcp"):].strip()
+        ctx.response = _handle_mcp_command(rest)
         return ctx
 
     def _cmd_prompts(self, ctx: StageContext, user_input: str) -> StageContext:
@@ -1389,8 +1390,56 @@ def _plugin_preview_text(info: dict) -> str:
     return "\n".join(lines)
 
 
-def _handle_mcp_command() -> str:
-    """处理 /mcp —— 显示 MCP 服务器状态。"""
+def _handle_mcp_auth_command(parts: list[str]) -> str:
+    """`/mcp login|logout|status <名字>` —— 登录相关的那三条。"""
+    action = parts[0].lower()
+    name = parts[1] if len(parts) > 1 else ""
+    if not name:
+        return "用法：/mcp %s <服务器名>" % action
+    from core import mcp_oauth
+
+    if action == "logout":
+        removed = mcp_oauth.forget(name)
+        return ("已清除 %s 的登录凭据。" % name) if removed else (
+            "%s 本来就没有登录凭据。" % name)
+    if action == "status":
+        st = mcp_oauth.login_status(name)
+        state = st.get("status") or "idle"
+        if state == "done":
+            return "登录已完成：%s" % name
+        if state == "error":
+            return "登录没有完成：%s%s" % (name, ("（" + st.get("error", "")) if st.get("error") else "")
+        if state == "pending":
+            return "登录还在等浏览器回调：%s\n%s" % (name, st.get("auth_url") or "")
+        return "%s 现在没有进行中的登录。" % name
+
+    cfg = None
+    try:
+        from core.component_status import raw_external_servers
+        cfg = next((c for c in raw_external_servers() if c.get("name") == name), None)
+    except Exception:                                            # noqa: BLE001
+        cfg = None
+    if cfg is None:
+        return "没有这台 MCP 服务器：%s" % name
+    url = str(cfg.get("url") or "")
+    if not url:
+        return "%s 不是 HTTP 型服务器，不需要登录。" % name
+    try:
+        got = mcp_oauth.start_login(name, url, cfg=cfg, open_browser=True)
+    except Exception as e:                                       # noqa: BLE001
+        return "登录没有开始：%s: %s" % (type(e).__name__, e)
+    return "\n".join([
+        "请在浏览器里完成授权（也可以手动打开下面的地址）：",
+        got["auth_url"],
+        "完成后运行 /mcp status %s 查看结果。" % name,
+    ])
+
+
+def _handle_mcp_command(rest: str = "") -> str:
+    """处理 /mcp —— 显示 MCP 服务器状态；支持 login / logout / status。"""
+    parts = (rest or "").split()
+    if parts and parts[0].lower() in ("login", "logout", "status"):
+        return _handle_mcp_auth_command(parts)
     try:
         from mcpx.manager import (get_manager, _load_external_config,
                                   missing_runtime)

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { ChevronRight, Plug, Plus, Wrench, X } from "lucide-react";
+import { ChevronRight, Plus, Wrench, X } from "lucide-react";
 import { jsonRequest } from "./api.js";
-import { McpPanel } from "./McpPanel.jsx";
+import { McpConnectors } from "./McpConnectors.jsx";
 import { useModalClose } from "./use-modal-close.js";
 import { loadLastDir, saveLastDir } from "./last-dir.js";
 import {
@@ -63,9 +63,6 @@ export function Skills({ skills, connected, client, notify, onRefresh }) {
   const detail = detailName
     ? (rows.find((r) => r.kind === "skill" && r.skill.name === detailName) || {}).skill
     : null;
-  //: MCP 管理那个浮窗开着没有（与集合浮窗互斥 —— 两个 `.backdrop`
-  //:   同时挂上去就是两层遮罩，用户只看得见上面那个）。
-  const [mcpOpen, setMcpOpen] = useState(false);
   //:点开一张卡片就展开多一点、展示全部内容，点一下 × 又平滑缩回去。
   //:一次只开一个（存名字，不存布尔）—— 两张卡同时摊开会让这一屏
   //:长得不像卡片墙了；而且「点开一个卡片」本来就是单数的说法。
@@ -84,6 +81,10 @@ export function Skills({ skills, connected, client, notify, onRefresh }) {
   //:   两种形态（声明式 / 老式）共用同一个 `cfgName`，所以一个钩子就够。
   const { closing, requestClose } = useModalClose(() => setCfgName(""),
                                                   { opened: !!cfgName });
+  //: 详情浮窗 / 外部来源集合浮窗也要「先播退场、再卸载」——
+  //:   直接 `setDetailName("")` 会当场卸载，看到的是闪现。
+  const detailClose = useModalClose(() => setDetailName(""), { opened: !!detailName });
+  const rootClose = useModalClose(() => setOpenRoot(""), { opened: !!openRoot });
   //:正在改哪一条（空串 = 新建）。不静默覆盖：同名时会被拦。
   const [cfgEditing, setCfgEditing] = useState("");
   //: 条目名（GitHub 那种 `named: true` 的配置才有）。
@@ -331,10 +332,7 @@ export function Skills({ skills, connected, client, notify, onRefresh }) {
     <section className="page">
       <div className="page-head">
         <div><small>CRANNIA</small><h1>{t("技能与连接器")}</h1></div>
-        {/* MCP 管理点击后是个浮窗 ——
-            连接器那一半的入口就在这儿（技能那一半是下面那一片卡片）。 */}
         <div className="skill-head-actions">
-          <button onClick={() => setMcpOpen(true)}><Plug size={15} />{t("MCP 管理")}</button>
           <button disabled={busy === "__install__"} onClick={pickAndInstall}><Plus size={15} />{t("添加技能")}</button>
         </div>
       </div>
@@ -396,10 +394,25 @@ export function Skills({ skills, connected, client, notify, onRefresh }) {
             const badge = sourceBadge(s);
             const blocked = isBlocked(s);
             const mode = uninstallMode(s);
+            const st = s.status || {};
+            const stLabel = ({
+              needs_config: t("需要配置"),
+              failing: t("体检失败"),
+              warning: t("告警"),
+              disabled: t("已停用"),
+            })[st.state] || "";
+            const stClass = ({
+              needs_config: "skill-badge-warn",
+              failing: "skill-badge-blocked",
+              warning: "skill-badge-warn",
+              disabled: "skill-badge-muted",
+            })[st.state] || "skill-badge-muted";
+            const flagged = !blocked && !!st.state && st.state !== "ok";
             return (
               <div className={"skill" + (blocked ? " blocked" : "")
+                              + (flagged ? " flagged" : "")
                               + (s.state === "off" ? " off" : "")} key={s.name}
-                   onClick={blocked ? () => setDetailName(s.name) : undefined}>
+                   onClick={(blocked || flagged) ? () => setDetailName(s.name) : undefined}>
                 <Wrench size={17} />
                 <div className="skill-main">
                   <b>{s.name}</b>
@@ -410,6 +423,12 @@ export function Skills({ skills, connected, client, notify, onRefresh }) {
                     {/* 不兼容的模块只显示已屏蔽 ——
                         原因没有丢，它挪进详情浮窗（点这张卡打开）。 */}
                     {blocked && <i className="skill-badge skill-badge-blocked">{t(BLOCKED_MARK)}</i>}
+                    {/* 能跑但没配全 / 体检有问题：先说一句，点开看原因与下一步。 */}
+                    {flagged && (
+                      <i className={"skill-badge " + stClass}
+                         title={[st.detail, st.next].filter(Boolean).join(" · ")}>
+                        {stLabel}</i>
+                    )}
                   </span>
                   {!!s.service && (
                     <span className={"skill-service " + serviceTone(s.service)}
@@ -593,42 +612,79 @@ export function Skills({ skills, connected, client, notify, onRefresh }) {
       })()}
 
       {detail && (
-        <div className="backdrop"
-             onClick={(e) => { if (e.target === e.currentTarget) setDetailName(""); }}>
+        <div className={"backdrop" + (detailClose.closing ? " closing" : "")}
+             onClick={(e) => { if (e.target === e.currentTarget) detailClose.requestClose(); }}>
           <section className="skill-panel" role="dialog" aria-modal="true">
             <div className="skill-panel-head">
               <h2 className="skill-panel-title">{detail.name}</h2>
               <button className="skill-panel-close" title={t("关闭")}
                       aria-label={t("关闭")}
-                      onClick={() => setDetailName("")}><X size={16} /></button>
+                      onClick={detailClose.requestClose}><X size={16} /></button>
             </div>
             <div className="skill-panel-body">
               <span className="skill-meta">
                 <i className={"skill-badge skill-badge-" + sourceBadge(detail).cls}>
                   {sourceBadge(detail).text}</i>
-                <i className="skill-badge skill-badge-blocked">{t(BLOCKED_MARK)}</i>
+                {/* 只有真被屏蔽才挂「已屏蔽」：`warning` / `needs_config`
+                    是"能跑但有话要说"，不是屏蔽（用户看到的标签必须是真的）。 */}
+                {isBlocked(detail) && (
+                  <i className="skill-badge skill-badge-blocked">{t(BLOCKED_MARK)}</i>
+                )}
+                {!isBlocked(detail) && detail.status && detail.status.state
+                 && detail.status.state !== "ok" && (
+                  <i className={"skill-badge " + ({
+                    needs_config: "skill-badge-warn",
+                    failing: "skill-badge-blocked",
+                    warning: "skill-badge-warn",
+                    disabled: "skill-badge-muted",
+                  })[detail.status.state] || "skill-badge-muted"}>
+                    {({
+                      needs_config: t("需要配置"),
+                      failing: t("体检失败"),
+                      warning: t("告警"),
+                      disabled: t("已停用"),
+                    })[detail.status.state] || detail.status.state}</i>
+                )}
                 {detail.kind === "prompt" && (
                   <i className="skill-badge skill-badge-prompt">{t("指令型")}</i>
                 )}
               </span>
               <p className="skill-detail-desc">{detail.description || t("CRANNIA 技能")}</p>
               {/* 收起时只说「已屏蔽」，证据在这一格（点开卡片即可看见详细的报错信息）。 */}
-              <div className="skill-detail-sec">
-                <h3>{t("为什么被屏蔽")}</h3>
-                <p className="skill-why">{blockedText(detail)}</p>
-              </div>
+              {isBlocked(detail) && (
+                <div className="skill-detail-sec">
+                  <h3>{t("为什么被屏蔽")}</h3>
+                  <p className="skill-why">{blockedText(detail)}</p>
+                </div>
+              )}
               <div className="skill-detail-sec">
                 <h3>{t("位置")}</h3>
                 <p className="skill-where">{detail.path || t("（未提供）")}</p>
               </div>
+              {detail.status && detail.status.state !== "ok" && (
+                <>
+                  <div className="skill-detail-sec">
+                    <h3>{t("原因")}</h3>
+                    <p className="skill-why">{detail.status.detail || t("（未提供）")}</p>
+                  </div>
+                  {!!detail.status.next && (
+                    <div className="skill-detail-sec">
+                      <h3>{t("下一步")}</h3>
+                      <p>{detail.status.next}</p>
+                    </div>
+                  )}
+                </>
+              )}
               <div className="skill-detail-actions">
-                <button className="skill-btn" disabled={busy === detail.name}
-                        onClick={async () => { await doRelease(detail); setDetailName(""); }}>
-                  {t("解封")}</button>
+                {isBlocked(detail) && (
+                  <button className="skill-btn" disabled={busy === detail.name}
+                          onClick={async () => { await doRelease(detail); detailClose.requestClose(); }}>
+                    {t("解封")}</button>
+                )}
                 {uninstallMode(detail) !== "none" && (
                   <button className="skill-btn skill-btn-danger"
                           disabled={busy === detail.name}
-                          onClick={() => { setDetailName(""); onUninstallClick(detail); }}>
+                          onClick={() => { detailClose.requestClose(); onUninstallClick(detail); }}>
                     {t("卸载")}</button>
                 )}
               </div>
@@ -637,19 +693,18 @@ export function Skills({ skills, connected, client, notify, onRefresh }) {
         </div>
       )}
 
-      {/* MCP 管理 —— 与集合浮窗同一个外壳（不新造第三种）。 */}
-      {mcpOpen && (
-        <McpPanel client={client} notify={notify} onClose={() => setMcpOpen(false)} />
-      )}
+      {/* 连接器 —— 与技能卡同一个壳，纵向摆在技能下面。 */}
+      <McpConnectors client={client} notify={notify} />
 
       {open && (
-        <div className="backdrop" onClick={(e) => { if (e.target === e.currentTarget) setOpenRoot(""); }}>
+        <div className={"backdrop" + (rootClose.closing ? " closing" : "")}
+             onClick={(e) => { if (e.target === e.currentTarget) rootClose.requestClose(); }}>
           <section className="skill-panel" role="dialog" aria-modal="true">
             <div className="skill-panel-head">
               <h2 className="skill-panel-title">{open.title}</h2>
               <button className="skill-panel-close" title={t("关闭")}
                       aria-label={t("关闭")}
-                      onClick={() => setOpenRoot("")}><X size={16} /></button>
+                      onClick={rootClose.requestClose}><X size={16} /></button>
             </div>
             <p className="skill-panel-note">
               {/* 带表达式的句子走动态通道：模板里写占位符、值按名字传。

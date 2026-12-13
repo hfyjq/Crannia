@@ -986,6 +986,12 @@ PROCESS_SHARED: Tuple[ProcessState, ...] = (
         "⚠️ `/clear` 不清它（它认的是库，不是会话）；"
         "`goal.reset_for_tests()` 会清它（测试之间会换 sandbox）。"),
     ProcessState(
+        "_pending", "core/mcp_oauth.py::_pending",
+        "★ `_lock` 护着读写（登录由 web 请求线程与回调线程同时碰）",
+        "★ **进行中的 OAuth 登录**（按服务器名键：verifier / state / 回环监听器）。"
+        "它是一次交互的临时态，不落盘；`/clear` 不清（与哪段对话无关）。"
+        "同名再次登录会整条替换。"),
+    ProcessState(
         "_CHECKED", "core/goal.py::_CHECKED",
         "★ 无锁：只有 `add` / `clear`，元素是会话键字符串 ——"
         "两个方向写进去的都只是「查过了」，没有会分叉的事实",

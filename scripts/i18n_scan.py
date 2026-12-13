@@ -239,7 +239,7 @@ BLOCKS: dict[str, dict] = {
             #   漏了它，这个文件里的每一句都进不了表 —— 而英文界面照样在用它们，
             #   于是 `en.json` 里那几条永远对不上工作表（表现为"孤儿"）。
             {"js": "packages/ui/src/SkillConfig.jsx"},
-            {"js": "packages/ui/src/McpPanel.jsx"},
+            {"js": "packages/ui/src/McpConnectors.jsx"},
             {"js": "packages/ui/src/Channels.jsx"},
             {"js": "packages/ui/src/channels-model.js"},
             # 技能声明的字段文案（`manifest.yaml` 的 `config.fields`）。

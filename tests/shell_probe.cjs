@@ -1,4 +1,4 @@
-// preload 沙箱的**行为读者**（`G15`，2026-10-14；`G6` 补 fail-closed，2026-10-17）——
+// preload 沙箱的**行为读者**（2026-10-14；fail-closed，2026-10-17）——
 // 真跑 `preload.cjs`，看它到底暴露了什么、以及**拿不到路径时到底答什么**。
 //
 // 用法: node tests/shell_probe.cjs apps/desktop/preload.cjs

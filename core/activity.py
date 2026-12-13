@@ -92,7 +92,7 @@ def sub_hint(name: str, args: dict | None, *, max_len: int = 300) -> str:
 # 阶段性摘要的类别（步骤流被"自言自语"切成一段一段时，那一段的标题）
 # ------------------------------------------------------------------
 
-#: 一句话摘要只认三类 —— 与用户给的措辞逐字对应：
+#: 一句话摘要只认三类 —— 三类措辞逐字对应：
 #:   "运行了命令" / "修改了文件" / "联网查询了信息"。
 #:
 #: `file` 只收"改动工作区里的文件"的那些。发邮件 / ssh / github 远端写
@@ -192,6 +192,10 @@ _VERBS: dict[str, str] = {
     # `arg_hint` 取不出一个能看的短标识（`content` 还在 `_SKIP_KEYS` 里，
     # 那是对的：整份清单不该出现在活动行上）。件数在工具回执里，不在这里。
     "todo_write":                "正在更新任务清单",
+    # 组件状态查询。参数是 kind / name 两个枚举或短名，不给 `{arg}`。
+    "component_status":          "正在检查组件状态",
+    "mcp_check":                 "正在检查 MCP 服务器",
+    "mcp_logs":                  "正在读取 MCP 日志",
     # 后台任务：查 / 等 / 取消。参数是 task_id + action 枚举，不给 `{arg}`
     # （task_id 对人没有意义，action 是枚举 —— 同 `computer` 那条判据）。
     "task":                      "正在查看后台任务",
@@ -336,6 +340,7 @@ _VERBS: dict[str, str] = {
     "final_output":              "正在提交结构化输出",
     "web_request":               "正在发送请求 {arg}",
     "skill_config_write":        "正在写入技能配置 {arg}",
+    "mcp_config_set":            "正在写入 MCP 配置 {arg}",
     # SSH / 网络诊断
     "ssh_exec":                  "正在远端执行命令 {arg}",
     "ssh_upload":                "正在上传文件到远端 {arg}",
@@ -537,6 +542,8 @@ _SEARCH_HINTS: dict[str, str] = {
                    "curl 一个请求、用 api 查一下",
     "skill_config_write": "把私钥路径填上、帮我配 ssh、把密码写到设置里、"
                           "改一下 ssh 的用户名",
+    "mcp_config_set": "帮我把 MCP 配置填上、加一个 MCP 服务器、"
+                      "把 token 填进请求头、改一下那个服务器的地址或启动命令",
     # SSH / 网络诊断 - 用户会怎么问这几件事
     "ssh_exec": "连上那台服务器执行命令、远程跑一条命令、"
                 "在树莓派上装个东西、ssh 上去看日志",

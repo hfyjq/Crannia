@@ -3,7 +3,7 @@ import "./boot-skeleton.css";
 
 // 主窗拉起后的骨架屏。
 //
-// 收尾判据（2026-12-10 用户定）：那句「Agent 还没启动」消失后 0.25 秒。
+// 收尾判据：那句「Agent 还没启动」消失后 0.25 秒。
 //  那句话（`Welcome` 的提示 / 状态栏的「服务已连接」）的开关只有一个布尔
 //  —— `status.framework_running`。App 每次状态刷新都把它经
 //  `crannia:framework` 事件播出来（数据仍只有 `/api/status` 一个来源），

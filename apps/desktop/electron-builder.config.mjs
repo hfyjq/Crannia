@@ -214,7 +214,7 @@ export default {
   //: TUI 的入口（2026-11-21）：`bin\crannia.cmd` 是安装器要拷到
   //:   PATH 目录（`%LOCALAPPDATA%\Microsoft\WindowsApps`）的那一份。
   //:   代码在 `resources/app/tui`、解释器在 `resources/primary-runtime` ——
-  //:   启动器自己认这个布局（见 `tui/crannia.cmd` 的 A0 段）。
+  //:   启动器自己认这个布局（见 `tui/crannia.cmd`）。
   //:   Linux 那份是 `bin/crannia.sh`（同一个布局，同一个启动器判据）。
   extraFiles: [
     { from: join(ROOT, "tui", "crannia.cmd"), to: "bin/crannia.cmd" },

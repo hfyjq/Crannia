@@ -242,7 +242,7 @@ def test_flag_is_cleared_at_turn_end_by_the_scheduler():
         "轮末没清标志 —— 它会一直留着，误杀这个会话后面每一轮"
     )
     assert key == "workspace:private", (
-        f"会话键的形态变了（{key}）—— §8.1 #3 起私聊跨通道同一条；"
+        f"会话键的形态变了（{key}）—— 私聊跨通道同一条；"
         f"形态由 core/session_key.py 一处给"
     )
     print("  [ok] 调度器在**轮末**清掉标志（真调度器、真事件、真键）")

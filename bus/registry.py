@@ -126,11 +126,16 @@ _EXPLICIT_PERMS: dict[str, str] = {
     "run_program": "admin",   # 子进程里能跑任意 Python（不是沙箱）
     # 工具发现 / 执行 / 子 agent / 造包 / 清单
     "search_tools": "read",   # 检索工具目录，零副作用
+    "component_status": "read",  # 只读组件的现状与下一步，不改任何状态
+    "mcp_logs": "read",          # 只读日志尾巴
+    "mcp_check": "write",        # 连不上时它会当场重连（会动进程状态）
     "run_command":  "admin",  # 全仓唯一能执行任意命令的东西（不是沙箱）
     # 带自定义头的 HTTP 请求：能发 POST 这类有副作用的方法，按 write。
     "web_request":  "write",
     # 技能配置写入口：改的是持久安全配置，按 write。
     "skill_config_write": "write",
+    # MCP 配置写入口：改的是持久配置（可能含请求头/环境变量里的秘密），按 write。
+    "mcp_config_set": "write",
     # 接管 —— 它直接控制用户的鼠标键盘。
     #   `admin` 同时让它进并发判定的串行那一支（输入必须串行，没有并发可言）。
     "computer":     "admin",
@@ -246,6 +251,9 @@ _EXPLICIT_DESTRUCTIVE: dict[str, bool] = {
     "run_program": True,      # 子进程能跑任意 Python，按"改得回来吗"判 True
     # 工具发现 / 执行 / 子 agent / 造包 / 清单
     "search_tools": False,
+    "component_status": False,  # 纯查询，不改任何状态
+    "mcp_logs": False,
+    "mcp_check": False,         # 重连可逆，不删东西
     # 读的是服务器已经公开的资源，不写、不删、不调用工具。
     "mcp_resource": False,
     # 只把这一轮的结果交给框架，不改外部状态。
@@ -260,6 +268,9 @@ _EXPLICIT_DESTRUCTIVE: dict[str, bool] = {
     #   让兜底闸接住（这条要求"先问一次"）。代价是它每次调用都问；
     #   这是有意的：改安全配置本来就该每次问。
     "skill_config_write": True,
+    # MCP 配置写：同一条判据（改的是持久配置，可能写进凭据）。
+    #   没有自己的审批发射点，所以要 destructive=True 让兜底闸每次先问。
+    "mcp_config_set": True,
     # 接管能做出不可逆的事（删数据 / 付款）。
     #   判据「改得回来吗」，True。它不会因此每次调用都被问：
     #     它已经在 `core/agent_loop._APPROVAL_CAPABLE_TOOLS` 里
@@ -393,6 +404,8 @@ _EXPLICIT_REVIEW_INPUT: dict[str, str] = {
     # 出网请求：分类器要看的是"往哪发、用什么方法、带什么头与体"。
     "web_request":   "URL、方法、自定义请求头与请求体",
     "skill_config_write": "要写的技能、条目与字段（秘密字段只写名字）",
+    # MCP 配置：分类器要看的是"往哪连、用什么命令、带什么头/变量"（值是用户给的）。
+    "mcp_config_set": "服务器名与配置字段（地址/命令/参数/请求头与变量的名字与去向）",
     # 出站：分类器要看的是"发给谁、发了什么"。
     #   它本来就是 `destructive`（收不回来），所以不要 `none` ——
     #   给 `none` 等于把一次对外发送从分类器眼前拿掉。
@@ -454,6 +467,10 @@ _EXPLICIT_REVIEW_INPUT: dict[str, str] = {
     "request_compaction": "",
     # 交给分类器看的是"要删哪一条"这个名字 —— 它本身就是全部输入。
     "memory_delete": "name 是要删的那一条记忆的标题；没有别的输入。",
+    # 它只认一个"服务器名"（用户自己在配置里写的那一条），参数里没有
+    #   可判的内容 —— 真正的动作（起进程 / 连地址）完全由那条配置决定，
+    #   而配置本身就是用户写的。声明 none 是如实，不是放行。
+    "mcp_check": "",
 }
 #
 # 上面用空串表示 `none` 是这个字面表的写法（省得每行都写 `"none"`）；
@@ -2030,6 +2047,218 @@ def register_todo_tool() -> None:
         return
     from core.todos import TODO_TOOL_SCHEMA, todo_write
     register_tool("todo_write", todo_write, TODO_TOOL_SCHEMA)
+
+
+def register_component_tool() -> None:
+    """注册 `component_status`。由 `init_bus` 调用（幂等）。
+
+    MCP 服务器与技能的统一状态查询：模型拿到的不是"失败了"，而是
+    状态 + 原因 + 下一步。按需发现，不常驻 —— 平时用不到它时不为 schema 付费。
+    """
+    if "component_status" in _registry["tools"]:
+        return
+    from core import component_status
+
+    schema = {
+        "description": (
+            "查看 MCP 服务器与技能现在能不能用：状态、原因、下一步。"
+            "组件连不上、缺配置、需要登录、被屏蔽时先调它，"
+            "按返回的 next 动作去修或告诉用户怎么做；不要猜原因。"
+            "MCP 条目还带一份 config 摘要（传输方式、地址/命令、头与变量的名字，"
+            "不含任何值）—— 用户卡住时用它指出具体要改哪一格。"),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": ["all", "mcp", "skill"],
+                    "default": "all",
+                    "description": "只看某一类组件",
+                },
+                "name": {
+                    "type": "string",
+                    "description": "只看某一个组件（省略则列全部）",
+                },
+            },
+        },
+    }
+
+    def _handler(kind="all", name="", **_kw):
+        kind = str(kind or "all")
+        wanted = str(name or "").strip()
+        entries: list[dict] = []
+        if kind in ("all", "mcp"):
+            entries += component_status.mcp_entries()
+        if kind in ("all", "skill"):
+            entries += component_status.skill_entries()
+        if wanted:
+            entries = [e for e in entries if e.get("name") == wanted]
+            if not entries:
+                return {"success": False,
+                        "error": "没有这个组件：%s（先不带 name 调一次看全表）" % wanted}
+        return {"success": True,
+                "summary": component_status.summary(entries),
+                "components": entries}
+
+    register_tool("component_status", _handler, schema)
+
+
+def register_mcp_tools() -> None:
+    """注册 `mcp_check` / `mcp_logs`。由 `init_bus` 调用（幂等，按需发现）。
+
+    `mcp_check`：一台服务器的现状；连不上时当场重连一次并回报结果。
+    `mcp_logs`：读它子进程的 stderr 尾巴（桌面版不是真终端，日志落文件）。
+    两个都只针对已经配置的服务器 —— 安装仍然要人点头。
+    """
+    from core import component_status
+    from mcpx.client import mcp_log_path
+
+    if "mcp_check" not in _registry["tools"]:
+        check_schema = {
+            "description": (
+                "Check one configured MCP server: state, reason, next step, "
+                "and a safe config summary (no secret values). If it is "
+                "failing, this reconnects it once and reports the outcome. "
+                "Use it before telling the user a server is broken."),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Server name"},
+                },
+                "required": ["name"],
+            },
+        }
+
+        def _check(name="", **_kw):
+            name = str(name or "").strip()
+            if not name:
+                return {"success": False, "error": "Missing name"}
+            def _entry():
+                return {e["name"]: e for e in component_status.mcp_entries()}.get(name)
+            entry = _entry()
+            if entry is None:
+                return {"success": False,
+                        "error": "No such MCP server: %s (call component_status first)" % name}
+            state = entry.get("state")
+            if state != component_status.FAILING:
+                return {"success": state == component_status.OK, **entry}
+            try:
+                from mcpx.manager import get_manager
+                got = get_manager().reconnect(name)
+            except Exception as exc:                             # noqa: BLE001
+                return {"success": False, "state": component_status.FAILING,
+                        "detail": "%s: %s" % (type(exc).__name__, exc),
+                        "next": "Read mcp_logs, or restart the framework."}
+            after = _entry() or entry
+            out = {"success": bool(got.get("ok")), **after}
+            if got.get("error"):
+                out["detail"] = got["error"]
+            if not out.get("next"):
+                out["next"] = ("Reconnected." if got.get("ok")
+                               else "Read mcp_logs; disable it if it keeps failing.")
+            return out
+
+        register_tool("mcp_check", _check, check_schema)
+
+    if "mcp_logs" not in _registry["tools"]:
+        logs_schema = {
+            "description": (
+                "Read the tail of one MCP server's stderr log. Use it after "
+                "mcp_check reports a failure; do not paste secrets from it."),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Server name"},
+                    "lines": {"type": "integer", "default": 80,
+                              "minimum": 1, "maximum": 500},
+                },
+                "required": ["name"],
+            },
+        }
+
+        def _logs(name="", lines=80, **_kw):
+            name = str(name or "").strip()
+            if not name:
+                return {"success": False, "error": "Missing name"}
+            try:
+                path = mcp_log_path(name)
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                return {"success": True, "name": name, "log": "",
+                        "message": ("No log file for this server yet "
+                                    "(stdout/stderr may go straight to the console).")}
+            try:
+                want = max(1, min(int(lines or 80), 500))
+            except (TypeError, ValueError):
+                want = 80
+            tail = "\n".join(text.splitlines()[-want:])[-4000:]
+            return {"success": True, "name": name, "path": str(path), "log": tail}
+
+        register_tool("mcp_logs", _logs, logs_schema)
+
+
+def register_mcp_config_tool() -> None:
+    """注册 `mcp_config_set`（按需发现）。
+
+    用户明确要求"帮我加 / 填一个 MCP 服务器"时，模型用它把配置落盘。
+    与连接器面板共用 `core/mcp_config` 的校验与原子写 —— 两个入口一个口径。
+    值（请求头 / 环境变量）只写不回显；落盘后可选重连。
+    """
+    if "mcp_config_set" in _registry["tools"]:
+        return
+
+    schema = {
+        "description": (
+            "新增或修改一台外部 MCP 服务器的配置（data/mcp_servers.json）。"
+            "只在用户明确要求你帮忙填/改 MCP 配置时使用；缺的值问用户，不要编造。"
+            "请求头/环境变量里的秘密只写不回显。会先经过一次审批。"
+            "保存后默认重连一次并回报工具数；需要浏览器授权的服务器请用户去点「登录」。"),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "服务器名（新建或覆盖的那一条）"},
+                "config": {
+                    "type": "object",
+                    "description": ("配置字段：command / args / url / env / headers / "
+                                    "oauth / auth / client_id / client_secret / scopes / "
+                                    "transport / trusted_output"),
+                },
+                "reconnect": {"type": "boolean", "default": True,
+                              "description": "保存后是否立刻重连并回报结果"},
+            },
+            "required": ["name", "config"],
+        },
+    }
+
+    def _set(name="", config=None, reconnect=True, **_kw):
+        from core import mcp_config as MC
+
+        name = str(name or "").strip()
+        cfg, err = MC.normalize(name, config if isinstance(config, dict) else {})
+        if err:
+            return {"success": False, "error": err}
+        try:
+            MC.save(name, cfg)
+        except OSError as exc:
+            return {"success": False,
+                    "error": "%s: %s" % (type(exc).__name__, exc)}
+        out = {"success": True, "name": name, "written_keys": sorted(cfg),
+               "message": "已保存；值不会回显。"}
+        if reconnect:
+            try:
+                from mcpx.manager import get_manager
+                got = get_manager().reconnect(name)
+            except Exception as exc:                             # noqa: BLE001
+                got = {"ok": False,
+                       "error": "%s: %s" % (type(exc).__name__, exc)}
+            out["reconnect"] = got
+            out["success"] = bool(got.get("ok")) or bool(got.get("needs_auth"))
+            if not out["success"]:
+                out["next"] = ("看 mcp_logs 的尾巴；缺凭据就先问用户要，"
+                               "需要登录就让用户点「登录」。")
+        return out
+
+    register_tool("mcp_config_set", _set, schema)
 
 
 def register_outbound_tool() -> None:

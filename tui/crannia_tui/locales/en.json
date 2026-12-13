@@ -205,7 +205,6 @@
   "update：从本地 zip 或从目录装载": "update: install from a local zip or directory",
   "update：当前版本版本名": "update: release name",
   "[setup] 引导未完成": "[setup] The guide did not finish",
-  "非目录": "Not a directory",
   "写入失败：%s": "Write failed: %s",
   "探针删除失败：%s": "Could not delete the probe: %s",
   "[FAIL] 设置文件：%s 读取失败：%s: %s": "[FAIL] Settings file: %s unreadable: %s: %s",
@@ -284,4 +283,7 @@
   "更改失败：%s": "Update failed: %s",
   "读取模型配置失败：%s": "Could not read model profiles: %s",
   "没有找到此配置": "Profile not found",
-  "后端无应答": "No response from the backend"}
+  "后端无应答": "No response from the backend",
+  "已打断，请告诉Crannia应该怎么做": "Interrupted. Tell Crannia what to do next.",
+  "未知错误": "Unknown error"
+}

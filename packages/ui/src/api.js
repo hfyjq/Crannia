@@ -211,7 +211,7 @@ export const EVENT_TYPES = [
   "approval.request", "approval.resolved",
   "context.state", "memory.saved", "memory.organized",
   // 自动回顾：轮首到达，App 画成居中的淡黄块（与手动 `/recap` 同一个块）。
-  //   它此前只订阅、没登记 —— 监听器永远不会被触发（v0.11.1003 的漏网）。
+  //   它此前只订阅、没登记 —— 监听器永远不会被触发（此前漏网的那一处）。
   //   同一条纪律：加事件 = 这份名单 + `App.jsx` 的 `client.subscribe`。
   "recap",
   "turn.queued", "files.changed", "error",

@@ -4,7 +4,7 @@
 macOS 版本还没上线，这一层只保证抽象层在三平台都能加载。
 每个能力都抛 `Unsupported` 并说清缺什么，不做"假装支持"。
 
-将来实现时的落点（调研结论，详见 `Linux接管调研-2026-12-10.md` 同源资料）：
+将来实现时的落点（调研结论）：
 - 屏幕：ScreenCaptureKit（`CGWindowListCreateImage` 已废弃但仍可用）
 - 输入：`CGEventPost`（PyObjC `Quartz`）
 - 窗口 + 无障碍：同一个 API（AXUIElement / Accessibility，PyObjC `ApplicationServices`）

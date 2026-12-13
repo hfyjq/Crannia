@@ -86,7 +86,7 @@ def test_switch_requires_BOTH_the_master_and_the_net_key():
         _write_settings(enabled=True, net=True)
         check("★ 总闸开 + 网络层开 -> 生效", C.is_enabled() is True)
         _write_settings(enabled=True, net=False)
-        check("★ 网络层关 -> 不生效（§6.9：关网络层 = 无金丝雀）",
+        check("★ 网络层关 -> 不生效（关网络层 = 无金丝雀）",
               C.is_enabled() is False)
         _write_settings(enabled=False, net=True)
         check("★ 总闸关 -> 不生效（总闸对**所有层**生效）", C.is_enabled() is False)

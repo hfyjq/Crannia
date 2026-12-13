@@ -39,7 +39,7 @@ agent 的行动不再有任何阻力**。界面那一侧必须先警告一次（
 `AgentLoopStage.process` 每轮 `pin(session_id)`（形状照
 `core/session_workspace.pin`），handler 里问 `bypassing()`。
 
-`run_in_executor` 那条并发路要 `copy_context`（`A7` 那处已经包了）——
+`run_in_executor` 那条并发路要 `copy_context`（那条路已经包了）——
 不传的话解禁在并发批里静默失效，而症状是"有时有效有时无效"。
 """
 

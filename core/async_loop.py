@@ -231,13 +231,23 @@ async def open_owned(enter: Callable[[AsyncExitStack], Any]) -> OwnedResource:
             if not done.done():
                 done.set_result(None)
 
-    asyncio.ensure_future(_own())
+    task = asyncio.ensure_future(_own())
     try:
         return await ready
     except BaseException:
         # `enter` 半路失败：把专属任务等结束（它自己会收栈），再原样抛。
+        #
+        # 还要取消它。只 `stop.set()` 不够：`_own` 此刻卡在
+        #   `await enter(stack)` 里（初始化还没回来），`stop` 那条路根本
+        #   走不到，`await done` 会一直等下去。现场（2026-12-13 实测）：
+        #   一条不响应的 stdio 服务器 + `wait_for(..., 3)`，实际 90 秒都没
+        #   退出 —— 连接超时形同虚设，框架启动仍被一台卡住的服务器按着。
         stop.set()
-        await done
+        task.cancel()
+        try:
+            await done
+        except BaseException:                                # noqa: BLE001
+            pass
         raise
 
 

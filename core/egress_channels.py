@@ -86,7 +86,7 @@ FRAMEWORK_CHANNELS: dict[str, EgressChannel] = {
         tool="web_fetch", channel="http", target="url",
         route_for=("curl", "wget", "wget2"), auto=True, audit=True,
         source="framework"),
-    # 搜索：目的地固定是搜索后端，query 不是目的地（见 `§3.10` 作用域边界）。
+    # 搜索：目的地固定是搜索后端，query 不是目的地（按目的地做的围栏管不到它）。
     "web_search": EgressChannel(
         tool="web_search", channel="http", target="",
         route_for=(), auto=True, audit=True, source="framework",

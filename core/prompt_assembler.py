@@ -631,7 +631,7 @@ def assemble_system_prompt(memory_context: str = "",
     # 冲突时的裁决写在 `## CONTEXT FORMAT` 里那一行 `<leaf_context>`（模型真正看得到的地方），
     #    不在这里。
     #   写「CONTEXT TAGS」时别带上 `## ` ——  的 `absent` 锚点按这个字面量反查，
-    #      注释里带一次就会让那条锚点假红（检查器自己打自己，§3.9 那个坑）。
+    #      注释里带一次就会让那条锚点假红（检查器自己打自己那个坑）。
     leaf_md = _leaf_text()
     if leaf_md:
         sections.append(

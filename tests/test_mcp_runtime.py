@@ -42,6 +42,193 @@ if str(_PROJECT_ROOT) not in sys.path:
 import mcpx.manager as MGR                       # noqa: E402
 
 
+#: 一个最小的 MCP stdio 服务器（真起子进程用，不联网、不读外部文件）。
+_FAKE_SERVER = r'''
+import anyio
+import mcp.types as types
+from mcp.server.lowlevel import Server
+from mcp.server.stdio import stdio_server
+
+server = Server("fake-stdio")
+
+@server.list_tools()
+async def list_tools():
+    return [types.Tool(
+        name="ping",
+        description="test tool",
+        inputSchema={"type": "object", "properties": {}},
+    )]
+
+async def main():
+    async with stdio_server() as (read, write):
+        await server.run(read, write, server.create_initialization_options())
+
+anyio.run(main)
+'''
+
+
+class _NoFileno:
+    """桌面版的 `_LogCapture`：能写、能 flush，就是没有 fileno。"""
+
+    def write(self, s):
+        return len(s)
+
+    def flush(self):
+        pass
+
+    def isatty(self):
+        return False
+
+
+def test_stdio_connect_survives_a_desktop_log_capture():
+    """stderr 被换成没有 fileno 的捕获器时，stdio 连接不许在创建进程阶段就炸。
+
+    现场（2026-12-13 安装版）：连 npx 型 MCP 抛
+    `AttributeError: '_LogCapture' object has no attribute 'fileno'`，
+    被记成 mcp_connect_failed 并屏蔽。开发树直连探测看不到，
+    因为那时 stderr 还是真的，只有 web / 桌面启动路径会换掉它。
+    """
+    import asyncio
+    import os
+    import tempfile
+    from mcpx.client import connect_stdio_server
+
+    with tempfile.TemporaryDirectory() as tmp:
+        script = Path(tmp) / "fake_mcp_server.py"
+        script.write_text(_FAKE_SERVER, encoding="utf-8")
+
+        #: 没有 fileno 时日志落到 `data/runtime/mcp/<名>.log`（相对 cwd）——
+        #:   不换目录就会写进仓库自己的 data/，污染检查当场红。
+        old_cwd = Path.cwd()
+        real_err = sys.stderr
+        sys.stderr = _NoFileno()
+        try:
+            os.chdir(tmp)
+
+            async def run():
+                srv = await asyncio.wait_for(
+                    connect_stdio_server(
+                        "fake", sys.executable, [str(script)]), 60)
+                try:
+                    return [t.get("name") if isinstance(t, dict) else t
+                            for t in srv._tools]
+                finally:
+                    #: 日志句柄挂在连接上；不收连接，临时目录在 Windows 上删不掉。
+                    await srv.aclose()
+
+            names = asyncio.run(run())
+        finally:
+            sys.stderr = real_err
+            os.chdir(old_cwd)
+
+    assert names == ["ping"], names
+    print("  [ok] stderr 没有 fileno 时 stdio 仍连得上")
+
+
+def test_reconnect_reports_what_is_missing():
+    """重连按钮不许只回一句"失败"：缺什么就说什么，且不改任何状态。"""
+    import core.component_status as CS
+
+    real_load = MGR._load_external_config
+    real_raw = CS.raw_external_servers
+    MGR._load_external_config = lambda: [
+        {"name": "ghost", "transport": "stdio",
+         "command": "crannia-no-such-binary-reconnect"}]
+    CS.raw_external_servers = lambda: [
+        {"name": "ghost", "transport": "stdio",
+         "command": "crannia-no-such-binary-reconnect"}]
+    try:
+        got = MGR.get_manager().reconnect("ghost")
+    finally:
+        MGR._load_external_config = real_load
+        CS.raw_external_servers = real_raw
+    assert got.get("ok") is False, got
+    assert got.get("missing_runtime") == "crannia-no-such-binary-reconnect", got
+    assert "crannia-no-such-binary-reconnect" in got.get("error", ""), got
+    print("  [ok] 重连缺运行环境 -> 点名")
+
+
+def test_reconnect_unknown_server_is_refused():
+    got = MGR.get_manager().reconnect("no-such-server-w269")
+    assert got.get("ok") is False, got
+    assert "no-such-server-w269" in got.get("error", ""), got
+    print("  [ok] 重连不存在的服务器 -> 如实说")
+
+
+def test_http_oauth_settings_reach_the_entry():
+    """`oauth` / `client_id` 必须跟着进了内部条目 —— 消费点读的是它。"""
+    import json
+    import os
+    import tempfile
+    from pathlib import Path
+
+    old = os.getcwd()
+    with tempfile.TemporaryDirectory() as tmp:
+        os.chdir(tmp)
+        Path("data").mkdir()
+        Path("data/mcp_servers.json").write_text(json.dumps({
+            "mcpServers": {
+                "x": {"url": "https://example.com/mcp", "oauth": True,
+                      "client_id": "c1", "scopes": "a b"},
+            }
+        }), encoding="utf-8")
+        try:
+            rows = MGR._load_external_config()
+        finally:
+            os.chdir(old)
+    row = next(r for r in rows if r["name"] == "x")
+    assert row.get("oauth") is True, row
+    assert row.get("client_id") == "c1", row
+    assert row.get("scopes") == "a b", row
+    print("  [ok] oauth / client_id 跟着进了内部条目")
+
+
+def test_explicit_sse_transport_is_kept():
+    """配置里写 `transport: sse`，内部条目必须还是 sse（缺省才是 streamable_http）。"""
+    from mcpx.manager import _entries_from_servers
+
+    def one(cfg):
+        rows = _entries_from_servers({"s": cfg})
+        assert rows, cfg
+        return rows[0]["transport"]
+
+    assert one({"url": "https://example.com/sse", "transport": "sse"}) == "sse"
+    assert one({"url": "https://example.com/mcp"}) == "streamable_http"
+    assert one({"url": "https://example.com/mcp", "transport": "http"}) == "streamable_http"
+    print("  [ok] 显式 sse 保留；缺省与 http 别名都走 streamable_http")
+
+
+def test_mcp_tools_answer_for_the_model():
+    """`mcp_check` / `mcp_logs`：模型拿到的必须是状态与下一步，不是异常的原文。"""
+    import os
+    import tempfile
+    import bus.registry as R
+    from mcpx.client import mcp_log_path
+
+    R.register_mcp_tools()
+    check = R._registry["tools"]["mcp_check"]
+    logs = R._registry["tools"]["mcp_logs"]
+
+    assert check(name="no-such-server-w269")["success"] is False
+    assert "no-such-server-w269" in check(name="no-such-server-w269")["error"]
+
+    old = os.getcwd()
+    with tempfile.TemporaryDirectory() as tmp:
+        os.chdir(tmp)
+        try:
+            path = mcp_log_path("demo")
+            path.parent.mkdir(parents=True)
+            path.write_text("line1\nline2\nline3\n", encoding="utf-8")
+            got = logs(name="demo", lines=2)
+            assert "line3" in got["log"], got
+            assert "line1" not in got["log"], got
+            missing = logs(name="ghost")
+            assert missing["success"] and missing["log"] == "", missing
+        finally:
+            os.chdir(old)
+    print("  [ok] mcp_check / mcp_logs 回执可执行")
+
+
 # ----------------------------------------------------------------------
 # 1. 判定
 # ----------------------------------------------------------------------
@@ -212,6 +399,66 @@ def test_the_mcp_command_separates_the_two_cases():
     assert "不兼容" not in text, "又说起不兼容了：\n%s" % text
     assert "已被" not in text, "又说起屏蔽了：\n%s" % text
     print("  [ok] /mcp 把「缺环境」与「连不上」分开说")
+
+
+def test_a_hung_server_times_out_with_a_readable_reason():
+    """卡住的服务器不许把启动按在那里不动，而且原因要能看懂。
+
+    现场（2026-12-13 实测）：`@apify/actors-mcp-server` 缺 token 时
+    打印一句要求、不退出也不回 initialize；`submit()` 默认无限等。
+    """
+    err = MGR.explain_connect_error(TimeoutError())
+    assert "连接超时" in err, err
+    assert str(int(MGR.MCP_CONNECT_TIMEOUT_SECONDS)) in err, err
+    print("  [ok] 超时说人话，并带上等待上限")
+
+
+def test_the_server_s_own_last_words_are_surfaced_and_scrubbed():
+    """服务器自己说了原因，就要接出来；顺手把凭据形状打码。
+
+    现场：sentry 退出时 stderr 是「Not authenticated. Run ... auth login」，
+    brave 是「BRAVE_API_KEY environment variable is required」——
+    而用户看到的是 `McpError: Connection closed`。
+    """
+    import mcpx.client as CLIENT
+
+    old = CLIENT.mcp_stderr_tail
+    CLIENT.mcp_stderr_tail = lambda name, start: (
+        "Error: BRAVE_API_KEY=abc123 is required\n"
+        "Authorization: Bearer eyJhbGciOi.payload")
+    try:
+        got = MGR._with_server_output("brave", 0, "McpError: Connection closed")
+    finally:
+        CLIENT.mcp_stderr_tail = old
+    assert got.startswith("McpError: Connection closed"), got
+    assert "服务器输出" in got, got
+    assert "abc123" not in got and "eyJhbGciOi.payload" not in got, got
+    assert "BRAVE_API_KEY=***" in got, got
+    print("  [ok] 服务器 stderr 的最后一两句接出来了，且凭据形状已打码")
+
+
+def test_the_stderr_tail_only_reads_this_attempt():
+    """日志是追加写的：连接前记偏移，失败后只读这一次写下的东西。"""
+    import mcpx.client as CLIENT
+    import os
+
+    with tempfile.TemporaryDirectory() as tmp:
+        name = "__probe_tail_offset"
+        old_cwd = Path.cwd()
+        try:
+            os.chdir(tmp)
+            path = CLIENT.mcp_log_path(name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("OLD-FAILURE\n", encoding="utf-8")
+            start = CLIENT.mcp_log_size(name)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write("NEW-FAILURE\n")
+            tail = CLIENT.mcp_stderr_tail(name, start)
+            assert "NEW-FAILURE" in tail and "OLD-FAILURE" not in tail, tail
+            path.unlink()
+        finally:
+            os.chdir(old_cwd)
+    print("  [ok] 只读本次尝试的 stderr")
 
 
 def _main():

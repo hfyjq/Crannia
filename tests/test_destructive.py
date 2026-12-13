@@ -387,7 +387,7 @@ _DESTRUCTIVE_TRUE = frozenset({
     #   `scripts/measure_request.boot_registry` 没注册出站工具，
     #   于是这三个"枚举全注册表"的读者都少算了一个。补注册之后才照出来。
     "send_outbound",
-    # SSH 三件（决定 5/§7）：
+    # SSH 三件：
     #   ssh_exec - 远端执行能改配置、删文件、装东西；
     #   ssh_upload - 本地文件外发（读出即收不回）；
     #   ssh_download - 会覆盖本地同名文件。
@@ -396,6 +396,9 @@ _DESTRUCTIVE_TRUE = frozenset({
     # 技能配置写（P3）：写的是持久安全配置（口令/密码）——
     # 它没有自己的审批发射点，靠兜底闸先问一次。
     "skill_config_write",
+    # MCP 配置写（P4）：写持久配置（地址/命令/请求头/环境变量，可能含凭据），
+    #   同 `skill_config_write` —— 没有自己的发射点，靠兜底闸每次问。
+    "mcp_config_set",
 })
 
 
@@ -452,7 +455,8 @@ def test_the_gate_blast_radius_is_exactly_five():
     assert hits == ["cron_create", "cron_delete",
                     "delete_excel_cells", "delete_paragraph",
                     "delete_table_cells", "delete_worksheet",
-                    "github_comment_delete", "github_pr_merge", "memory_delete",
+                    "github_comment_delete", "github_pr_merge",
+                    "mcp_config_set", "memory_delete",
                     "recalculate_excel_formulas",
                     "remove_excel_duplicates", "run_program",
                     "send_email", "send_outbound",

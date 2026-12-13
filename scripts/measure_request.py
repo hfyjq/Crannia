@@ -74,6 +74,12 @@ def boot_registry() -> tuple[int, int]:
     # ask_member 不在常驻集里，所以上面那道"常驻集自检"逮不到它；
     # 逮到它的是"权限表里的名字必须真注册过"那条测试。
     R.register_group_tool()
+    # 组件诊断三件（component_status / mcp_check / mcp_logs）：生产里由
+    #   `init_bus` 注册。漏了它们，显式权限表里那三个名字会变成
+    #   "注册表里不存在"，那一格档位静默失效（同上面那条判据）。
+    R.register_component_tool()
+    R.register_mcp_tools()
+    R.register_mcp_config_tool()
     # ask_user 在常驻集里，上面的自检会直接点名它。
     R.register_ask_user_tool()
     # computer 只在持有接管的会话里发出，不在常驻集里，自检逮不到它；

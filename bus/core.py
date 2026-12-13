@@ -316,9 +316,14 @@ def init_bus(config: dict, **channel_deps) -> SecurityGuard:
     # -- todo_write --
     # 同为框架级工具。模型侧的计划载体：多步任务里「做到哪一步」
     # 不再全靠上下文自己拼。
-    from bus.registry import register_task_tool, register_todo_tool
+    from bus.registry import (register_component_tool, register_mcp_tools,
+                              register_mcp_config_tool,
+                              register_task_tool, register_todo_tool)
     register_todo_tool()
     register_task_tool()          # 查/等/取消后台任务（按需发现，不常驻）
+    register_component_tool()     # 组件的状态 / 原因 / 下一步（按需发现）
+    register_mcp_tools()          # mcp_check / mcp_logs（按需发现）
+    register_mcp_config_tool()    # 用户要求时帮填 MCP 配置（按需发现，带审批）
     print("[bus] todo_write registered (model-facing task list)")
 
     # -- computer --

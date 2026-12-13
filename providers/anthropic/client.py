@@ -547,7 +547,7 @@ class AnthropicProvider(BaseProvider):
                 })
             elif block.type == "image":
                 # 与流式那条同一个收法（`_image_block_media`）：
-                #   两处各写一份，迟早一处改了、另一处漏（`A11`）。
+                #   两处各写一份，迟早一处改了、另一处漏。
                 media.extend(_image_block_media(block))
 
         it = response.usage.input_tokens

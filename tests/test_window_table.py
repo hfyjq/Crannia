@@ -311,7 +311,7 @@ def test_is_fallback_set():
     assert not W.is_fallback(W.SRC_CONFIG)
     assert not W.is_fallback(W.SRC_TABLE)
     assert not W.is_fallback(W.SRC_MEASURED)
-    assert W.FALLBACK_WINDOW == 250_000, "设计 §8.3 #30 定的是 250,000"
+    assert W.FALLBACK_WINDOW == 250_000, "兜底窗口是 250,000"
 
 
 # ----------------------------------------------------------------------

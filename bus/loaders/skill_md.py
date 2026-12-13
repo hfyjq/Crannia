@@ -38,7 +38,7 @@ from typing import Optional
 import yaml
 from core import yaml_loader as _yaml
 
-from bus.loaders.skill_loader import _parse_skill_md
+from bus.loaders.skill_loader import _parse_skill_md, read_skill_text
 from core import skill_sources as _sources
 from core.content_sanitizer import sanitize_text
 from core.tool_names import normalise_tools as _normalise
@@ -78,11 +78,17 @@ _PARSE_FATAL = {
     "no-frontmatter": "SKILL.md has no frontmatter",
     "yaml": "SKILL.md YAML unreadable",
     "not-dict": "SKILL.md frontmatter is not a mapping",
-    "missing-name": "SKILL.md missing name",
-    "missing-description": "SKILL.md missing description",
 }
+#: 「提示」—— 技能照常收进来，只是某个字段不合规范。
+#: `missing-name` / `missing-description` 曾经放在上面那张表里，
+#: 于是汇总打出「skipped N (SKILL.md missing name)」，而那个技能
+#: 事实上被收进了命令表（`_parse_skill_md` 只警告、不返回 None）。
+#: 判据：报的是「跳过」就必须真跳过 —— 一行说错的事实比没有更难查。
 _PARSE_ADVISORY = {
     "bad-name": "name violates the agentskills.io spec",
+    "missing-name": "SKILL.md missing name (directory name is used)",
+    "missing-description": "SKILL.md missing description (no summary in the index)",
+    "encoding": "SKILL.md is not UTF-8 (decoded with a fallback)",
 }
 
 
@@ -202,7 +208,7 @@ def _walk_command_dirs(base: Path, depth: int) -> list[Path]:
 def _parse_command_md(path: Path) -> Optional[dict]:
     """读一个命令文件。没有 frontmatter 也是合法的（整篇就是提示词）。"""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = read_skill_text(path)[0]
     except OSError:
         return None
     m = _FRONTMATTER_RE.match(text)
@@ -373,7 +379,7 @@ def discover_instruction_skills(root=None) -> list[InstructionSkill]:
             if not md.is_file():
                 continue                # 两个都没有：它本来就不是 skill 目录，静默跳过是对的
             if _sources.skill_md_skipped(md, base):
-                why = "SKILL.md 超过 %d KB（§5.2 共享目录的上限）" % (
+                why = "SKILL.md 超过 %d KB（共享目录的字节上限）" % (
                     _sources.MAX_EXTERNAL_SKILL_MD_BYTES // 1024)
                 skipped[why] = skipped.get(why, 0) + 1
                 continue
@@ -647,6 +653,12 @@ def instruction_command_map(root=None, reserved=(), states=None):
         if state not in SKILL_STATES:
             state = "on"                      # 读不懂，照常（呈现轴，见 `_skill_states`）
         if state == "off":
+            continue
+        # 目录名里的空白让命令无法用 `/` 敲出来：派发按第一个 token 判
+        #   （`/my skill` 会被读成 `/my`），而目录里列的是 `/my skill` ——
+        #   一个"看得见、敲不到"的条目。拒掉并出声，不静默。
+        if any(ch.isspace() for ch in s.name):
+            rejected.append((s.name, "命令名含空白字符，无法用 / 调起"))
             continue
         if key in reserved:
             rejected.append((s.name, "与内置命令 %s 撞名" % key))

@@ -515,6 +515,10 @@ _READ_SET_BASELINE = frozenset({
     #   与 render_html 同一条理由；进这一档的两个后果（可并发、可进只读
     #   子 agent）是有意的。
     "preview",
+    # 视图类诊断工具，从出生起就只有读操作（读状态文件 / 读日志尾巴，
+    #   一个字节不写）。进 read 的两个后果（可并发、可进只读子 agent）
+    #   是有意的 —— 与 `render_html` / `preview` 同一条判据。
+    "component_status", "mcp_logs",
     "detect_platform", "extract_document_structure",
     "get_design_context",
     "get_document_text", "get_email",

@@ -4250,7 +4250,7 @@ def agent_loop(
         #   就是上游 400）；② `drain` 是取走（一次性），轮末由调度器取空，
         #   剩下的交给前端兜底；③ 注入的是普通 user 消息（不带 `kind`：
         #   它就是用户说的话 —— 与下面那两条框架注入正好相反）。
-        #   sync / stream 两条路逐字同形（`A11` 锁步）。
+        #   sync / stream 两条路逐字同形（锁步）。
         if turn >= 1:
             _steered = _steer_inbox.drain(session_id)
             if _steered:
@@ -5832,7 +5832,7 @@ async def agent_loop_stream(
 
         # 跑着的时候用户补的那句话：步的边界注入
         #
-        #   与 sync 那条逐字同形（`A11` 锁步）：`turn >= 1` 才取（上一次
+        #   与 sync 那条逐字同形（锁步）：`turn >= 1` 才取（上一次
         #   工具批全部回填之后、`messages` 平衡）；`drain` 是取走；注入的是
         #   普通 user 消息，不带 `kind`。
         if turn >= 1:

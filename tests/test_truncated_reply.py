@@ -334,7 +334,7 @@ def _provider(chunks=(), message=None):
     p = OpenAICompatProvider(api_key="x", base_url="http://127.0.0.1:1", model="probe")
     p._calibrator = None            # 别读也别写盘上的校准器
     p._build_client = lambda key: (_ for _ in ()).throw(
-        AssertionError("key 没变却重建了客户端（`A1` 回退了）"))
+        AssertionError("key 没变却重建了客户端（回退了）"))
 
     if message is not None:
         p._client = types.SimpleNamespace(chat=types.SimpleNamespace(

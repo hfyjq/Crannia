@@ -42,8 +42,7 @@ for (const lang of langs) {
   check("lang " + lang + " recognized",
         got.length === 1 && got[0].lang === lang, JSON.stringify(got));
 }
-// 参照物 opencode 的 shell 白名单恰好这 7 种（markdown.tsx 的
-// `shellLanguages`）；我们这里不设白名单，但它们一个都不能漏。
+// shell 语言这 7 种都要认出来（不设白名单，但一个都不能漏）。
 check("all 7 shell languages from the reference are recognized",
       ["bash", "sh", "shell", "zsh", "fish", "console", "terminal"]
         .every(l => codes("```" + l + "\ncmd\n```")[0]?.lang === l));

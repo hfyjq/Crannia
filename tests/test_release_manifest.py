@@ -735,7 +735,7 @@ def main() -> int:
     print("=" * 62)
     #: 这一组用例会真的走 `UpdateChecker.check()/download()` —— 把 core.updater
     #: 的模块级路径指进临时目录，否则每跑一次就往生产 `data/updates/update.log`
-    #: 追几行（`B14`：测试不写生产数据；`_LOG_FILE` 是 import 期定死的常量）。
+    #: 追几行（测试不写生产数据；`_LOG_FILE` 是 import 期定死的常量）。
     from _sandbox import tempdir
     from core import updater as _U
     _tmp = tempdir("lv_relman_")

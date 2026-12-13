@@ -119,6 +119,10 @@ _NO_DEF_EXPECTED = {
     # MCP 内置（`mcp/servers/`），工具名是注册时给的，函数名不同
     "web_search": "MCP built-in (mcpx/servers/web_search.py)",
     "web_fetch":  "MCP built-in (mcp/servers/web_fetch.py)",
+    # 组件诊断两件：handler 是 `register_component_tool` 里的嵌套函数
+    #   （扫描器只收模块/类级 `def`），实现是读状态与读日志尾巴。
+    "component_status": "nested handler in bus/registry.py::register_component_tool",
+    "mcp_logs":         "nested handler in bus/registry.py::register_mcp_tools",
 }
 
 

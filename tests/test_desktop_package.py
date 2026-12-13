@@ -710,7 +710,7 @@ def test_the_real_artifact_when_it_exists():
 
 def main() -> int:
     print("=" * 62)
-    print("Packaging chain (G14) -- electron-builder config")
+    print("Packaging chain -- electron-builder config")
     print("=" * 62)
     node = shutil.which("node")
     if not node:

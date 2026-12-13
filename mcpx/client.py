@@ -202,6 +202,12 @@ class ExternalMCPServer:
     #: 注册时用户给的设置，列表变更后重注册要用同一份。
     _trusted_output: bool = False
     _egress: dict | None = None
+    #: 子进程 stderr 的落点（桌面版没有真 stderr 时是一个文件句柄）。
+    _errlog: Any = None
+    #: `tools/list_changed` 触发的刷新任务。
+    #: 不能在接收循环里 `await list_tools()` —— 那条响应只能由同一个循环读到，
+    #: 自己等自己（见 `_kick_refresh`）。
+    _refresh_task: Any = None
 
     @property
     def connected(self) -> bool:
@@ -236,12 +242,22 @@ class ExternalMCPServer:
         """
         owned, self._owned = self._owned, None
         self._session = None
+        # 刷新任务挂在同一个循环上；连接要收了，它也就没有意义了。
+        task, self._refresh_task = getattr(self, "_refresh_task", None), None
+        if task is not None and not task.done():
+            task.cancel()
         if owned is not None:
             await owned.aclose()
+        _close_errlog(self._errlog)
+        self._errlog = None
 
 
-def _root_dirs() -> list[Path]:
-    """回给服务器的 roots：默认工作区与这一段选中的工作区。"""
+def _root_dirs(extra=()) -> list[Path]:
+    """回给服务器的 roots：默认工作区、这一段选中的工作区，外加调用方给的目录。
+
+    *extra* 是 stdio 命令行里那些确实是目录的参数 —— 见
+    `_configured_dirs`（filesystem 型服务器会用 roots 替换自己的命令行参数）。
+    """
     from core.workspace import default_output_dir, primary_output_dir
 
     out: list[Path] = []
@@ -252,10 +268,42 @@ def _root_dirs() -> list[Path]:
             continue
         if path.is_dir() and path not in out:
             out.append(path)
+    for raw in extra or ():
+        try:
+            path = Path(raw).expanduser().resolve()
+        except Exception:                                       # noqa: BLE001
+            continue
+        if path.is_dir() and path not in out:
+            out.append(path)
     return out
 
 
-def _callbacks(server: ExternalMCPServer) -> dict:
+def _configured_dirs(args) -> list[str]:
+    """命令参数里那些看起来就是目录的写法。
+
+    只认"绝对路径且确实存在"：服务器自己的开关（`-y`、包名、连接串）
+    一个都不当成路径。看不懂就不猜。
+
+    为什么要带上它们：MCP 的 roots 一到，官方 `server-filesystem` 会用
+    roots 替换命令行列出的目录（它自己打印 "replaced the command-line
+    directories"）。只回工作区的话，用户配的那个目录反而被藏起来 ——
+    实测配置是对的，调用却回 "Access denied - path outside allowed
+    directories"。把用户显式配的目录一起回过去，两边都成立。
+    """
+    out: list[str] = []
+    for a in args or ():
+        if not isinstance(a, str) or len(a) < 2:
+            continue
+        try:
+            p = Path(a)
+            if p.is_absolute() and p.is_dir():
+                out.append(str(p))
+        except OSError:
+            continue
+    return out
+
+
+def _callbacks(server: ExternalMCPServer, extra_roots=()) -> dict:
     """连接时交给 SDK 的回调：roots、elicitation、日志与列表变更。"""
     from mcpx.elicitation import handle as _handle_elicitation
     from mcpx.notifications import logging_callback, message_handler
@@ -264,7 +312,7 @@ def _callbacks(server: ExternalMCPServer) -> dict:
         from mcp import types
 
         rows = []
-        for path in _root_dirs():
+        for path in _root_dirs(extra_roots):
             try:
                 rows.append(types.Root(uri=path.as_uri(),
                                        name=path.name or str(path)))
@@ -276,7 +324,7 @@ def _callbacks(server: ExternalMCPServer) -> dict:
         return await _handle_elicitation(server.name, params)
 
     async def _refresh():
-        await _refresh_server_tools(server)
+        await _kick_refresh(server)
 
     return {
         "list_roots_callback": _roots,
@@ -284,6 +332,45 @@ def _callbacks(server: ExternalMCPServer) -> dict:
         "logging_callback": logging_callback(server.name),
         "message_handler": message_handler(server.name, _refresh),
     }
+
+
+async def _kick_refresh(server: ExternalMCPServer) -> None:
+    """登记一次工具表刷新，不在这里列工具。
+
+    通知是在接收循环里被处理的（`ClientSession._received_request` 之后由
+    `message_handler` 回调）。在那条循环里 `await session.list_tools()`
+    会等一条只能由同一条循环读到的响应 —— 自己等自己。
+
+    现场（2026-12-13 实测）：官方 `@modelcontextprotocol/server-everything`
+    启动时连发 4 条 `tools/list_changed`，连接就此卡死；服务器那边的
+    `roots/list` 请求也一起超时，用户看到的是"连不上"。去掉刷新那一步
+    立刻连上（20 个工具）。
+
+    所以这里只登记一个任务，循环立刻回去读消息；通知成串时合并成一次。
+    失败只记账（`refresh_failed`），不影响已连上的那份工具表。
+    """
+    import asyncio
+
+    task = getattr(server, "_refresh_task", None)
+    if task is not None and not task.done():
+        return
+
+    async def _run() -> None:
+        try:
+            await _refresh_server_tools(server)
+        except Exception as exc:                                # noqa: BLE001
+            from mcpx.notifications import record
+            record(server.name, "refresh_failed",
+                   error="%s: %s" % (type(exc).__name__, exc))
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        # 没有运行中的循环（直接的离线调用）：等不了任何响应，记一笔就走。
+        from mcpx.notifications import record
+        record(server.name, "refresh_skipped", reason="no_event_loop")
+        return
+    server._refresh_task = loop.create_task(_run())
 
 
 async def _refresh_server_tools(server: ExternalMCPServer) -> None:
@@ -296,6 +383,94 @@ async def _refresh_server_tools(server: ExternalMCPServer) -> None:
     register_external_server(server,
                              trusted_output=bool(server._trusted_output),
                              egress=server._egress)
+
+
+def mcp_log_path(name: str) -> Path:
+    """一台服务器的子进程日志落点（运行数据一律进 `data/runtime/`）。"""
+    raw = str(name or "").strip() or "server"
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", raw)[:60].lstrip(".") or "server"
+    return Path("data") / "runtime" / "mcp" / (safe + ".log")
+
+
+def _stdio_errlog(name: str):
+    """子进程的 stderr 交给谁。
+
+    桌面版在 `web/server.py` 里把 `sys.stderr` 换成了 `_LogCapture`
+    （只有 write / flush / isatty，没有 fileno）。而 MCP SDK 把 errlog
+    原样交给 `anyio.open_process(stderr=...)`，那条路要的是真实文件描述符。
+    于是每一条 stdio MCP 服务器都在创建子进程时抛
+    `AttributeError: '_LogCapture' object has no attribute 'fileno'`
+    （2026-12-13 安装版实测，quarantine.json 里记的就是这一句），
+    随后被记成"连不上"并屏蔽。开发树直连探测看不到这一层，因为那时
+    stderr 还是真的，只有 web / 桌面那条启动路径会换掉它。
+
+    没有可用的 stderr 时，把它落到 `data/runtime/mcp/<服务器>.log` ——
+    既不因缺 fileno 崩掉连接，也让 `mcp_logs` 有东西可读。
+    """
+    import sys
+
+    err = getattr(sys, "stderr", None)
+    try:
+        if err is not None:
+            err.fileno()
+            return err
+    except (AttributeError, OSError, ValueError):
+        pass
+    try:
+        path = mcp_log_path(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return open(path, "a", encoding="utf-8", errors="replace")
+    except OSError:
+        import subprocess
+        return subprocess.DEVNULL
+
+
+def mcp_log_size(name: str) -> int:
+    """这份日志此刻多大；文件还不存在就是 0。
+
+    连接前记一次、失败后从那个偏移往后读 —— 只取这一次尝试写下的东西，
+    不把上一轮的旧错误算到这一次头上。文件不存在返回 0（不是 `None`）：
+    它可能在这次连接里刚被创建，那整份都属于这一次。
+    """
+    try:
+        return mcp_log_path(name).stat().st_size
+    except OSError:
+        return 0
+
+
+def mcp_stderr_tail(name: str, start: int | None = None,
+                    limit: int = 600) -> str:
+    """自 *start* 起的 stderr 尾巴，压成最后几条非空行。
+
+    用途：连接在初始化前失败时，服务器自己往往已经说了原因
+    （`BRAVE_API_KEY environment variable is required` /
+    `Not authenticated`）。不把这句话带出来，界面只剩
+    `McpError: Connection closed` —— 用户无从下手。
+    """
+    if start is None:
+        return ""
+    try:
+        with open(mcp_log_path(name), "rb") as f:
+            size = f.seek(0, 2)              # 文件尾：只要最后几行
+            begin = max(int(start), size - 8192)
+            f.seek(begin)
+            data = f.read()
+    except OSError:
+        return ""
+    text = data.decode("utf-8", errors="replace")
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text)          # 服务器给自己的输出上色
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    return "\n".join(lines[-4:])[:limit]
+
+
+def _close_errlog(errlog) -> None:
+    import sys
+    if errlog is None or errlog is getattr(sys, "stderr", None):
+        return
+    try:
+        errlog.close()
+    except Exception:                                            # noqa: BLE001
+        pass
 
 
 async def connect_stdio_server(
@@ -333,6 +508,7 @@ async def connect_stdio_server(
         env=merged_env,
     )
 
+    errlog = _stdio_errlog(name)
     server = ExternalMCPServer(
         name=name,
         transport="stdio",
@@ -340,6 +516,7 @@ async def connect_stdio_server(
         args=args or [],
         env=merged_env,
     )
+    server._errlog = errlog
 
     # 栈不退出。
     #   若写成 `async with stdio_client(...) as (read, write): async with ClientSession(...)`，
@@ -349,9 +526,11 @@ async def connect_stdio_server(
     #     而 `call_tool` 抛 `ClosedResourceError` —— 一个在返回之前就已经死了的连接。
     #把栈挂在 server 上，活到 `aclose()` 为止。
     async def _enter(stack: AsyncExitStack) -> ExternalMCPServer:
-        read, write = await stack.enter_async_context(stdio_client(params))
+        read, write = await stack.enter_async_context(
+            stdio_client(params, errlog=errlog))
         session = await stack.enter_async_context(
-            ClientSession(read, write, **_callbacks(server)))
+            ClientSession(read, write,
+                          **_callbacks(server, _configured_dirs(args))))
         server._session = session
         await session.initialize()
         result = await session.list_tools()
@@ -359,7 +538,11 @@ async def connect_stdio_server(
         return server
 
     # `open_owned` 起一个专属任务把这两层上下文一直握着（半路失败它会自己收栈）。
-    server._owned = await open_owned(_enter)
+    try:
+        server._owned = await open_owned(_enter)
+    except Exception:
+        _close_errlog(errlog)
+        raise
     return server
 
 
@@ -378,7 +561,12 @@ def _redirect_guard(endpoint: str):
     except ValueError:
         base_local = False
 
-    def _hook(response):
+    # 必须是 async：httpx 0.28 的 AsyncClient 对 response 钩子一律
+    #   `await hook(response)`，同步函数返回 `None` 时抛
+    #   `TypeError: object NoneType can't be used in 'await' expression`。
+    # 症状是每一条 streamable_http 服务器都在第一次响应上连不上，
+    # 而假 SDK 的测试看不到这一层（2026-12-13 实测，同一请求换 async 钩子即通）。
+    async def _hook(response):
         if base_local:
             return
         try:
@@ -434,22 +622,45 @@ def mcp_http_client_factory(headers=None, timeout=None, auth=None,
     return _np.httpx_client(httpx.AsyncClient, url=endpoint, **kwargs)
 
 
+def _is_unauthorized(exc: BaseException) -> bool:
+    """异常链里有没有 401。SDK 会把它包几层，所以顺着 cause/context 找。"""
+    seen: set = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if getattr(cur, "status_code", None) == 401:
+            return True
+        text = str(cur)
+        if "401" in text or "Unauthorized" in text:
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
 async def connect_http_server(
     name: str,
     url: str,
     headers: dict | None = None,
+    *,
+    oauth: bool = False,
+    transport: str = "streamable_http",
 ) -> ExternalMCPServer:
     """
-    Connect to an MCP server via Streamable HTTP transport.
+    Connect to an MCP server via HTTP transport.
 
     Args:
         name: Human-readable name for this server.
         url: MCP server endpoint URL.
+        oauth: 这台服务器走 OAuth 登录（令牌由 `core.mcp_oauth` 保管）。
+        transport: `streamable_http`（默认）或 `sse`（旧版 HTTP+SSE）。
 
     Returns:
         ExternalMCPServer with discovered tools populated.
+
+    Raises:
+        core.mcp_oauth.NeedsAuth: 没有可用令牌，或服务器拒绝了令牌。
+            "需要登录"不是"连不上"，上层要分开处理。
     """
-    from mcp.client.streamable_http import streamablehttp_client
     from mcp.client.session import ClientSession
 
     # 连接前先过判定：本机与 LAN 放行，其余走同一张出网地板。
@@ -458,30 +669,59 @@ async def connect_http_server(
     from core.security import check_mcp_endpoint
     check_mcp_endpoint(url)
 
-    server = ExternalMCPServer(
-        name=name,
-        transport="streamable_http",
-        url=url,
-        headers=dict(headers or {}),
-    )
+    merged = dict(headers or {})
+    if oauth:
+        from core import mcp_oauth
+        merged.update(mcp_oauth.authorization_headers(name))   # 无令牌 -> NeedsAuth
+
+    kind = "sse" if str(transport or "").lower() == "sse" else "streamable_http"
 
     # 与 stdio 那条同一个形状（栈不退出）—— 见上面那段长注释。
-    async def _enter(stack: AsyncExitStack) -> ExternalMCPServer:
-        import functools
-        _factory = functools.partial(mcp_http_client_factory, endpoint=url)
-        read, write, _ = await stack.enter_async_context(
-            streamablehttp_client(url, headers=(headers or None),
-                                  httpx_client_factory=_factory))
-        session = await stack.enter_async_context(
-            ClientSession(read, write, **_callbacks(server)))
-        server._session = session
-        await session.initialize()
-        result = await session.list_tools()
-        server._tools = _tools_from_result(result)
+    async def _attempt(hdrs: dict) -> ExternalMCPServer:
+        server = ExternalMCPServer(
+            name=name,
+            transport=kind,
+            url=url,
+            headers=dict(hdrs),
+        )
+
+        async def _enter(stack: AsyncExitStack) -> ExternalMCPServer:
+            import functools
+            _factory = functools.partial(mcp_http_client_factory, endpoint=url)
+            kw = {"headers": (hdrs or None), "httpx_client_factory": _factory}
+            if kind == "sse":
+                from mcp.client.sse import sse_client
+                read, write = await stack.enter_async_context(
+                    sse_client(url, **kw))
+            else:
+                from mcp.client.streamable_http import streamablehttp_client
+                read, write, _ = await stack.enter_async_context(
+                    streamablehttp_client(url, **kw))
+            session = await stack.enter_async_context(
+                ClientSession(read, write, **_callbacks(server)))
+            server._session = session
+            await session.initialize()
+            server._tools = _tools_from_result(await session.list_tools())
+            return server
+
+        server._owned = await open_owned(_enter)
         return server
 
-    server._owned = await open_owned(_enter)
-    return server
+    try:
+        return await _attempt(merged)
+    except Exception as exc:                                     # noqa: BLE001
+        if not oauth or not _is_unauthorized(exc):
+            raise
+        # 令牌过期或被吊销：强制刷新一次再重连；刷不动就是 NeedsAuth。
+        from core import mcp_oauth
+        merged.update(mcp_oauth.authorization_headers(name, force=True))
+        try:
+            return await _attempt(merged)
+        except Exception as exc2:                                # noqa: BLE001
+            if _is_unauthorized(exc2):
+                raise mcp_oauth.NeedsAuth(
+                    name, "授权被服务器拒绝，需要重新登录") from exc2
+            raise
 
 
 def _tools_from_result(result: Any) -> list[dict]:

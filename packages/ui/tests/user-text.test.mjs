@@ -1,4 +1,4 @@
-// 用户消息的界面视图（`G29`，2026-10-17）—— 附件前言只给模型看。
+// 用户消息的界面视图（2026-10-17）—— 附件前言只给模型看。
 // 运行：node packages/ui/tests/user-text.test.mjs
 import assert from "node:assert";
 import { userTextForDisplay } from "../src/user-text.js";

@@ -798,7 +798,7 @@ class WorkspaceManager:
             for _wid in list(self._watcher_instances):
                 self.stop_watcher(_wid)
         elif not _was_enabled:
-            #: 故意不在这里拉起监听器（`test_watcher_autostart` §6 的判据）：
+            #: 故意不在这里拉起监听器（有专门的测试钉着判据）：
             #:   `load_from_settings` 是每次存设置都会跑的路，挂上去等于
             #:   "改个别的设置顺手重启监听器"，而 `snapshot_mode="boot"` 的语义
             #:   是"每次框架启动" —— 在这里重快照就是把它变成"随机时刻"。

@@ -37,7 +37,7 @@ check("不勾自定义 -> worker1..workerN（**按位次**）",
       defaultMemberNames(3).join(",") === "worker1,worker2,worker3",
       defaultMemberNames(3).join(","));
 check("★ 0 个人 -> 空表（不是 `worker1`）", defaultMemberNames(0).length === 0, "");
-check("★ 主理人排在最前 = 第一个成员拿到 worker1（设计 §3.2「主理人在最前」）",
+check("★ 主理人排在最前 = 第一个成员拿到 worker1（「主理人在最前」）",
       buildPayload({ ...blankCreate(), count: 3, hasHost: true }, OPTS).members[0].host === true
       && buildPayload({ ...blankCreate(), count: 3, hasHost: true }, OPTS).members[0].name === "worker1", "");
 
@@ -99,7 +99,7 @@ check("★ 无主理人 + 职责都填了 -> 建得出，且职责进了请求�
 check("★ 表单不合法 -> `null`（不发出一个注定 400 的请求）",
       buildPayload({ ...blankCreate(), count: 9 }, OPTS) === null, "");
 
-// ── `G28` 改版：每张卡片的模型 / 头像 / 默认群名 ─────────────────────
+// ── 改版：每张卡片的模型 / 头像 / 默认群名 ─────────────────────
 check("★ 模型进了请求体（空 = 沿用会话）",
       buildPayload({ ...blankCreate(), count: 1, models: ["m11111111"] }, OPTS)
         .members[0].model === "m11111111", "");
@@ -137,7 +137,7 @@ check("★★ 打开编辑页时给老账本去重（两个成员同一个头像
         return f.avatars[0] === 4 && f.avatars[1] !== 4 && uniq(f.avatars);
       })(), "");
 
-// ── 职责（`G28`）：边界 500 / 501，与整表校验同口径 ──────────────────
+// ── 职责：边界 500 / 501，与整表校验同口径 ──────────────────
 const roleAt = (n) => ({ ...blankCreate(), count: 1, hasHost: false,
                           roles: ["x".repeat(n)] });
 check("500 个字 -> 过（后端上限 500）", validate(roleAt(500), OPTS).ok === true,
@@ -189,7 +189,7 @@ check("★ 没有主理人时保持原序", (() => {
   return o[0].index === 0 && o[1].index === 1 && o[0].member.name === "a";
 })(), "");
 
-// ── `G24` 尾巴②：编辑已有的群（2026-10-14）────────────────────────
+// ── 尾巴②：编辑已有的群（2026-10-14）────────────────────────
 //: 一个"建好了的"群 —— 形状照 `GET /api/groups` 回的那份。
 const GROUP = {
   id: "g1a2b3c4",
@@ -208,9 +208,9 @@ check("★ 没有主理人 -> 不勾（不是恒 true）",
       groupToForm({ ...GROUP, members: [{ name: "a", host: false, avatar: 0, role: "x" }] }, OPTS).hasHost === false, "");
 check("★ 群名与人数都带过来了（编辑时看得见原来是什么）",
       groupToForm(GROUP, OPTS).name === "资料整理组" && groupToForm(GROUP, OPTS).count === 2, "");
-check("★ `G28`：职责也反解进表单",
+check("★ 职责也反解进表单",
       groupToForm(GROUP, OPTS).roles.join(",") === "统筹,查数据", JSON.stringify(groupToForm(GROUP, OPTS).roles));
-check("★ `G28` 改版：模型与头像也反解进表单（卡片上要显示）",
+check("★ 模型与头像也反解进表单（卡片上要显示）",
       groupToForm(GROUP, OPTS).models[0] === "deepseek-v4"
       && groupToForm(GROUP, OPTS).avatars[0] === 3, "");
 
@@ -223,7 +223,7 @@ check("★ 也保留 model / role（今天没有改它们的输入，不能丢�
       edited.members[0].model === "deepseek-v4" && edited.members[1].role === "查数据", "");
 check("★ 带回 id（端点靠它认哪个群）与 trim 过的群名",
       edited.id === "g1a2b3c4" && edited.name === "资料整理组", "");
-check("★ 主理人仍是**第一个**（设计 §3.2；编辑不改这条拓扑）",
+check("★ 主理人仍是**第一个**（编辑不改这条拓扑）",
       edited.members[0].host === true && edited.members[1].host === false, "");
 
 //:按位次保留 —— 改了第一个成员的名字，那个位置的头像不该跳。
@@ -254,7 +254,7 @@ check("★★ 编辑时表单里的模型/头像优先（改了就用新的）",
       remodelled.members[0].model === "m11111111" && remodelled.members[0].avatar === 7
       && remodelled.members[1].avatar === 6, JSON.stringify(remodelled.members));
 
-// ── 单成员填单（`G28`）──────────────────────────────────────────────
+// ── 单成员填单 ──────────────────────────────────────────────
 check("★ 有主理人 + 职责空 -> 可以存（职责可选）",
       validateMemberDraft({ role: "", model: "" }, { hasHost: true }).ok === true, "");
 check("★★ 无主理人 + 职责空 -> 拒", validateMemberDraft({ role: "  " }, { hasHost: false }).ok === false, "");
@@ -277,7 +277,7 @@ check("★★ 无主理人 + 空职责 -> null（前端先拦住，不发出注�
       buildMemberPayload({ ...GROUP, members: [{ name: "a", host: false, role: "" }] },
                          0, { role: "" }, { hasHost: false }) === null, "");
 
-// ── 模型下拉（`G28`）：选项来自 `GET /api/groups` 的 `model_options` ─
+// ── 模型下拉：选项来自 `GET /api/groups` 的 `model_options` ─
 const MO = modelOptions({ model_options: [
   { id: "m11111111", name: "便宜的", card_label: "Qwen", model: "qwen-max" },
   { id: "m22222222", name: "稳的", card_label: "", model: "x" },

@@ -3,11 +3,11 @@ import {
   Archive, BriefcaseBusiness, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock3,
   Code2, Copy, Cpu, FileText, Folder, FolderOpen, MessageSquare, PanelLeftClose, PanelLeftOpen,
   PanelRightOpen, Pencil, Pin, Plus, Trash2,
-  Square, Star, Wrench, X,
+  Square, Star, X,
 } from "lucide-react";
 import {
   ChatIcon, EndpointIcon, GroupsIcon, OtherIcon, SafeIcon, SchedulesIcon,
-  ScrollDownIcon, SettingsIcon, ThemeDarkIcon, ThemeLightIcon, ThemeSystemIcon,
+  ScrollDownIcon, SettingsIcon, SkillIcon, ThemeDarkIcon, ThemeLightIcon, ThemeSystemIcon,
   WorkIcon,
 } from "./app-icons.jsx";
 import { jsonRequest } from "./api.js";
@@ -172,7 +172,7 @@ const lastNonReceipt = (msgs) => {
 //:角标不只是装饰：`nav()` 拿它决定"点进去要不要弹一句提示"，
 //:留着它会让一屏能用的东西自称不能用（现役导航项都不带角标）。
 const NAV = [
-  ["chat", "新建任务", Plus], ["skills", "技能与连接器", Wrench],
+  ["chat", "新建任务", Plus], ["skills", "技能与连接器", SkillIcon],
   ["endpoint", "端配置", EndpointIcon],
   // 「定时任务」有自己的面板（`SchedulesPanel.jsx`），不带「未实现」角标。
   //   角标不只是装饰：`nav()` 拿它决定"点进去要不要弹一句提示"，

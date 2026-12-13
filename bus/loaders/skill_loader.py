@@ -115,6 +115,28 @@ def validate_tool_schema(schema: dict) -> None:
 # SKILL.md helpers (agentskills.io standard)
 # ------------------------------------------------------------------
 
+def read_skill_text(path: Path) -> tuple[str, str | None]:
+    """读 `SKILL.md` / 命令正文，返回 `(文本, 非 UTF-8 时实际用的编码)`。
+
+    为什么要有回落：别人写的 `SKILL.md` 未必是 UTF-8。中文 Windows 上
+    「记事本另存为」默认是 ANSI（GBK），带 BOM 的 UTF-8 也很常见。
+    旧实现 `read_text(encoding="utf-8")` 会抛 `UnicodeDecodeError`，
+    而它从 `discover_instruction_skills` 一路穿出去 —— 一个文件让整批
+    技能发现（以及框架启动）崩掉，用户看到的是「什么都没加载」。
+
+    顺序：`utf-8-sig`（吃掉 BOM）→ `gb18030`（GBK/GB2312 的超集）→
+    `utf-8` + `replace`（其他语言的老编码：不出声地坏几个字，不许崩）。
+    """
+    data = path.read_bytes()
+    for enc in ("utf-8-sig", "gb18030"):
+        try:
+            text = data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+        return text, (None if enc == "utf-8-sig" else enc)
+    return data.decode("utf-8", errors="replace"), "utf-8/replace"
+
+
 def _parse_skill_md(skill_dir: Path, *, on_problem=None) -> dict | None:
     """
     Read and parse a SKILL.md file if it exists.
@@ -131,7 +153,7 @@ def _parse_skill_md(skill_dir: Path, *, on_problem=None) -> dict | None:
     （`on_problem("<短标签>")`，调用方按根汇总），这里一个字都不打印；
     不给，逐条打印（今天的默认 —— 工具型 skill 的装载那条路要它）。
     标签：`no-frontmatter` / `yaml` / `not-dict` / `missing-name` /
-    `missing-description` / `bad-name`。
+    `missing-description` / `bad-name` / `encoding`。
 
     为什么要有这个口子：`discover_instruction_skills` 每次重建索引都扫一遍，
     而共享根里的 `SKILL.md` 是别人写的 —— YAML 未必合法（冒号没加引号、
@@ -148,7 +170,11 @@ def _parse_skill_md(skill_dir: Path, *, on_problem=None) -> dict | None:
         else:
             on_problem(key)
 
-    text = skill_md_path.read_text(encoding="utf-8")
+    text, used_encoding = read_skill_text(skill_md_path)
+    if used_encoding:
+        _say("encoding",
+             f"[bus] WARNING: {skill_md_path} is not UTF-8 "
+             f"(read as {used_encoding})")
 
     # Parse YAML frontmatter (delimited by ---)
     # SKILL.md format:

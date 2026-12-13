@@ -1162,6 +1162,15 @@ def api_skills():
             status = {"ok": True, "total": 0, "present": [], "missing": [],
                       "text": "", "error": "%s: %s" % (type(e).__name__, e)}
         s["external"] = status
+    # 统一状态（能不能用 / 原因 / 下一步）—— 与模型工具同一份判定。
+    try:
+        from core.component_status import skill_entries as _skill_entries
+        _status_by_name = {e["name"]: e for e in _skill_entries(rows=skills)}
+    except Exception:                                         # noqa: BLE001
+        _status_by_name = {}
+    for s in skills:
+        st = _status_by_name.get(s["name"]) or {}
+        s["status"] = {k: st.get(k, "") for k in ("state", "code", "detail", "next")}
     return jsonify({"skills": skills})
 
 
@@ -1685,6 +1694,17 @@ def _mcp_server_rows() -> list[dict]:
                      "tools": _tools_of(owner)})
     for r in rows:
         r["tool_count"] = len(r["tools"])
+    # 统一状态（能不能用 / 原因 / 下一步）—— 与模型工具同一份判定。
+    try:
+        from core.component_status import mcp_entries as _mcp_entries
+        _status_by_name = {e["name"]: e for e in _mcp_entries()}
+    except Exception:                                            # noqa: BLE001
+        _status_by_name = {}
+    for r in rows:
+        st = _status_by_name.get(r["name"]) or {}
+        r["status"] = {k: st.get(k, "") for k in ("state", "code", "detail", "next")}
+        r["oauth"] = bool(st.get("oauth"))
+        r["has_token"] = bool(st.get("has_token"))
     return rows
 
 
@@ -1767,6 +1787,171 @@ def api_mcp_enable():
                                    else ("%s 本来就没在停用名单里。" % name)})
     except Exception as e:                                       # noqa: BLE001
         return jsonify({"ok": False, "error": "%s: %s" % (type(e).__name__, e)}), 500
+
+
+_MCP_CONFIG_ALLOWED = ("command", "args", "url", "env", "headers", "oauth",
+                       "auth", "client_id", "client_secret", "scopes",
+                       "trusted_output", "transport")
+
+
+def _mcp_config_file() -> dict:
+    """`data/mcp_servers.json` 的可写视图（单一实现在 `core/mcp_config`）。"""
+    from core.mcp_config import load_file
+    return load_file()
+
+
+def _mcp_config_clean(raw: dict) -> dict:
+    from core.mcp_config import clean
+    return clean(raw)
+
+
+@app.route("/api/mcp/config", methods=["GET"])
+def api_mcp_config_get():
+    """读一台服务器的可编辑配置（新建时 name 为空，返回空壳）。"""
+    if not _check_token():
+        return jsonify({"error": "unauthorized"}), 403
+    name = str(request.args.get("name") or "").strip()
+    cfg: dict = {}
+    if name:
+        try:
+            from core.component_status import raw_external_servers
+            cfg = next((c for c in raw_external_servers() if c.get("name") == name), {})
+        except Exception as e:                                   # noqa: BLE001
+            return jsonify({"ok": False,
+                            "error": "%s: %s" % (type(e).__name__, e)}), 500
+    return jsonify({"ok": True, "name": name, "config": _mcp_config_clean(cfg)})
+
+
+@app.route("/api/mcp/config", methods=["POST"])
+def api_mcp_config_set():
+    """新增 / 更新一条服务器配置。写盘是原子的；生效靠「重连」。"""
+    if not _check_token():
+        return jsonify({"error": "unauthorized"}), 403
+    body = request.get_json(silent=True) or {}
+    name = str(body.get("name") or "").strip()
+    raw = body.get("config") if isinstance(body.get("config"), dict) else {}
+    # 校验与写入都走 `core/mcp_config` —— 模型工具 `mcp_config_set` 用的是同一份。
+    from core.mcp_config import normalize, save as _save_cfg
+    cfg, err = normalize(name, raw)
+    if err:
+        return jsonify({"ok": False, "error": tr(err)}), 400
+    try:
+        _save_cfg(name, cfg)
+    except OSError as e:
+        return jsonify({"ok": False, "error": "%s: %s" % (type(e).__name__, e)}), 500
+    return jsonify({"ok": True, "name": name, "config": cfg})
+
+
+def _mcp_login_config(name: str) -> dict | None:
+    """登录要用的是"配置里怎么写的那一条"（原始读取，不经过连接筛子）。"""
+    try:
+        from core.component_status import raw_external_servers
+        for cfg in raw_external_servers():
+            if cfg.get("name") == name:
+                return cfg
+    except Exception:                                            # noqa: BLE001
+        pass
+    return None
+
+
+@app.route("/api/mcp/login", methods=["POST"])
+def api_mcp_login():
+    """开始一次 OAuth 登录：返回授权地址，回调由后台线程收。"""
+    if not _check_token():
+        return jsonify({"error": "unauthorized"}), 403
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name") or "").strip()
+    if not name:
+        return jsonify({"ok": False, "error": tr("缺少 name")}), 400
+    cfg = _mcp_login_config(name)
+    if cfg is None:
+        return jsonify({"ok": False, "error": tr("没有这台 MCP 服务器：%s") % name}), 404
+    url = str(cfg.get("url") or "")
+    if not url:
+        return jsonify({"ok": False,
+                        "error": tr("这台服务器不是 HTTP 型，不需要登录")}), 400
+    try:
+        from core import mcp_oauth
+        got = mcp_oauth.start_login(
+            name, url, cfg=cfg,
+            open_browser=bool(data.get("open_browser", True)))
+        return jsonify(got)
+    except Exception as e:                                       # noqa: BLE001
+        return jsonify({"ok": False,
+                        "error": "%s: %s" % (type(e).__name__, e)}), 500
+
+
+@app.route("/api/mcp/login/status")
+def api_mcp_login_status():
+    """查一次登录进度：pending / done / error / idle（没有进行中的登录）。"""
+    if not _check_token():
+        return jsonify({"error": "unauthorized"}), 403
+    name = str(request.args.get("name") or "").strip()
+    if not name:
+        return jsonify({"status": "idle", "error": tr("缺少 name")}), 400
+    try:
+        from core import mcp_oauth
+        return jsonify(mcp_oauth.login_status(name))
+    except Exception as e:                                       # noqa: BLE001
+        return jsonify({"status": "error",
+                        "error": "%s: %s" % (type(e).__name__, e)}), 500
+
+
+@app.route("/api/mcp/login/finish", methods=["POST"])
+def api_mcp_login_finish():
+    """把浏览器回调地址手动交回来（无浏览器 / 回调没被监听器收到时）。"""
+    if not _check_token():
+        return jsonify({"error": "unauthorized"}), 403
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name") or "").strip()
+    callback = str(data.get("callback") or "").strip()
+    if not name or not callback:
+        return jsonify({"ok": False, "error": tr("缺少 name 或 callback")}), 400
+    try:
+        from core import mcp_oauth
+        return jsonify({"ok": True, **mcp_oauth.finish_login(name, callback)})
+    except Exception as e:                                       # noqa: BLE001
+        return jsonify({"ok": False,
+                        "error": "%s: %s" % (type(e).__name__, e)}), 500
+
+
+@app.route("/api/mcp/logout", methods=["POST"])
+def api_mcp_logout():
+    """清掉这台服务器的本地登录凭据。"""
+    if not _check_token():
+        return jsonify({"error": "unauthorized"}), 403
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name") or "").strip()
+    if not name:
+        return jsonify({"ok": False, "error": tr("缺少 name")}), 400
+    try:
+        from core import mcp_oauth
+        removed = mcp_oauth.forget(name)
+        return jsonify({"ok": True, "removed": removed,
+                        "message": (tr("已清除 %s 的登录凭据。") % name) if removed
+                                   else (tr("%s 本来就没有登录凭据。") % name)})
+    except Exception as e:                                       # noqa: BLE001
+        return jsonify({"ok": False, "error": "%s: %s" % (type(e).__name__, e)}), 500
+
+
+@app.route("/api/mcp/reconnect", methods=["POST"])
+def api_mcp_reconnect():
+    """当场重连一台外部服务器（失败原因直接回给界面，不用重启框架）。"""
+    if not _check_token():
+        return jsonify({"error": "unauthorized"}), 403
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name") or "").strip()
+    if not name:
+        return jsonify({"ok": False, "error": tr("缺少 name")}), 400
+    if not _FRAMEWORK_RUNNING:
+        return jsonify({"ok": False,
+                        "error": tr("框架没在跑 —— 现在连不了。")}), 503
+    try:
+        from mcpx.manager import get_manager
+        return jsonify(get_manager().reconnect(name))
+    except Exception as e:                                       # noqa: BLE001
+        return jsonify({"ok": False,
+                        "error": "%s: %s" % (type(e).__name__, e)}), 500
 
 
 @app.route("/api/groups")

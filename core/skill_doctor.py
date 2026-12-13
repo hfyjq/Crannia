@@ -51,6 +51,8 @@
 
 from __future__ import annotations
 
+from core.i18n import t as tr
+
 import ast
 import threading
 import os
@@ -150,41 +152,36 @@ def _read_manifest(skill_dir: Path) -> tuple[dict | None, list[Finding]]:
         #   两条一起才对称：缺 `SKILL.md` 本来只判 `info`（"只影响元数据，不影响装载"）。
         if (skill_dir / "SKILL.md").is_file():
             out.append(Finding(SEV_WARN, "manifest_missing",
-                               "没有 manifest.yaml —— 它是**指令型 skill**"
-                               "（只有 SKILL.md），走的是另一条装载路，"
-                               "**不能当工具包装**"))
+                               tr("没有 manifest.yaml，**指令型 skill**（只有 SKILL.md），**不能当工具包装**")))
         else:
             out.append(Finding(SEV_FAIL, "manifest_missing",
-                               "缺 manifest.yaml —— 没有它，框架看不见这个包"))
+                               tr("缺 manifest.yaml，框架无法发现此包")))
         return None, out
 
     try:
         manifest = _yaml.load_path(path)
     except Exception as exc:  # noqa: BLE001 —— 坏 YAML 的异常类型很多
         out.append(Finding(SEV_FAIL, "manifest_unparsable",
-                           "manifest.yaml 解不开（%s: %s）" % (type(exc).__name__, exc)))
+                           tr("manifest.yaml 无法解析（%s: %s）") % (type(exc).__name__, exc)))
         return None, out
 
     if not isinstance(manifest, dict):
         out.append(Finding(SEV_FAIL, "manifest_not_mapping",
-                           "manifest.yaml 的顶层不是映射（是 %s）"
+                           tr("manifest.yaml 的顶层非映射（是 %s）")
                            % type(manifest).__name__))
         return None, out
 
     if manifest.get("kind") != "skill":
         out.append(Finding(SEV_FAIL, "manifest_kind",
-                           "kind 必须是 'skill'，实得 %r" % (manifest.get("kind"),)))
+                           tr("kind 必须是 'skill'，实得 %r") % (manifest.get("kind"),)))
 
     name = manifest.get("name")
     if not name:
         out.append(Finding(SEV_WARN, "manifest_no_name",
-                           "没有 name 字段（框架用**目录名** %r 装载，所以能跑；"
-                           "但日志里会少一个名字）" % skill_dir.name))
+                           tr("没有 name 字段")))
     elif str(name) != skill_dir.name:
         out.append(Finding(SEV_WARN, "manifest_name_mismatch",
-                           "manifest.name=%r 与目录名 %r **不一致** —— "
-                           "框架按**目录名**装载（`load_skill_lazy` 用的是 "
-                           "`skill_dir.name`），所以这个 name 只在日志里出现"
+                           tr("manifest.name=%r 与目录名 %r **不一致**")
                            % (str(name), skill_dir.name)))
 
     # `draft: "false"` 是真值 —— 这是一个只会在静态检查里现形的坑。
@@ -196,16 +193,13 @@ def _read_manifest(skill_dir: Path) -> tuple[dict | None, list[Finding]]:
     if not isinstance(draft, bool):
         out.append(Finding(
             SEV_FAIL, "draft_not_bool",
-            "draft 必须是**布尔**，实得 %r（%s）—— YAML 里带引号的 \"false\" "
-            "解出来是**字符串**，而字符串是真值 ⇒ 这个 skill 会被当成草稿"
-            "**静默跳过**" % (draft, type(draft).__name__)))
+            tr("draft 必须是**布尔**，实得 %r（%s），此 skill 会被识别为草稿而**静默跳过**") % (draft, type(draft).__name__)))
 
     strategy = manifest.get("load_strategy", "eager")
     if strategy not in _LOAD_STRATEGIES:
         out.append(Finding(
             SEV_WARN, "load_strategy_unknown",
-            "load_strategy=%r 不认（只认 %s）—— 不认的值会**落到 eager**，"
-            "也就是**启动时就 import handler**，与 on_demand 的行为不同"
+            tr("load_strategy=%r 不识别（应该为 %s），不识别的值会**回落 eager**，将在**启动时 import handler**，与 on_demand 的行为不同")
             % (strategy, list(_LOAD_STRATEGIES))))
 
     return manifest, out
@@ -220,8 +214,7 @@ def _check_tools(skill_dir: Path, manifest: dict, registered: set[str] | None,
     tools = manifest.get("tools")
     if not isinstance(tools, list) or not tools:
         out.append(Finding(SEV_FAIL, "tools_missing",
-                           "没有 tools 列表（或它是空的）—— 一个工具都不注册的 "
-                           "skill 等于不存在"))
+                           tr("没有 tools 列表")))
         return out, ()
 
     names: list[str] = []
@@ -229,20 +222,19 @@ def _check_tools(skill_dir: Path, manifest: dict, registered: set[str] | None,
     for idx, tool in enumerate(tools):
         if not isinstance(tool, dict):
             out.append(Finding(SEV_FAIL, "tool_not_mapping",
-                               "第 %d 个工具不是映射（是 %s）"
+                               tr("第 %d 个工具不是映射（%s）")
                                % (idx + 1, type(tool).__name__)))
             continue
         name = tool.get("name")
         if not name or not isinstance(name, str):
             out.append(Finding(SEV_FAIL, "tool_no_name",
-                               "第 %d 个工具没有 name" % (idx + 1)))
+                               tr("第 %d 个工具缺失 name") % (idx + 1)))
             continue
         names.append(name)
 
         if name in seen:
             out.append(Finding(SEV_FAIL, "tool_duplicate_in_manifest",
-                               "工具名 %r 在这个 manifest 里出现了**两次** —— "
-                               "第二个会覆盖第一个（`register_tool` 是就地替换）"
+                               tr("工具名 %r 在 manifest 里重复出现，会导致意外的替换")
                                % name))
         seen.add(name)
 
@@ -250,7 +242,7 @@ def _check_tools(skill_dir: Path, manifest: dict, registered: set[str] | None,
             validate_tool_schema(tool.get("inputSchema", {}))
         except ValueError as exc:
             out.append(Finding(SEV_FAIL, "tool_schema_invalid",
-                               "工具 %r 的 inputSchema 不合法：%s" % (name, exc)))
+                               tr("工具 %r 的 inputSchema 不合法：%s") % (name, exc)))
 
         # 读家族工具必须声明输出形态
         #
@@ -269,15 +261,12 @@ def _check_tools(skill_dir: Path, manifest: dict, registered: set[str] | None,
             if _k is None:
                 out.append(Finding(
                     SEV_WARN, "tool_output_kind_missing",
-                    "工具 %r 是**读家族**（`get_/read_/search_/parse_/list_/…`），"
-                    "却没声明 `output_kind` —— 会按 fail-closed 当 `prose` 处置"
-                    "（隔离 + 多付约 20 tokens/次）。请声明：返回可能含**第三人自由文本**"
-                    "（网页/邮件/文档正文）写 `prose`；只回路径/计数/短语写 `structured`"
+                    tr("工具 %r 是**读类型**（`get_/read_/search_/parse_/list_/…`），缺失 `output_kind` 声明 ，这会导致按 fail-closed 当 `prose` 处置。请声明：返回可能含**第三人自由文本**（网页/邮件/文档正文）写 `prose`；只回路径/计数/短语写 `structured`")
                     % name))
             elif _k not in VALID_KINDS:
                 out.append(Finding(
                     SEV_FAIL, "tool_output_kind_invalid",
-                    "工具 %r 的 output_kind=%r 不是合法值（只认 %s）"
+                    tr("工具 %r 的 output_kind=%r 不是合法值（应该为 %s）")
                     % (name, _k, " / ".join(VALID_KINDS))))
 
         # 每个工具都必须声明权限档
@@ -297,17 +286,11 @@ def _check_tools(skill_dir: Path, manifest: dict, registered: set[str] | None,
         if _p is None:
             out.append(Finding(
                 SEV_FAIL, "tool_permission_missing",
-                "工具 %r **没声明 `permission`** —— 装载时它会落到**前缀猜**，"
-                "而一个名字像 `get_`/`list_`/`parse_` 的写工具会被猜成 `read`："
-                "那会让它**并发跑**、并被 `run_subagent(readonly=true)` **放行**"
-                "（两处真闸都拿 `read` 当判据）。请三选一："
-                "拿不准写 `write`。" % name))
+                tr("工具 %r **未声明 `permission`** ，这会导致装载时被错误识别从而导致可能的执行异常。请声明 `permission`，无法确定则使用 `write`。") % name))
         elif _p not in VALID_PERMS:
             out.append(Finding(
                 SEV_FAIL, "tool_permission_invalid",
-                "工具 %r 的 permission=%r 不是合法值（只认 %s）—— "
-                "**非法值会被丢掉**（`core/tool_permission.py::declare`），"
-                "于是它按「没声明」处置（前缀猜）。"
+                tr("工具 %r 的 permission=%r 不是合法值（应该为 %s）")
                 % (name, _p, " / ".join(VALID_PERMS))))
 
         # 每个工具都必须声明 `destructive`
@@ -326,18 +309,11 @@ def _check_tools(skill_dir: Path, manifest: dict, registered: set[str] | None,
         if _d is None:
             out.append(Finding(
                 SEV_FAIL, "tool_destructive_missing",
-                "工具 %r **没声明 `destructive`** —— 兜底闸读它判"
-                "「要不要**先问用户**」，而这一根的兜底是 **`false`**（fail-open）："
-                "没声明 = **静默地不算不可逆**，闸连问都不会问。"
-                "（拿不准写 `true`：多问一次，代价看得见。）" % name))
+                tr("工具 %r **未声明 `destructive`** ，请声明，无法确定则使用 `true`") % name))
         elif not isinstance(_d, bool):
             out.append(Finding(
                 SEV_FAIL, "tool_destructive_invalid",
-                "工具 %r 的 destructive=%r **不是布尔** —— "
-                "非布尔值不会被收下"
-                "（`core/tool_permission.py::declare_destructive`），"
-                "于是它按「没声明」处置（fail-open）。"
-                "⚠️ `\"true\"` 是字符串、`1` 是整数 —— **都不算**。"
+                tr("工具 %r 的 destructive=%r **不是布尔**")
                 % (name, _d)))
 
     # 工具名撞车 —— 同一个名字被两个包声明
@@ -364,9 +340,7 @@ def _check_tools(skill_dir: Path, manifest: dict, registered: set[str] | None,
         if name in siblings:
             out.append(Finding(
                 SEV_FAIL, "tool_name_collision",
-                "工具名 %r **另一个 skill 包也声明了** —— 两个包抢同一个名字，"
-                "后注册的会**就地顶掉**先注册的（`register_tool` 是幂等替换，"
-                "**不报错**），于是模型调到的可能是另一个包的实现" % name))
+                tr("工具名 %r **与其他skill 包存在名字冲突") % name))
 
     # 注册表这一路只在调用方给了才查；没给，登记成"没跑"。
     # 判据：「没查」不许塌成「没问题」。
@@ -477,14 +451,14 @@ def _check_handler(skill_dir: Path, declared: tuple[str, ...],
     path = skill_dir / "handler.py"
     if not path.is_file():
         out.append(Finding(SEV_FAIL, "handler_missing",
-                           "缺 handler.py —— 工具注册得进去，但**第一次调用就会炸**"))
+                           tr("缺 handler.py")))
         return out
 
     try:
         source = path.read_text(encoding="utf-8")
     except Exception as exc:  # noqa: BLE001
         out.append(Finding(SEV_FAIL, "handler_unreadable",
-                           "handler.py 读不出来（%s: %s）"
+                           tr("handler.py 读取异常（%s: %s）")
                            % (type(exc).__name__, exc)))
         return out
 
@@ -492,8 +466,7 @@ def _check_handler(skill_dir: Path, declared: tuple[str, ...],
         tree = ast.parse(source, filename=str(path))
     except SyntaxError as exc:
         out.append(Finding(SEV_FAIL, "handler_syntax_error",
-                           "handler.py **语法都不通**（第 %s 行：%s）—— "
-                           "`import` 它的那一刻就会 `SyntaxError`"
+                           tr("handler.py **语法不通**（第 %s 行：%s）")
                            % (exc.lineno, exc.msg)))
         return out
 
@@ -505,22 +478,17 @@ def _check_handler(skill_dir: Path, declared: tuple[str, ...],
             skipped.append(SKIP_STAR_IMPORT)
         out.append(Finding(
             SEV_INFO, "handler_star_import",
-            "handler.py 有 `from X import *` ⇒ 「声明的工具在不在」这一项"
-            "**静态判不了**（已登记为未检查，**不是**「没问题」）。"
-            "★ 想让它可判：把 `import *` 换成逐个具名 import"))
+            tr("handler.py 存在 `from X import *` ，请尝试把 `import *` 换成逐个具名的 import")))
     else:
         for name in declared:
             if name not in defined:
                 out.append(Finding(
                     SEV_FAIL, "handler_tool_not_found",
-                    "manifest 声明了工具 %r，但 handler.py 的顶层**既没有它的 `def`、"
-                    "也没有 import 它** —— `_LazyStub._load` 会抛 `AttributeError`。"
-                    "★ 这条专抓「照模板改了名、漏改一处」" % name))
+                    tr("manifest 声明了工具 %r，但 handler.py 顶层未包含其 `def`、也没有 import") % name))
 
     if "init" not in defined:
         out.append(Finding(SEV_INFO, "handler_no_init",
-                           "没有 `init(security_guard)` —— 能跑，"
-                           "但 handler 拿不到安全核（要用到路径分级就得加）"))
+                           tr("没有 `init(security_guard)` ，使用路径分级时需要添加")))
 
     return out
 
@@ -540,7 +508,14 @@ def _check_stable_surface(skill_dir: Path) -> list[Finding]:
             for alias in node.names:
                 mods.add(alias.name)
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            mods.add(node.module)
+            if node.module == "core":
+                # `from core import agent_loop` 报的是 `core.agent_loop`，
+                # 不是光秃秃的 `core` —— 后者既指不出具体模块，也会把
+                # "引用了内部模块 core" 说成一条没有信息量的告警。
+                mods.update("core." + alias.name
+                            for alias in node.names if alias.name != "*")
+            else:
+                mods.add(node.module)
     bad = sorted({
         m for m in mods
         if m.split(".")[0] in ("bus", "channels", "providers")
@@ -549,7 +524,7 @@ def _check_stable_surface(skill_dir: Path) -> list[Finding]:
     if not bad:
         return []
     return [Finding(SEV_WARN, "unstable_import",
-                    "引用了非稳定面的模块：%s。技能只应使用 %s"
+                    tr("引用了非稳定面的模块：%s。技能只应使用 %s")
                     % (", ".join(bad), ", ".join(sorted(STABLE_SURFACE))))]
 
 
@@ -557,11 +532,10 @@ def _check_files(skill_dir: Path) -> list[Finding]:
     out: list[Finding] = []
     if not (skill_dir / "SKILL.md").is_file():
         out.append(Finding(SEV_INFO, "skill_md_missing",
-                           "缺 SKILL.md —— 只影响元数据/生态兼容，不影响装载"))
+                           tr("SKILL.md缺失 —— 只影响元数据/生态兼容，不影响装载")))
     if not (skill_dir / "__init__.py").is_file():
         out.append(Finding(SEV_INFO, "package_init_missing",
-                           "缺 __init__.py —— Python 3 的命名空间包仍然能 import，"
-                           "所以不致命"))
+                           tr("__init__.py缺失")))
     return out
 
 
@@ -598,7 +572,7 @@ def examine(skill_dir: str | Path, *, registered_names: set[str] | None = None,
 
     if not path.is_dir():
         return Diagnosis(skill=path.name, path=str(path), stamp=stamp, findings=(
-            Finding(SEV_FAIL, "not_a_directory", "不是一个目录"),
+            Finding(SEV_FAIL, "not_a_directory", tr("非目录")),
         ))
 
     manifest, manifest_findings = _read_manifest(path)
@@ -704,8 +678,7 @@ def watch(skills_dir: str | Path = "skills", *,
         out.append(Diagnosis(
             skill=name, path=str(Path(skills_dir) / name),
             findings=(Finding(SEV_WARN, "skill_disappeared",
-                              "这个包**不见了**（上一轮还在）—— "
-                              "是搬走了还是误删了？"),)))
+                              tr("存在情况异常，请检查是否存在意外的删除或移动")),)))
     return out
 
 
@@ -719,7 +692,7 @@ _UI_BADGE = "❌️"
 
 
 def compat_message(diag: Diagnosis, *, ui: bool = True) -> str:
-    """体检不通过时的用户可见文案（原样照用户给的稿）。
+    """体检不通过时的用户可见文案。
 
     只在 `not diag.ok` 时才该被调用 —— 没问题就静默。
 

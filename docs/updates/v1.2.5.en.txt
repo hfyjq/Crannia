@@ -1,0 +1,12 @@
+Update notes - regular update (2026/12/13) v1.2.5
+
+Fixes:
+1. Fixed an abnormal issue in the MCP component.
+2. Fixed abnormal animations in parts of the interface.
+
+UI:
+1. Adjusted parts of the visual design.
+2. Adjusted translations.
+
+Performance & features:
+1. Improved skill and MCP compatibility and usability.
