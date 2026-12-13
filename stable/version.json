@@ -1,42 +1,42 @@
 {
   "latest": {
-    "version": "1.2.3",
+    "version": "1.2.4",
     "channel": "stable",
-    "published_at": "2026-12-10T17:22:20Z",
-    "release_notes_url": "https://github.com/hfyjq/Crannia/releases/tag/v1.2.3",
+    "published_at": "2026-12-13T07:04:02Z",
+    "release_notes_url": "https://github.com/hfyjq/Crannia/releases/tag/v1.2.4",
     "minimum_client_version": null,
     "mandatory": false,
     "changelog": {},
     "artifacts": {
       "windows-exe": {
-        "url": "https://github.com/hfyjq/Crannia/releases/download/v1.2.3/crannia-1.2.3-win-x64.exe",
-        "sha256": "ebe9b284b8b57fa780bf00313b5286201b3e1989e451bb650630ba715b3108f3",
-        "size_bytes": 262538095,
+        "url": "https://github.com/hfyjq/Crannia/releases/download/v1.2.4/crannia-1.2.4-win-x64.exe",
+        "sha256": "8d09e1454078264dd9be906ec7f804a752ab3218bf6bed61ada3c0c2d87abe1b",
+        "size_bytes": 265141711,
         "urls": [
-          "https://github.com/hfyjq/Crannia/releases/download/v1.2.3/crannia-1.2.3-win-x64.exe",
-          "https://gitcode.com/KanocRain/crannia-release/releases/download/v1.2.3/crannia-1.2.3-win-x64.exe"
+          "https://github.com/hfyjq/Crannia/releases/download/v1.2.4/crannia-1.2.4-win-x64.exe",
+          "https://gitcode.com/KanocRain/crannia-release/releases/download/v1.2.4/crannia-1.2.4-win-x64.exe"
         ]
       },
       "codepack": {
-        "url": "https://registry.npmmirror.com/@hfyjq/crannia/-/crannia-1.2.3.tgz",
-        "app_version": "1.2.3",
+        "url": "https://registry.npmmirror.com/@hfyjq/crannia/-/crannia-1.2.4.tgz",
+        "app_version": "1.2.4",
         "runtime": "2eea7d8310e3ce5d3fb796b51c93082ffc4c71487e0bc0a6d0d61e173a3e603d",
-        "shell_sha256": "4c0d7e1b3bf0534e6a036c4910b1df6af0e0feaa8e6cf9064ce5a9c06e314936",
-        "shell_sig": "f6be1e2b62063e6da2db280dec87786e2d0f9e891d6c479bdbb5644d7015380a",
+        "shell_sha256": "f9ea743e4fe5f771f706d55f8c92713057bc96584ffbe5adf01ad9142cfc0781",
+        "shell_sig": "db8136bd032a32335f85440122428b3ae888c66fe043ba08c1ee8622bb4aeac8",
         "urls": [
-          "https://registry.npmmirror.com/@hfyjq/crannia/-/crannia-1.2.3.tgz",
-          "https://registry.npmjs.org/@hfyjq/crannia/-/crannia-1.2.3.tgz"
+          "https://registry.npmmirror.com/@hfyjq/crannia/-/crannia-1.2.4.tgz",
+          "https://registry.npmjs.org/@hfyjq/crannia/-/crannia-1.2.4.tgz"
         ],
-        "integrity": "sha512-NC5Oi8q5JweX/4JR4XXEltXmkYsuki6jJKAF02NAJECC7PRFtUFtv9tykewBSXW4Ewkffo89H75Ew7yKXcQQ4g==",
-        "size_bytes": 9903997
+        "integrity": "sha512-G0qLLP81qV1vbA9u1JD/tmLoKVvwR9/CWhFCOXdOD0r8uA2srBVr+YALAsDVzIzEq61jBUIoweJEwJ1uazTWpA==",
+        "size_bytes": 9930945
       },
       "tui": {
-        "url": "https://github.com/hfyjq/Crannia/releases/download/v1.2.3/crannia-tui-1.2.3-code.zip",
-        "sha256": "2c2e876d36035ff9029ac9407d51314381f6ef6f44ad9c940de3bd89e8a838d5",
-        "size_bytes": 7926747,
+        "url": "https://github.com/hfyjq/Crannia/releases/download/v1.2.4/crannia-tui-1.2.4-code.zip",
+        "sha256": "b026d63f16e7c15d878102cacd52d7a197656855313a4019fe53ab538043a561",
+        "size_bytes": 7950330,
         "urls": [
-          "https://github.com/hfyjq/Crannia/releases/download/v1.2.3/crannia-tui-1.2.3-code.zip",
-          "https://gitcode.com/KanocRain/crannia-release/releases/download/v1.2.3/crannia-tui-1.2.3-code.zip"
+          "https://github.com/hfyjq/Crannia/releases/download/v1.2.4/crannia-tui-1.2.4-code.zip",
+          "https://gitcode.com/KanocRain/crannia-release/releases/download/v1.2.4/crannia-tui-1.2.4-code.zip"
         ]
       }
     }
