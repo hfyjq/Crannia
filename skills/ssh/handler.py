@@ -30,7 +30,7 @@
 
 超过 `timeout_s` 的命令会被中断。`apt upgrade` / 编译这类请自己用
 `nohup ... > log 2>&1 &` 起、再用 `ssh_exec("tail -n 50 log")` 轮询；
-P3 会把它们挂进后台作业。
+后续版本会把它们挂进后台作业。
 """
 
 from __future__ import annotations

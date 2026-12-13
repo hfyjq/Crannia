@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Linux 急停钩子 —— X11 用 XRecord 看全局物理输入；Wayland 如实拒绝。
 
-## 它补的是哪一刀（评审 B1）
+## 它补的是哪一刀
 
 `session.enable()` 把"急停钩子装得起来"当启用的硬前置（Windows 上靠
 `WH_KEYBOARD_LL`）。而修前 `watch.py` 是 Windows 专用：Linux 上光 import 就
@@ -17,7 +17,7 @@ Windows 的 `LLKHF_INJECTED` 在 X11 没有对应物 —— XTest 发出来的�
 与真键盘走同一条路。所以 `x11_input._fake()` 每发一个事件打一个 80 ms 的
 "注入窗口"（`x11_input.injecting()`），本模块在这个窗口内的事件不算用户干预。
 -> 边界：用户恰好在 agent 注入的 80 ms 内按了键，那次会被漏掉。
-这是近似，不是保证 —— 真机验证时要盯这一条（B8）。
+这是近似，不是保证 —— 真机验证时要盯这一条。
 
 ## Wayland：拒绝
 

@@ -1429,6 +1429,14 @@ class PipelineScheduler:
                     ctx.metadata["stop"] = True
                     ctx.metadata["error"] = exc_msg
                     ctx.metadata["failed_stage"] = stage_name
+                    # 长期目标：这一轮以错误结束，暂停它；不能让下一句话
+                    # 在用户不知情的情况下继续按旧目标跑。
+                    try:
+                        from core import goal as _goal
+                        from core.i18n import t as _tr
+                        _goal.pause(session_key, _tr("本轮出错：%s") % exc_name)
+                    except Exception:                    # noqa: BLE001
+                        pass
                     # 这一轮以错误结束 —— 通知钩子（只收它的 context）。
                     try:
                         from core import hooks as _hooks

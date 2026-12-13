@@ -1,5 +1,5 @@
 {
- "fetched": "2026-12-07",
+ "fetched": "2026-12-12",
  "note": "models.dev 的 modalities（input / output）摘录，只含我们支持的 provider。★ `input` 里有 text/image/audio/video/pdf；缺这条的模型**不收进表**（读不到 != 只能收文本）。重跑 scripts/refetch_window_table.py 更新。注意：端配置页换模型时，能力从这张表按 (provider, model) 查 —— `config.yaml` 的显式声明仍然**赢过**它。",
  "providers": {
   "anthropic": {
@@ -266,16 +266,6 @@
     ]
    },
    "claude-opus-5-5": {
-    "input": [
-     "text",
-     "image",
-     "pdf"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "claude-sonnet-4-5": {
     "input": [
      "text",
      "image",
@@ -997,23 +987,6 @@
      "text"
     ]
    },
-   "ministral-3b": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "mistral-medium-2505": {
-    "input": [
-     "text",
-     "image"
-    ],
-    "output": [
-     "text"
-    ]
-   },
    "mistral-small-2503": {
     "input": [
      "text",
@@ -1301,6 +1274,16 @@
      "text"
     ]
    },
+   "Qwen/Qwen4-35B-A3B": {
+    "input": [
+     "text",
+     "image",
+     "video"
+    ],
+    "output": [
+     "text"
+    ]
+   },
    "Qwen/Qwen4-Max": {
     "input": [
      "text",
@@ -1542,6 +1525,16 @@
     ]
    },
    "inclusionAI/Ling-3.0-flash-VL": {
+    "input": [
+     "text",
+     "image",
+     "video"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "inclusionAI/Ling-3.2-flash": {
     "input": [
      "text",
      "image",
@@ -2390,6 +2383,15 @@
     ]
    },
    "deepseek-v4.1-flash-1017": {
+    "input": [
+     "text",
+     "image"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "deepseek-v4.1-flash-economy": {
     "input": [
      "text",
      "image"
@@ -3731,6 +3733,17 @@
      "text"
     ]
    },
+   "gpt-6.3-astra": {
+    "input": [
+     "text",
+     "image",
+     "pdf",
+     "audio"
+    ],
+    "output": [
+     "text"
+    ]
+   },
    "gpt-daybreak-blue-latest": {
     "input": [
      "text",
@@ -3860,6 +3873,14 @@
      "text"
     ]
    },
+   "amazon/ergo-1.0:tee": {
+    "input": [
+     "text"
+    ],
+    "output": [
+     "text"
+    ]
+   },
    "amazon/nova-2-lite-v1": {
     "input": [
      "text",
@@ -3883,15 +3904,6 @@
    "amazon/nova-micro-v1": {
     "input": [
      "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "amazon/nova-premier-v1": {
-    "input": [
-     "text",
-     "image"
     ],
     "output": [
      "text"
@@ -4574,6 +4586,16 @@
      "image"
     ]
    },
+   "google/gemini-nano-banana-3": {
+    "input": [
+     "image",
+     "text"
+    ],
+    "output": [
+     "text",
+     "image"
+    ]
+   },
    "google/gemini-omni-1.1-flash": {
     "input": [
      "text",
@@ -4651,6 +4673,16 @@
      "text"
     ]
    },
+   "google/gemma-4-26b-a4b-it:tee": {
+    "input": [
+     "image",
+     "text",
+     "video"
+    ],
+    "output": [
+     "text"
+    ]
+   },
    "google/gemma-4-31b-it": {
     "input": [
      "image",
@@ -4662,6 +4694,16 @@
     ]
    },
    "google/gemma-4-31b-it:free": {
+    "input": [
+     "image",
+     "text",
+     "video"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "google/gemma-4-31b-it:tee": {
     "input": [
      "image",
      "text",
@@ -4734,6 +4776,15 @@
     ]
    },
    "inclusionai/ling-3.2-air": {
+    "input": [
+     "text",
+     "image"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "inclusionai/ling-3.2-flash": {
     "input": [
      "text",
      "image"
@@ -4859,6 +4910,18 @@
     ]
    },
    "meta/muse-ember": {
+    "input": [
+     "text",
+     "image",
+     "video",
+     "pdf",
+     "audio"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "meta/muse-ember-1.1:free": {
     "input": [
      "text",
      "image",
@@ -5397,17 +5460,6 @@
      "text"
     ]
    },
-   "openai/gpt-5-image": {
-    "input": [
-     "image",
-     "text",
-     "pdf"
-    ],
-    "output": [
-     "image",
-     "text"
-    ]
-   },
    "openai/gpt-5-mini": {
     "input": [
      "text",
@@ -5422,16 +5474,6 @@
     "input": [
      "text",
      "image",
-     "pdf"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "openai/gpt-5-pro": {
-    "input": [
-     "image",
-     "text",
      "pdf"
     ],
     "output": [
@@ -5785,6 +5827,17 @@
      "text"
     ]
    },
+   "openai/gpt-6.3-astra": {
+    "input": [
+     "text",
+     "image",
+     "pdf",
+     "audio"
+    ],
+    "output": [
+     "text"
+    ]
+   },
    "openai/gpt-audio": {
     "input": [
      "text",
@@ -5839,26 +5892,6 @@
      "text"
     ]
    },
-   "openai/o3": {
-    "input": [
-     "text",
-     "image",
-     "pdf"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "openai/o3-pro": {
-    "input": [
-     "text",
-     "pdf",
-     "image"
-    ],
-    "output": [
-     "text"
-    ]
-   },
    "openrouter/auto": {
     "input": [
      "text",
@@ -5898,15 +5931,6 @@
     ]
    },
    "particle-ai/particle-1": {
-    "input": [
-     "text",
-     "image"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "particle-ai/particle-1:free": {
     "input": [
      "text",
      "image"
@@ -6158,6 +6182,16 @@
      "text"
     ]
    },
+   "qwen/qwen3.5-27b:tee": {
+    "input": [
+     "text",
+     "image",
+     "video"
+    ],
+    "output": [
+     "text"
+    ]
+   },
    "qwen/qwen3.5-35b-a3b": {
     "input": [
      "text",
@@ -6219,6 +6253,16 @@
     ]
    },
    "qwen/qwen3.6-27b": {
+    "input": [
+     "text",
+     "image",
+     "video"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "qwen/qwen3.6-27b:tee": {
     "input": [
      "text",
      "image",
@@ -6303,6 +6347,16 @@
      "text"
     ]
    },
+   "qwen/qwen3.8-27b:tee": {
+    "input": [
+     "text",
+     "image",
+     "video"
+    ],
+    "output": [
+     "text"
+    ]
+   },
    "qwen/qwen3.8-flash": {
     "input": [
      "text",
@@ -6345,6 +6399,16 @@
     ]
    },
    "qwen/qwen4-35b-a3b": {
+    "input": [
+     "text",
+     "image",
+     "video"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "qwen/qwen4-35b-a3b:tee": {
     "input": [
      "text",
      "image",
@@ -6506,18 +6570,6 @@
      "text"
     ]
    },
-   "stealth/tinsel-alpha": {
-    "input": [
-     "text",
-     "image",
-     "video",
-     "pdf",
-     "audio"
-    ],
-    "output": [
-     "text"
-    ]
-   },
    "stepfun/step-3.7-flash": {
     "input": [
      "text",
@@ -6562,14 +6614,6 @@
      "text"
     ]
    },
-   "tencent/hy3": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
    "tencent/hy4": {
     "input": [
      "text",
@@ -6583,14 +6627,6 @@
     "input": [
      "text",
      "image"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "tencent/hy4-preview": {
-    "input": [
-     "text"
     ],
     "output": [
      "text"
@@ -6631,6 +6667,15 @@
     ]
    },
    "thinkingmachines/inkling-2-mini": {
+    "input": [
+     "text",
+     "image"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "thinkingmachines/inkling-2-mini:tee": {
     "input": [
      "text",
      "image"
@@ -6885,6 +6930,14 @@
      "text"
     ]
    },
+   "z-ai/glm-5.1:tee": {
+    "input": [
+     "text"
+    ],
+    "output": [
+     "text"
+    ]
+   },
    "z-ai/glm-5.2": {
     "input": [
      "text"
@@ -7127,7 +7180,8 @@
     "input": [
      "pdf",
      "image",
-     "text"
+     "text",
+     "audio"
     ],
     "output": [
      "text"
@@ -8306,14 +8360,6 @@
      "text"
     ]
    },
-   "deepseek-ai/DeepSeek-V4-Pro-0813": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
    "deepseek-ai/DeepSeek-V4.1-Flash": {
     "input": [
      "text",
@@ -8333,6 +8379,15 @@
     ]
    },
    "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast": {
+    "input": [
+     "text",
+     "image"
+    ],
+    "output": [
+     "text"
+    ]
+   },
+   "deepseek-ai/DeepSeek-V4.1-Flash-1017-spot": {
     "input": [
      "text",
      "image"
@@ -8398,14 +8453,6 @@
      "text"
     ]
    },
-   "openai/gpt-oss-120b": {
-    "input": [
-     "text"
-    ],
-    "output": [
-     "text"
-    ]
-   },
    "reflection/Beam-1.0-501B-A23B": {
     "input": [
      "text"
@@ -8435,16 +8482,6 @@
     "input": [
      "text",
      "image"
-    ],
-    "output": [
-     "text"
-    ]
-   },
-   "thinkingmachines/Inkling": {
-    "input": [
-     "text",
-     "image",
-     "audio"
     ],
     "output": [
      "text"

@@ -81,7 +81,7 @@ def _button_number(button: str) -> int:
 
 
 #: agent 注入的时间窗（毫秒）。急停钩子（`linux_watch`）在窗内的事件不算用户干预。
-#:  X11 没有 Windows 的 `LLKHF_INJECTED` —— 这是近似，不是保证（评审 B8）。
+#:  X11 没有 Windows 的 `LLKHF_INJECTED` —— 这是近似，不是保证。
 _inject_until = 0.0
 
 

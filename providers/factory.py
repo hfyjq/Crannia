@@ -38,12 +38,11 @@ def create_provider(
     """
     api_mode = metadata.get("api_mode", "openai_compat")
     model_cfg = config.get("model", {})
-    rate_limit_cfg = model_cfg.get("rate_limit", {})
 
     if api_mode == "openai_compat":
-        return _create_openai_compat(name, metadata, model_cfg, rate_limit_cfg)
+        return _create_openai_compat(name, metadata, model_cfg)
     elif api_mode == "anthropic_native":
-        return _create_anthropic(name, metadata, model_cfg, rate_limit_cfg, config)
+        return _create_anthropic(name, metadata, model_cfg, config)
     elif api_mode == "custom":
         raise NotImplementedError(
             f"Provider '{name}' uses api_mode='custom'. "
@@ -64,7 +63,6 @@ def _create_openai_compat(
     name: str,
     metadata: dict,
     model_cfg: dict,
-    rate_limit_cfg: dict,
 ) -> Any:
     """Create an OpenAICompatProvider (or subclass)."""
     from core import window_estimate
@@ -93,12 +91,6 @@ def _create_openai_compat(
     if api_keys and isinstance(api_keys, list):
         init_kwargs["api_keys"] = api_keys
 
-    # Optional rate limiting
-    if rate_limit_cfg:
-        # 缺省 0 = 不启用客户端限流（详见 config.yaml 的注释）
-        init_kwargs["rpm"] = rate_limit_cfg.get("rpm", 0)
-        init_kwargs["tpm"] = rate_limit_cfg.get("tpm", 0)
-
     return OpenAICompatProvider(**init_kwargs)
 
 
@@ -106,7 +98,6 @@ def _create_anthropic(
     name: str,
     metadata: dict,
     model_cfg: dict,
-    rate_limit_cfg: dict,
     config: dict | None = None,
 ) -> Any:
     """Create an AnthropicProvider."""

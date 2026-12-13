@@ -353,12 +353,12 @@ def init_bus(config: dict, **channel_deps) -> SecurityGuard:
     from bus.registry import register_final_output_tool
     register_final_output_tool()
 
-    # -- 带自定义头的 HTTP 请求（出网权限重构 P2）--
+    # -- 带自定义头的 HTTP 请求（出网权限层）--
     # 每角色：出网审批 + 头白名单 + 审计。没配凭据条目也能用（只是没有注入）。
     from core.web_request import register as register_web_request_tool
     register_web_request_tool()
 
-    # -- 技能配置的受控写入口（P3）--
+    # -- 技能配置的受控写入口 --
     # 兜底闸会在派发前问一次（它 destructive 且没有自己的发射点）。
     from core.skill_config import register as register_skill_config_tool
     register_skill_config_tool()

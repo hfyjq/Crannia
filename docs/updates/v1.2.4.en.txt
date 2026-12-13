@@ -1,0 +1,14 @@
+Update notes - regular update (2026/12/13) v1.2.4
+
+Fixes:
+1. Fixed missing tray translations.
+2. Fixed an issue that could cause the model to behave incorrectly.
+3. Removed some obsolete components.
+
+UI:
+1. Adjusted parts of the visual design.
+2. Polished translation details in several languages.
+
+Performance & features:
+1. Added the /goal command.
+2. Adjusted the built-in tool set.

@@ -239,6 +239,24 @@ def map_stream_event(event) -> list[StreamChunk]:
     return []
 
 
+def _tool_arguments(raw) -> str:
+    """Anthropic `tool_use.input` -> wire 上的 `arguments` 字符串。
+
+    正常是 dict。fine-grained streaming / 兼容层可能给已经是一段 JSON 文本
+    的字符串 —— 再 `json.dumps` 一次会变成"JSON 字符串"，消费端按对象解析
+    必然失败（与本仓 `_parse_tool_args` 的"必须是对象"那一支撞上）。
+    `None` 归一成 `{}`：那是无参调用，不是"参数丢了"。
+    """
+    if raw is None:
+        return "{}"
+    if isinstance(raw, str):
+        return raw
+    try:
+        return json.dumps(raw, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return "{}"
+
+
 class AnthropicProvider(BaseProvider):
     """Anthropic 原生 Messages API 的 provider。
 
@@ -282,7 +300,7 @@ class AnthropicProvider(BaseProvider):
         # 自定义请求头（端配置页「高级选项」那一格）。
         #   必须显式声明：落进 `**kwargs` 会被静默吞掉。
         headers: Optional[dict] = None,
-        **kwargs,  # 接受统一装载器传来的 rpm/tpm/api_keys
+        **kwargs,  # 接受统一装载器传来的 api_keys
     ) -> None:
         self._api_key = api_key
         self._model = model
@@ -524,7 +542,7 @@ class AnthropicProvider(BaseProvider):
                     "type": "function",
                     "function": {
                         "name": block.name,
-                        "arguments": json.dumps(block.input),
+                        "arguments": _tool_arguments(block.input),
                     },
                 })
             elif block.type == "image":

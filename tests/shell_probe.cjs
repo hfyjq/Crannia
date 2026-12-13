@@ -125,8 +125,11 @@ const keys = Object.keys(bridge.api || {});
 //      响不响由主进程判（通知真的弹出来了才发）。
 //    · setKeepAwake：「保持运行」（防系统休眠）。`powerSaveBlocker` 只在主进程，
 //      而开关的值存在服务端 —— 渲染进程读到后转给壳。只发一个具名频道 + 一个布尔。
-check("★★ 白名单**恰好二十一个**：`pathForFile` + `takeoverOverlay` + `focusWindow` + `token` + `setThemeMode` + `pickFolder` + `copyToClipboard` + `readClipboard` + `notifyTask` + `onNotifySound` + `onShellReveal` + `isShellRevealed` + `onNewChat` + `setKeepAwake` + 终端七个（多一个键 = 多开一扇门）",
-      keys.length === 21 && keys.includes("pathForFile") && keys.includes("takeoverOverlay")
+//    · setShellLanguage：页面把生效的界面语言推给壳 —— 托盘 / 右键菜单由壳绘制，
+//      页面里的 `t()` 到不了那里；改语言只重载页面、壳进程不重启，
+//      不推的话托盘会一直停在启动时的语言上。只发一个具名频道 + 一个字符串。
+check("★★ 白名单**恰好二十二个**：`pathForFile` + `takeoverOverlay` + `focusWindow` + `token` + `setThemeMode` + `setShellLanguage` + `pickFolder` + `copyToClipboard` + `readClipboard` + `notifyTask` + `onNotifySound` + `onShellReveal` + `isShellRevealed` + `onNewChat` + `setKeepAwake` + 终端七个（多一个键 = 多开一扇门）",
+      keys.length === 22 && keys.includes("pathForFile") && keys.includes("takeoverOverlay")
       && keys.includes("focusWindow") && keys.includes("token")
       && keys.includes("setThemeMode") && keys.includes("pickFolder")
       && keys.includes("copyToClipboard") && keys.includes("readClipboard")
@@ -135,6 +138,7 @@ check("★★ 白名单**恰好二十一个**：`pathForFile` + `takeoverOverlay
       && keys.includes("isShellRevealed")
       && keys.includes("onNewChat")
       && keys.includes("setKeepAwake")
+      && keys.includes("setShellLanguage")
       && keys.includes("terminalStart") && keys.includes("terminalWrite")
       && keys.includes("terminalResize") && keys.includes("terminalDetach")
       && keys.includes("terminalStop") && keys.includes("onTerminalData")

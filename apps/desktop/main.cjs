@@ -30,6 +30,10 @@ const payloadPointer = require("./payload-pointer.cjs");
 // 主窗几何（首次展开按比例算 / 恢复上次尺寸 / 夹进工作区）。
 // 不 import electron —— 纯函数，`tests/test_window_geometry.py` 用真 node 直接跑。
 const geometry = require("./window-geometry.cjs");
+// 界面语言码 → Chromium 的 `--lang` 与托盘/右键菜单那一族。不 import electron
+// —— `tests/test_shell_language.py` 用真 node 逐条跑（映射错只会表现为
+// "界面某一处还是中文"，没有异常可抓）。
+const shellLang = require("./shell-lang.cjs");
 
 //: 图标按平台选格式：Windows 读 `.ico`，Linux/macOS 读 `.png`
 //:   （Electron 在非 Windows 上不保证解码 `.ico`；托盘在 Linux 上尤其只认 PNG）。
@@ -62,8 +66,8 @@ let splashState = null;     // 已经决定过的状态（见 `tellSplash` 的�
 let mainPainted = false;
 let frameworkReady = false;
 let startupFailed = false;  // 已经报过错，别让后面的路径再动小窗
-//: 启动令牌由壳自己生成（审计第 2 条：`/ping` 曾把它明文
-//: 回给任何本机进程）。两条去向：
+//: 启动令牌由壳自己生成（`/ping` 会把令牌明文回给任何本机进程，
+//: 这条路不走）。两条去向：
 //:   ① 环境变量 `CRANNIA_LAUNCH_TOKEN` → 后端起服务时就用它（`web/server.py`）；
 //:   ② `additionalArguments` → 渲染进程（`preload.cjs` 暴露成 `window.crannia.token`）
 //:      → `api.js` 的 `ensureToken()` 直接用它，不再去 `/ping` 取。
@@ -367,7 +371,7 @@ function showRendererGoneNotice(win, details, tag) {
   //   只许吞掉自己的异常：这一段跑在一条已经出事的路上。
   let notice;
   try {
-    notice = gone.noticeText(d);
+    notice = gone.noticeText(d, shellLanguage || readInterfaceLanguage());
     win.setTitle(notice.title);
   } catch (err) {
     console.error(`[${tag} gone] 准备那句话时出错：${err && err.message ? err.message : err}`);
@@ -380,7 +384,7 @@ function showRendererGoneNotice(win, details, tag) {
     //   （渲染进程没起来），而挂在一个隐藏窗口上的模态框会跟着一起看不见
     //   所以那就是「加了报错、用户还是看不到」，正是要避免的形状。
     return dialog.showMessageBox({
-      type: "error", buttons: ["知道了"], defaultId: 0,
+      type: "error", buttons: [dialogText().ok], defaultId: 0,
       title: notice.title, message: notice.message, detail: notice.detail,
     });
   } catch (err) {
@@ -757,7 +761,7 @@ function isDirectChildOfResources(p) {
 function applyCodePack(cp) {
   if (cp.format === 2) {
     const cur = payloadPointer.readPointer(process.resourcesPath);
-    //: 先把"这一版还没确认"落盘，再改指针（2026-12-08 审查 P1）。
+    //: 先把"这一版还没确认"落盘，再改指针。
     //:   改指针是原子的，但确认发生在后端起完之后；两步之间被强杀的话，
     //:   内存里的标记就没了。状态写不出来就不换 —— 宁可这次不更新。
     try {
@@ -1021,17 +1025,27 @@ function systemLocale() {
   try { return String(app.getLocale() || "").toLowerCase(); } catch (e) { return ""; }
 }
 
-function readInterfaceLanguage() {
-  let saved = "";
+/** 用户在设置里明确选过的那一门；没设过 / 坏 JSON → 空串。
+ *
+ *  与 `readInterfaceLanguage()` 分开：`--lang` 只能在 ready 之前下，
+ *  而那一刻 `app.getLocale()` 还不可靠（"跟随系统"由 Chromium 自己处理，
+ *  我们不下就是它默认的样子）。
+ */
+function readSavedInterfaceLanguage() {
   try {
     const raw = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8"));
-    saved = String(raw.interface_language || "").toLowerCase();
+    const saved = String(raw.interface_language || "").toLowerCase();
+    return saved && saved !== "system" ? interfaceLanguageOf(saved) : "";
   } catch (e) {
-    saved = "";                       // 没设过 / 文件还没有：都一样
+    return "";                        // 没设过 / 文件还没有：都一样
   }
+}
+
+function readInterfaceLanguage() {
+  const saved = readSavedInterfaceLanguage();
   // 没设过 = 跟随系统。
   //    小窗是第一屏，这一刻后端还没起来，所以这里必须自己判一次。
-  if (saved && saved !== "system") return interfaceLanguageOf(saved);
+  if (saved) return saved;
   return interfaceLanguageOf(systemLocale());
 }
 
@@ -1048,6 +1062,19 @@ function interfaceLanguageOf(tag) {
   if (t.startsWith("fr")) return "fr";
   if (t.startsWith("ru")) return "ru";
   return "en";
+}
+
+//: Chromium 自己的界面语言（原生 `<input type=file>` 的按钮文字、系统
+//:   选择框的标题与按钮、拼写检查菜单…）默认跟系统 —— 于是"界面是英文、
+//:   文件添加的选择框却还是中文"，两处各说各的语言。
+//: 用户明确选过界面语言时，把同一门下给它；跟随系统（没设过）时什么都不做。
+//: `--lang` 必须在 ready 之前下 —— 下了之后 `app.getLocale()` 就是这一门；
+//:   ready 之后再下不生效，且不报错（症状又回到原样）。
+try {
+  const _chromiumLang = shellLang.chromiumLanguageOf(readSavedInterfaceLanguage());
+  if (_chromiumLang) app.commandLine.appendSwitch("lang", _chromiumLang);
+} catch (err) {
+  console.warn(`[lang] 设置 Chromium 语言失败：${err && err.message ? err.message : err}`);
 }
 
 /** 引擎侧那几句文案走哪种语言。
@@ -2577,13 +2604,14 @@ function inspectQuit() {
  */
 async function confirmQuit(reason) {
   try {
+    const dt = dialogText();
     const r = await dialog.showMessageBox({
       type: "warning",
-      buttons: ["取消", "仍然退出"],
+      buttons: [dt.cancel, dt.quitConfirm],
       defaultId: 0,
       cancelId: 0,
-      title: "有任务正在跑",
-      message: "现在退出会打断它。",
+      title: dt.quitTitle,
+      message: dt.quitMessage,
       detail: reason,
     });
     return r.response === 1;
@@ -2959,19 +2987,106 @@ function createWindow() {
  *  这里若无条件弹，就会在它上面再盖一层原生菜单（同一个右键两个菜单）。
  *，判据：`params.isEditable || params.selectionText`，两个都不是，直接返回。
  */
+//: 页面推过来的生效语言（`/api/i18n` 的 `lang`）。空串 = 还没推过。
+//:
+//: 为什么壳还要收这一条：托盘菜单是壳画的，页面里的 `t()` 到不了那里；
+//:   而改界面语言时页面只是整页重载，壳进程不重启 —— 于是托盘会停在
+//:   启动那一刻的语言上，与界面分叉。
+//:   页面加载完、以及每次改语言重载后，都会推一次（`loadI18n` 之后）。
+//: 与 `readInterfaceLanguage` 同一条轴：推过来的值优先，没推过才读文件。
+let shellLanguage = "";
+
+//: 壳这一侧生效的界面语言码（`zh / zh-tw / en / fr / ru`）。
+//: 与 `readInterfaceLanguage` 同一条轴：页面推过来的值优先，没推过才读文件；
+//: 认不出的一律按英文（而不是中文 —— 猜成中文等于替用户选了他的语言）。
+function shellMenuLanguage() {
+  return shellLang.normalizeLanguage(shellLanguage || readInterfaceLanguage()) || "en";
+}
+
 //: 原生菜单（右键 / 托盘）的文案。它们由壳绘制，不经过页面的 `/api/i18n`，
 //: 所以语言判据要在这里再取一次 —— 与 `readInterfaceLanguage` 同一个来源。
 function menuText() {
-  const zh = String(readInterfaceLanguage()).startsWith("zh");
-  return zh
-    ? { cut: "剪切", copy: "复制", paste: "粘贴", selectAll: "全选",
-        search: "在浏览器内搜索",
-        open: "打开 Crannia", newChat: "新建对话",
-        restart: "重启 Crannia", quit: "退出" }
-    : { cut: "Cut", copy: "Copy", paste: "Paste", selectAll: "Select All",
-        search: "Search in browser",
-        open: "Open Crannia", newChat: "New conversation",
-        restart: "Restart Crannia", quit: "Quit" };
+  switch (shellMenuLanguage()) {
+    case "zh":
+      return { cut: "剪切", copy: "复制", paste: "粘贴", selectAll: "全选",
+               search: "在浏览器内搜索",
+               open: "打开 Crannia", newChat: "新建对话",
+               restart: "重启 Crannia", quit: "退出" };
+    case "zh-tw":
+      return { cut: "剪下", copy: "複製", paste: "貼上", selectAll: "全選",
+               search: "在瀏覽器內搜尋",
+               open: "開啟 Crannia", newChat: "新對話",
+               restart: "重新啟動 Crannia", quit: "結束" };
+    case "fr":
+      return { cut: "Couper", copy: "Copier", paste: "Coller",
+               selectAll: "Tout sélectionner",
+               search: "Rechercher dans le navigateur",
+               open: "Ouvrir Crannia", newChat: "Nouveau chat",
+               restart: "Redémarrer Crannia", quit: "Quitter" };
+    case "ru":
+      return { cut: "Вырезать", copy: "Копировать", paste: "Вставить",
+               selectAll: "Выбрать все",
+               search: "Искать в браузере",
+               open: "Открыть Crannia", newChat: "Новый чат",
+               restart: "Перезапустить Crannia", quit: "Выйти" };
+    default:
+      return { cut: "Cut", copy: "Copy", paste: "Paste", selectAll: "Select All",
+               search: "Search in browser",
+               open: "Open Crannia", newChat: "New conversation",
+               restart: "Restart Crannia", quit: "Quit" };
+  }
+}
+
+//: 壳自己弹的系统对话框的文案（退出确认 / 重启确认 / 报错兜底）。
+//: 与 `menuText()` 同一条轴：它们都是壳绘制、不经过页面的 `/api/i18n`。
+function dialogText() {
+  switch (shellMenuLanguage()) {
+    case "zh":
+      return { ok: "知道了",
+               cancel: "取消",
+               quitTitle: "有任务正在跑",
+               quitMessage: "现在退出会打断它。",
+               quitConfirm: "仍然退出",
+               restartTitle: "重启 Crannia",
+               restartMessage: "当前 Crannia 有未完成的任务，仍然重启？",
+               restartConfirm: "仍然重启" };
+    case "zh-tw":
+      return { ok: "知道了",
+               cancel: "取消",
+               quitTitle: "有任務正在執行",
+               quitMessage: "現在結束會中斷它。",
+               quitConfirm: "仍要結束",
+               restartTitle: "重新啟動 Crannia",
+               restartMessage: "Crannia 有未完成的任務，仍要重新啟動嗎？",
+               restartConfirm: "仍要重新啟動" };
+    case "fr":
+      return { ok: "OK",
+               cancel: "Annuler",
+               quitTitle: "Une tâche est en cours",
+               quitMessage: "Quitter maintenant l'interrompra.",
+               quitConfirm: "Quitter quand même",
+               restartTitle: "Redémarrer Crannia",
+               restartMessage: "Crannia a des tâches inachevées. Redémarrer quand même ?",
+               restartConfirm: "Redémarrer quand même" };
+    case "ru":
+      return { ok: "ОК",
+               cancel: "Отмена",
+               quitTitle: "Задача выполняется",
+               quitMessage: "Если выйти сейчас, она прервётся.",
+               quitConfirm: "Всё равно выйти",
+               restartTitle: "Перезапустить Crannia",
+               restartMessage: "В Crannia есть незавершённые задачи. Всё равно перезапустить?",
+               restartConfirm: "Всё равно перезапустить" };
+    default:
+      return { ok: "OK",
+               cancel: "Cancel",
+               quitTitle: "A task is running",
+               quitMessage: "Quitting now will interrupt it.",
+               quitConfirm: "Quit anyway",
+               restartTitle: "Restart Crannia",
+               restartMessage: "Crannia has unfinished tasks. Restart anyway?",
+               restartConfirm: "Restart anyway" };
+  }
 }
 
 function attachContextMenu(win) {
@@ -3015,6 +3130,19 @@ function attachContextMenu(win) {
   });
 }
 
+//: 页面把生效的界面语言推过来（`loadI18n` 之后，以及每次改语言
+//: 整页重载之后）。托盘菜单由壳绘制，页面里的 `t()` 到不了那里；
+//: 而改语言只重载页面、壳进程不重启 —— 不收这一条，托盘会一直停在
+//: 启动那一刻的语言上，与界面分叉。
+//: 认不出的值直接忽略：归一化回空串就"保持现状"，不许猜成中文。
+ipcMain.on("shell:language", (event, lang) => {
+  if (rejectForeign(event, mainWindow, ["app"], "shell:language")) return;
+  const code = shellLang.normalizeLanguage(lang);
+  if (!code || code === shellLanguage) return;
+  shellLanguage = code;
+  applyTrayMenu();
+});
+
 /** 有活在跑时那一个「仍然重启？」确认框。返回 true = 真的重启。
  *
  *  文案固定；判据与退出那条同一个 `inspectQuit()` ——
@@ -3024,13 +3152,14 @@ function attachContextMenu(win) {
  */
 async function confirmRestart(reason) {
   try {
+    const dt = dialogText();
     const r = await dialog.showMessageBox({
       type: "warning",
-      buttons: ["取消", "仍然重启"],
+      buttons: [dt.cancel, dt.restartConfirm],
       defaultId: 0,
       cancelId: 0,
-      title: "重启 Crannia",
-      message: "当前 Crannia 有未完成的任务，仍然重启？",
+      title: dt.restartTitle,
+      message: dt.restartMessage,
       detail: reason,
     });
     return r.response === 1;
@@ -3117,22 +3246,36 @@ function newChatFromTray() {
   }
 }
 
+function trayMenuTemplate() {
+  const mt = menuText();
+  return [
+    { label: mt.open, click: () => mainWindow?.show() },
+    { label: mt.newChat, click: () => { newChatFromTray(); } },
+    { type: "separator" },
+    //: 「彻底重启」：壳 + 后端一起重来（不同于设置页那个"重启框架"，
+    //:   那个只重启后端的那一套，壳本身不动）。会中断正在进行的一轮；
+    //:   有活在跑时先弹一句"仍然重启？"（`restartFromTray`）。
+    { label: mt.restart, click: () => { restartFromTray(); } },
+    { label: mt.quit, click: () => { quitting = true; app.quit(); } },
+  ];
+}
+
+/** 按当前语言重画托盘菜单；托盘不存在 / 已销毁时安静跳过。 */
+function applyTrayMenu() {
+  if (!tray || (typeof tray.isDestroyed === "function" && tray.isDestroyed())) return;
+  try {
+    tray.setContextMenu(Menu.buildFromTemplate(trayMenuTemplate()));
+  } catch (err) {
+    console.warn(`[tray] 重画菜单失败：${err && err.message ? err.message : err}`);
+  }
+}
+
 function createTray() {
   //: 托盘不是启动的必要条件：Linux 桌面（尤其 WSLg / 精简会话）可能没有
   //: StatusNotifier 宿主，`new Tray` 会抛。抛了就说一句，主窗照常起。
   try {
-    const mt = menuText();
     tray = new Tray(APP_ICON); tray.setToolTip("Crannia");
-    tray.setContextMenu(Menu.buildFromTemplate([
-      { label: mt.open, click: () => mainWindow?.show() },
-      { label: mt.newChat, click: () => { newChatFromTray(); } },
-      { type: "separator" },
-      //: 「彻底重启」：壳 + 后端一起重来（不同于设置页那个"重启框架"，
-      //:   那个只重启后端的那一套，壳本身不动）。会中断正在进行的一轮；
-      //:   有活在跑时先弹一句"仍然重启？"（`restartFromTray`）。
-      { label: mt.restart, click: () => { restartFromTray(); } },
-      { label: mt.quit, click: () => { quitting = true; app.quit(); } },
-    ]));
+    applyTrayMenu();
     tray.on("click", () => mainWindow?.show());
   } catch (err) {
     console.warn("[tray] 托盘不可用（本桌面没有托盘宿主）：" + (err && err.message ? err.message : err));

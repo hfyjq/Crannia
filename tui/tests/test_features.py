@@ -1471,6 +1471,16 @@ def test_status_bar_labels_and_takeover() -> None:
             from textual.color import Color
             check(comp.styles.border_title_color == Color.parse("yellow"),
                   f"应为黄色：{comp.styles.border_title_color!r}")
+            # /goal：同一处，goal 在前，接管中被挤到右边。
+            app._goal = {"status": "active", "condition": "probe"}
+            app._set_takeover_title()
+            await pilot.pause()
+            title = str(comp.border_title)
+            check(title.startswith("goal"), f"goal 应在最前：{title!r}")
+            check(title.index("goal") < title.index("【接管中】"),
+                  f"接管中应在 goal 右边：{title!r}")
+            app._goal = None
+            app._set_takeover_title()
             app._takeover = False
             app._set_takeover_title()
             check(not str(comp.border_title), "关掉接管后标题应清掉")

@@ -202,7 +202,7 @@ class Permission:
         """能不能注入：本版恒 False —— Wayland 的截图 / 注入还没实现。
 
         修前这里只要 portal 或 uinput 探测通过就返回 True，而注入路径压根不存在
-        -> `session.enable()` 会放行一个打不出字/拍不了图的后端（评审 B3）。
+        -> `session.enable()` 会放行一个打不出字/拍不了图的后端。
         探测结果仍逐条报给用户（`report()`），只是不许拿它当"能用"。
         """
         from core import i18n
@@ -232,7 +232,7 @@ class Permission:
         items.append({"name": "/dev/uinput", "granted": u_ok,
                       "how_to_fix": u_why})
         #  截图 / 注入本版没有实现（只有探测）—— 不管环境齐不齐都要标降级。
-        #   修前只要 portal/uinput 探测通过就不标，等于告诉用户"能用"（评审 B3）。
+        #   修前只要 portal/uinput 探测通过就不标，等于告诉用户"能用"。
         degraded.extend(["capture", "input"])
         items.append({"name": i18n.t("截图（portal）"), "granted": False,
                       "how_to_fix": i18n.t("此功能暂未实现")})

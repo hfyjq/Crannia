@@ -10,7 +10,7 @@
 
 1. 验产物：安装包在、`runtime.json` 在且 `platform=win32`、依赖清单非空、
    `resources/app` 里那几件东西在。[!] 不能只看 `npm run package` 返回成功 ——
-   审计原话：要"检查包里确有 Python 解释器 / 非空依赖清单 / runtime.json"。
+   判据是包里的实物：Python 解释器 / 非空依赖清单 / runtime.json，缺一不可。
 2. 写 manifest：算 `sha256` + `size_bytes`，按 `UpdateManifest.from_json`
    认的那个形状落一份 `version-<渠道>.json`。
 
@@ -171,7 +171,7 @@ def check_artifact(unpacked: Path | None = None,
             if not isinstance(pkgs, dict) or not pkgs:
                 problems.append(("依赖清单是空的",
                                  "runtime.json 的 pythonPackages 为空 —— "
-                                 "**打出来的包装完跑不起框架**（审计原话）"))
+                                 "**打出来的包装完跑不起框架**"))
 
     app = unpacked / "resources" / "app"
     for rel in APP_REQUIRED:

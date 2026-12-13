@@ -62,11 +62,17 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
+
+#: 测试期间工具诊断账本的落点（`core/tool_call_log.py` 认这个环境变量）。
+#: 不设的话它会写进生产 `data/runtime/` —— 而有些测试会快照 `data/`
+#: 断言"一个字节都没动"，并行时会互相打红。
+_DIAG_DIR = os.path.join(tempfile.gettempdir(), "crannia-test-diag")
 if str(_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(_ROOT / "scripts"))
 
@@ -114,7 +120,8 @@ def _run_one(p: Path) -> tuple:
        `export`）—— 这样"忘了 export"不再是这个脚本的失败模式。
     """
     env = dict(os.environ, PYTHONIOENCODING="utf-8",
-               CRANNIA_INTERFACE_LANGUAGE="zh", CRANNIA_TESTING="1")
+               CRANNIA_INTERFACE_LANGUAGE="zh", CRANNIA_TESTING="1",
+               CRANNIA_DIAG_DIR=_DIAG_DIR)
     t0 = time.monotonic()
     try:
         r = subprocess.run(
@@ -183,7 +190,8 @@ def _run_tui_suite(require_tui: bool = False) -> int:
             print("[tui] --require-tui：这一轮必须真跑 TUI 测试")
             return 1
         return 0
-    env = dict(os.environ, PYTHONIOENCODING="utf-8", CRANNIA_TESTING="1")
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", CRANNIA_TESTING="1",
+               CRANNIA_DIAG_DIR=_DIAG_DIR)
     try:
         r = subprocess.run([str(py), str(script)], cwd=str(_ROOT), env=env,
                            stdin=subprocess.DEVNULL, capture_output=True,

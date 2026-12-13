@@ -3,7 +3,6 @@ Tests for provider infrastructure.
 
 Covers:
   - KeyRotator (round-robin, fault cooldown, expiry)
-  - RateLimiter (acquire, refill, update_limits)
   - MessageDeduplicator (LRU, TTL, message_id vs hash keying)
   - ProviderMetadata (register, get, list)
   - ProviderValidation (api key checks, base URL, context window)
@@ -16,7 +15,6 @@ Usage:
 
 import sys
 import time
-import threading
 from pathlib import Path
 
 # Ensure project root is on sys.path
@@ -89,92 +87,6 @@ def test_keyrotator_empty_keys_raises():
         assert False, "Should have raised ValueError"
     except ValueError:
         pass
-
-
-# ------------------------------------------------------------------
-# RateLimiter tests
-# ------------------------------------------------------------------
-
-def test_ratelimiter_initial_state():
-    """Rate limiter starts with full buckets."""
-    from providers.rate_limiter import RateLimiter
-    rl = RateLimiter(rpm=60, tpm=100000)
-    state = rl.state
-    assert state["rpm_bucket"] == 60.0
-    assert state["tpm_bucket"] == 100000.0
-
-
-def test_ratelimiter_acquire_deducts():
-    """Acquiring capacity reduces bucket levels."""
-    from providers.rate_limiter import RateLimiter
-    rl = RateLimiter(rpm=1000, tpm=1000000)
-    rl.acquire(expected_tokens=100)
-    state = rl.state
-    assert state["rpm_bucket"] < 1000.0
-    assert state["tpm_bucket"] < 1000000.0
-
-
-def test_ratelimiter_update_limits():
-    """Hot-update changes RPM/TPM."""
-    from providers.rate_limiter import RateLimiter
-    rl = RateLimiter(rpm=60, tpm=100000)
-    rl.update_limits(rpm=120)
-    assert rl.state["rpm"] == 120
-    rl.update_limits(tpm=200000)
-    assert rl.state["tpm"] == 200000
-
-
-def test_ratelimiter_negative_values_raise():
-    """Zero or negative RPM/TPM raises ValueError."""
-    from providers.rate_limiter import RateLimiter
-    try:
-        RateLimiter(rpm=0, tpm=100)
-        assert False
-    except ValueError:
-        pass
-    try:
-        RateLimiter(rpm=60, tpm=0)
-        assert False
-    except ValueError:
-        pass
-
-
-def test_ratelimiter_oversized_request_does_not_deadlock():
-    """单次请求超过 TPM 上限时必须放行，不能永久挂起。
-
-    回归测试。桶的上限被 _refill 钳在 self._tpm，所以
-    needed_tpm > self._tpm 时 tpm_ok 永远为 False，`while True` 会
-    无限 sleep。
-
-    触发形状：一次摘要把整篇文档（94,009 字符）发给模型，tiktoken 估算
-    ≈108,834 × 校准因子 1.1 ≈ 12 万 tokens > tpm 100,000
-    → agent 卡在「正在总结」超过 1 分 26 秒且永不返回。
-
-    用线程 + join(timeout) 断言，这样即使回归了也是测试失败而不是测试挂死。
-    """
-    import threading
-    import time as _time
-    from providers.rate_limiter import RateLimiter
-
-    rl = RateLimiter(rpm=60, tpm=100000)
-    done = threading.Event()
-
-    def _call():
-        t0 = _time.monotonic()
-        rl.acquire(expected_tokens=119772)      # 超过 tpm 上限
-        done.elapsed = _time.monotonic() - t0    # type: ignore[attr-defined]
-        done.set()
-
-    th = threading.Thread(target=_call, daemon=True)
-    th.start()
-    assert done.wait(timeout=5.0), \
-        "acquire() 超过 TPM 上限时挂死了 —— 死锁回归"
-    assert done.elapsed < 2.0, f"不该等待: {done.elapsed:.2f}s"  # type: ignore[attr-defined]
-
-    # 边界：刚好等于上限仍应走正常限流逻辑（这里桶是满的，立即通过）
-    rl2 = RateLimiter(rpm=60, tpm=100000)
-    rl2.acquire(expected_tokens=100000)
-    assert rl2.state["tpm_bucket"] == 0.0
 
 
 # ------------------------------------------------------------------
@@ -534,14 +446,6 @@ if __name__ == "__main__":
         ("test_keyrotator_all_faulted_fallback", test_keyrotator_all_faulted_fallback),
         ("test_keyrotator_snapshot", test_keyrotator_snapshot),
         ("test_keyrotator_empty_keys_raises", test_keyrotator_empty_keys_raises),
-        # RateLimiter (4)
-        ("test_ratelimiter_initial_state", test_ratelimiter_initial_state),
-        ("test_ratelimiter_acquire_deducts", test_ratelimiter_acquire_deducts),
-        ("test_ratelimiter_update_limits", test_ratelimiter_update_limits),
-        ("test_ratelimiter_negative_values_raise", test_ratelimiter_negative_values_raise),
-        # 超限死锁回归
-        ("test_ratelimiter_oversized_request_does_not_deadlock",
-         test_ratelimiter_oversized_request_does_not_deadlock),
         # MessageDeduplicator (6)
         ("test_dedup_first_message_not_duplicate", test_dedup_first_message_not_duplicate),
         ("test_dedup_repeat_message_is_duplicate", test_dedup_repeat_message_is_duplicate),

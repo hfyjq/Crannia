@@ -99,6 +99,9 @@ const SHELL_FILES = [
   //: 主窗几何的纯逻辑（顶层 `require`）—— 首次展开按比例算 / 恢复上次尺寸。
   //:   同一个坑：加了文件不加白名单，装出来的 exe 双击就弹 `Cannot find module`。
   "apps/desktop/window-geometry.cjs",
+  //: 界面语言码的映射（顶层 `require`；`--lang` 与托盘菜单都用它）——
+  //:   同一个坑，第六条。
+  "apps/desktop/shell-lang.cjs",
   "apps/desktop/splash.html",
   "apps/desktop/splash-preload.cjs",
   //: 启动窗那棵白线树（`splash.html` 的 `<img>` 与 `mask-image` 都读它）。

@@ -1128,7 +1128,7 @@ def _run(command: str, work_dir: Path, timeout_ms: int, *,
                    ("超时转后台" if timed_out_ else "按请求直接转后台"))
             print(f"[shell] {why}: {job.id} (limit {jobs.JOB_MAX_LIFETIME_MS // 60000} min)")
             # 产生后台任务的这一刻，把 `task` 工具挂进这个会话（按需发现；
-            #   只追加、不改前缀，`K5`）。回执里点名它，模型不用猜。
+            #   只追加、不改前缀）。回执里点名它，模型不用猜。
             if _cancel_key:
                 try:
                     from bus.registry import note_discovered

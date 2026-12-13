@@ -3,8 +3,8 @@
 
 ## 为什么
 
-第三方审计第 2 条：`/ping` 把本地 API 的 Bearer Token 明文
-回给任何本机进程。处理方式是把 WebUI 整组页面关死：
+`/ping` 会把本地 API 的 Bearer Token 明文回给任何本机进程。
+处理方式是把 WebUI 整组页面关死：
 
 两件事一起落：
   1. `web/server.py::WEBUI_PAGES_ENABLED = False`（代码里的开关）——
@@ -88,7 +88,7 @@ def test_ping_no_longer_leaks_the_token() -> None:
     r = c.get("/ping")
     body = r.get_data(as_text=True) or ""
     check("默认 /ping -> 200", r.status_code == 200, str(r.status_code))
-    check("★★ 而且**没有 token**（审计第 2 条）",
+    check("★★ 而且**没有 token**",
           "token" not in body.lower(), body)
     check("★ 仍然是一句 pong（壳用它判后端起没起）", body.strip() == "pong", body)
 

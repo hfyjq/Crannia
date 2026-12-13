@@ -101,6 +101,7 @@ class ModelProfile:
     tool_call: bool | None
     parallel_tool_call: bool | None
     response_schema: bool | None
+    strict_tools: bool | None
     system_message: bool | None
     thinking: dict
     parameters: dict
@@ -166,6 +167,7 @@ def resolve(provider: str = "", model: str = "") -> ModelProfile:
         tool_call=_tri(row.get("tool_call")),
         parallel_tool_call=_tri(row.get("parallel_tool_call")),
         response_schema=_tri(row.get("response_schema")),
+        strict_tools=_tri(row.get("strict_tools")),
         system_message=_tri(row.get("system_message")),
         thinking=thinking if isinstance(thinking, dict) else {},
         parameters=parameters if isinstance(parameters, dict) else {},
@@ -211,6 +213,36 @@ def rejects_unknown_tool(provider: str, model: str) -> bool:
     if profile.can("tool_call") is False:
         return True
     return profile.on_unsupported.get("tool_call") == "error"
+
+
+def supports_tool_strict(provider: str, model: str) -> bool:
+    """能不能给这家发 `tools[].function.strict`。
+
+    只有画像明确说 true 才发：与 `accepts_tools` 的方向相反，
+    这里走的是采样参数那条规则（`on_unsupported.parameter: drop`）——
+    `strict` 是可选的 wire 字段，未知端可能因不认识的字段直接 400。
+    查不到就不发，不影响其它能力。
+    """
+    return resolve(provider, model).can("strict_tools") is True
+
+
+def filter_tool_strict(tools, provider: str, model: str):
+    """把不支持 strict 的端的 `strict` 字段剥掉（只改副本，不动入参）。
+
+    幂等；没有 `strict` 字段时原样返回同一个列表（调用方拿它判等）。
+    """
+    if not tools or supports_tool_strict(provider, model):
+        return tools
+    out = None
+    for i, tool_def in enumerate(tools):
+        fn = tool_def.get("function") if isinstance(tool_def, dict) else None
+        if not isinstance(fn, dict) or "strict" not in fn:
+            continue
+        if out is None:
+            out = list(tools)
+        out[i] = {**tool_def, "function": {
+            k: v for k, v in fn.items() if k != "strict"}}
+    return out if out is not None else tools
 
 
 def accepts_parameter(provider: str, model: str, name: str) -> bool:

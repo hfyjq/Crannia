@@ -1,5 +1,16 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Loader2, TriangleAlert, X, Check } from "lucide-react";
+
+/** `/goal` 进行中的横幅图标：狙击镜。与 `Loader2` 同一个槽，但不转
+ *  （`status-bar-spin.goal-static` 关掉那条动画）。
+ *  路径来自用户提供的矢量图；`fill="currentColor"` 让它继承横幅的强调色。 */
+function GoalIcon() {
+  return (
+    <svg viewBox="0 0 1024 1024" width="14" height="14" aria-hidden="true">
+      <path fill="currentColor" d="M587.84 383.68l-8.384-98.56a32 32 0 0 1 9.216-25.344l186.432-186.496a32 32 0 0 1 54.592 23.68l-3.2 100.672 102.08-2.24a32 32 0 0 1 23.296 54.592L765.504 436.48a32 32 0 0 1-26.496 9.152l-99.392-12.096L574.72 498.624a32 32 0 0 1-45.248-45.248l60.608-60.608a32 32 0 0 1-2.176-9.088zM928 526.848q0-22.208-2.24-44.16a32 32 0 0 0-63.68 6.464q1.92 18.752 1.92 37.76 0 152.384-107.776 260.16-107.776 107.776-260.224 107.776-152.448 0-260.224-107.776Q128 679.296 128 526.848q0-152.384 107.776-260.16Q343.552 158.848 496 158.848q21.248 0 42.24 2.432a32 32 0 1 0 7.296-63.616q-24.64-2.816-49.536-2.816-178.944 0-305.472 126.528Q64 347.904 64 526.848q0 178.944 126.528 305.472 126.528 126.528 305.472 126.528 178.944 0 305.472-126.528Q928 705.792 928 526.848z m-164.8-351.104L644.48 294.528l6.464 76.032 80.32 9.728 119.04-119.168-56.128 1.28a32 32 0 0 1-32.64-33.024l1.664-53.632zM496 376.32a32 32 0 1 0 0-64q-88.576 0-151.232 62.656-62.656 62.592-62.656 151.168 0 88.576 62.72 151.232 62.592 62.656 151.168 62.656 88.64 0 151.296-62.656 62.592-62.656 62.592-151.232a32 32 0 0 0-64 0q0 62.08-43.84 105.984-43.904 43.904-106.048 43.904-62.08 0-105.984-43.904-43.904-43.904-43.904-105.984 0-62.08 43.904-105.92 43.904-43.904 105.984-43.904z" />
+    </svg>
+  );
+}
 //:那两个格式化器住在 `format.js`（纯函数，node 能直接断言；见那里头的判据）。
 import { fmtCount, fmtDuration, retryCounter, retryLabel } from "./format.js";
 
@@ -74,6 +85,7 @@ function useSeconds(since) {
 }
 
 export function StatusBar({ phrase, startedAt, running, outputTokens, waiting,
+                           goalActive = false,
                            retry, onCancel, onDismissError,
                            //:压缩中（黄横幅）/ 压缩失败（红横幅）。
                            //:   与 `retry` 同一条横幅 —— 判据是"发送框上方那一条"，
@@ -214,12 +226,14 @@ export function StatusBar({ phrase, startedAt, running, outputTokens, waiting,
   return (
     <div className={"status-slot" + (running ? " open" : "")}>
       <div className="status-bar">
-        <span className="status-bar-spin"><Loader2 size={14} /></span>
+        <span className={"status-bar-spin" + (goalActive ? " goal-static" : "")}>
+          {goalActive ? <GoalIcon /> : <Loader2 size={14} />}
+        </span>
         {/* 这句话与右边的用时/token 共用一条光带 ——
             所以渐变挂在这一个父元素上，靠 `background-clip:text` 一次盖住
             这两段全部的字形。给它俩各挂一份动画就会变成"各闪各的"。 */}
         <span className="status-bar-text">
-          <b className="status-bar-phrase">{t(phrase)}…</b>
+          <b className="status-bar-phrase">{t(goalActive ? "执行目标中" : phrase)}…</b>
           <span className="status-bar-num">
             {elapsed}
             {outputTokens ? ` / ${fmtCount(outputTokens)} token` : ""}

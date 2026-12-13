@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""`skill_config_write` —— 给模型一个受控的"写技能配置"入口（P3）。
+"""`skill_config_write` —— 给模型一个受控的"写技能配置"入口。
 
 ## 为什么需要它
 

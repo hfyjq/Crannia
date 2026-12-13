@@ -299,6 +299,8 @@ function AppInner({ client }) {
   //:打包后页面来自 `file://`，写死的 `/static/...` 会变成盘根目录，裂图。
   const LOGO = client.asset("/static/img/logo.svg");
   const [page, setPage] = useState("chat"), [status, setStatus] = useState(null), [connected, setConnected] = useState(false);
+  //:顶栏那枚 goal chip 点开的说明面板（`null` = 关着）。
+  const [goalOpen, setGoalOpen] = useState(false);
   //:隐私模式（右栏那枚眼睛）：整屏换成固定演示页；真壳只隐藏、不卸载。
   const [privacy, setPrivacy] = useState(() => {
     try { return sessionStorage.getItem(PRIVACY_KEY) === "1"; } catch { return false; }
@@ -3402,6 +3404,19 @@ function AppInner({ client }) {
   //:  这一段跑了别的配置时，默认那条有没有钥匙与它无关。
   const defaultModelLabel = status && status.model_api_ready === false ? t("未配置") : ((status && status.model) || "");
   const chipLabel = chipModel || defaultModelLabel;
+  //:`/goal` 的顶栏 chip。文字固定英文（`goal` / `goal paused` / `goal done`），
+  //:不跟界面语言走；条件与原因放 tooltip / 面板里。
+  const goal = (status && status.goal) || null;
+  const goalStatusText = goal ? ({
+    active: t("进行中"), paused: t("已暂停"), complete: t("已达成"),
+  }[goal.status] || String(goal.status || "")) : "";
+  const goalChipText = goal
+    ? (goal.status === "paused" ? "goal paused"
+       : goal.status === "complete" ? "goal done" : "goal")
+    : "";
+  const goalTitle = goal
+    ? [goal.condition, goalStatusText, goal.reason].filter(Boolean).join("\n")
+    : "";
   //:下拉里"当前那条"的高亮 —— 以打开那一刻服务端给的读数为准
   //:（草稿态回包没有 `config_id`，那一格是高亮手里那个待定的）。
   const modelMenuCurrent = ((modelMenu && modelMenu.data && modelMenu.data.config_id)
@@ -3725,6 +3740,15 @@ function AppInner({ client }) {
           <button className="round" title={t("展开侧边栏")} onClick={toggleSide}><PanelLeftOpen size={17} /></button>
         ) : null}
         <strong>{page === "chat" ? (empty ? t("新建任务") : t("当前任务")) : ({ skills: t(SKILLS_TITLE), schedules: t("定时任务"), groups: t("协作群聊"), endpoint: t("端配置") }[page])}</strong>
+        {/* 长期目标（/goal）：标题右边第一格，强调色；群聊不显示。
+            文字固定英文，不跟界面语言走；条件和原因在 tooltip / 面板里。 */}
+        {page === "chat" && !chatGroup && goal ? (
+          <button className={"goal-chip " + (goal.status || "active")}
+                  title={goalTitle}
+                  onClick={() => setGoalOpen((v) => !v)}>
+            {goalChipText}
+          </button>
+        ) : null}
       </div>
         {/* 后台任务 / 子代理两格。
             只在计数 > 0 时渲染 —— 它们是状态，没有就不画；
@@ -3795,7 +3819,10 @@ function AppInner({ client }) {
       {modelMenu ? (
         <section className="ctx-panel model-menu" ref={modelMenuRef}>
           <div className="ctx-panel-head">
-            <b>{t("配置模型")}</b>
+            <div className="model-menu-head-text">
+              <b>{t("为此对话配置模型")}</b>
+              <span className="model-menu-head-note">{t("全局设置请在端配置处更改")}</span>
+            </div>
             <button className="round" onClick={() => setModelMenu(null)}><X size={14} /></button>
           </div>
           {modelMenu.loading ? <p className="ctx-menu-note">{t("读取中…")}</p> : null}
@@ -3840,6 +3867,53 @@ function AppInner({ client }) {
               )}
             </>
           ) : null}
+        </section>
+      ) : null}
+
+      {/* ── goal chip 点开的说明面板。
+          与模型下拉同一个位置（`.main` 的子元素）；条件、状态、原因、
+          token 与动作都在这里，chip 本身只留一个词。 */}
+      {goalOpen && goal ? (
+        <section className="ctx-panel goal-menu">
+          <div className="ctx-panel-head">
+            <b>goal</b>
+            <button className="round" onClick={() => setGoalOpen(false)}><X size={14} /></button>
+          </div>
+          <p className="goal-menu-condition">{goal.condition}</p>
+          <div className="goal-menu-row">
+            <span className="goal-menu-label">{t("状态")}</span>
+            <span>{goalStatusText}</span>
+          </div>
+          {goal.reason ? (
+            <div className="goal-menu-row">
+              <span className="goal-menu-label">{t("说明")}</span>
+              <span>{goal.reason}</span>
+            </div>
+          ) : null}
+          <div className="goal-menu-row">
+            <span className="goal-menu-label">{t("已用")}</span>
+            <span>{goal.tokens_used || 0} tokens · {goal.iterations || 0} {t("次续跑")}</span>
+          </div>
+          {goal.last_check ? (
+            <div className="goal-menu-row">
+              <span className="goal-menu-label">{t("上次判据")}</span>
+              <span>{goal.last_check}</span>
+            </div>
+          ) : null}
+          <div className="goal-menu-actions">
+            {goal.status === "paused" ? (
+              <button className="ctx-item" onClick={() => { setGoalOpen(false); send("/goal resume"); }}>
+                {t("恢复")}
+              </button>
+            ) : goal.status === "active" ? (
+              <button className="ctx-item" onClick={() => { setGoalOpen(false); send("/goal pause"); }}>
+                {t("暂停")}
+              </button>
+            ) : null}
+            <button className="ctx-item" onClick={() => { setGoalOpen(false); send("/goal clear"); }}>
+              {t("清除")}
+            </button>
+          </div>
         </section>
       ) : null}
 
@@ -4030,7 +4104,7 @@ function AppInner({ client }) {
                       </div>
                     );
                   }
-                  // 摘要行按 `P1` 就是 `user` 角色（摘要一律 user，靠 kind 辨认）
+                  // 摘要行按约定就是 `user` 角色（摘要一律 user，靠 kind 辨认）
                   //   所以按 role 判会把它画成用户气泡，等于伪造一句用户说过的话。
                   //   它是边界标记，走中间那条细线。
                   if (m.kind === "history_summary") {
@@ -4128,7 +4202,7 @@ function AppInner({ client }) {
                     onClick={jumpToBottom}>
               <ScrollDownIcon size={22} />
             </button>
-            <Composer {...{ client, droppedFiles, onSend: send, prefill, busy: busy && !liveElsewhere, mode, onMode: changeMode, effort, onEffort: changeEffort, connected, running: status?.framework_running, onStart: start, waiting: !!approval, retry: llmRetry, onCancel: stopTurn, onDismissError: () => setLlmRetry(null), compacting: compactState === "running", compactSince, compactFailed: compactState === "failed", compactNothing: compactState === "nothing", compactDone: compactState === "done", compactNotice: compactState === "notice", compactMessage, onDismissCompact: () => setCompactState(""), mentions: groupMode ? (chatGroup.members || []) : null, hideMode: !!chatGroup, takeover, onTakeover: toggleTakeover, apiReady: status ? status.model_api_ready : undefined, onGoEndpoint: () => nav("endpoint") }} />
+            <Composer {...{ client, droppedFiles, onSend: send, prefill, busy: busy && !liveElsewhere, mode, onMode: changeMode, effort, onEffort: changeEffort, connected, running: status?.framework_running, goalActive: !!(goal && goal.status === "active"), onStart: start, waiting: !!approval, retry: llmRetry, onCancel: stopTurn, onDismissError: () => setLlmRetry(null), compacting: compactState === "running", compactSince, compactFailed: compactState === "failed", compactNothing: compactState === "nothing", compactDone: compactState === "done", compactNotice: compactState === "notice", compactMessage, onDismissCompact: () => setCompactState(""), mentions: groupMode ? (chatGroup.members || []) : null, hideMode: !!chatGroup, takeover, onTakeover: toggleTakeover, apiReady: status ? status.model_api_ready : undefined, onGoEndpoint: () => nav("endpoint") }} />
             {empty ? (
               <>
                 <WorkdirPick client={client} value={wsPath} onPick={setWsPath}
@@ -5213,8 +5287,8 @@ function Settings({ settings, settingsError, onReload, close, connected, client,
         setUpdateLogView(true);
       } else if (row.act === "open_data_dir") {
         //: 打开数据目录。路径由服务端给
-        //:   （`GET /api/settings` 的 `data_dir`）—— 安装版里它是
-        //:   `<安装目录>\resources\app\data`，客户端猜不出来。
+        //:   （`GET /api/settings` 的 `data_dir`）—— 那是数据根
+        //:   （安装版 `%APPDATA%\Crannia`，开发版仓根），客户端猜不出来。
         //:   走 `/api/reveal`：那条端点只打开文件夹，不执行任何东西。
         const dir = settings && settings.data_dir;
         if (!dir) { notify(t("还没读到数据目录，稍后再试。")); return; }
@@ -5633,7 +5707,7 @@ function Settings({ settings, settingsError, onReload, close, connected, client,
       return (
         <>
           <div className="set-row" key={row.id}>
-            <div><b>{t(row.label)}</b>{row.note ? <span>{noteOf(row)}</span> : null}</div>
+            <div><b>{t(row.label)}</b>{row.note ? <span className={row.noteClass || undefined}>{noteOf(row)}</span> : null}</div>
             {/* `local: true` 的动作只碰 GUI 自己的 localStorage ——
                 服务端连不上时它照样该能按（否则是一个说谎的禁用态）。 */}
             <button className="skill-btn" disabled={busy || (!connected && !row.local)}
@@ -6031,7 +6105,18 @@ export function App({ client }) {
   const [ready, setReady] = React.useState(false);
   React.useEffect(() => {
     let alive = true;
-    loadI18n(client).finally(() => { if (alive) setReady(true); });
+    loadI18n(client)
+      .then((code) => {
+        // 壳画的托盘 / 右键菜单读不到页面的语言包 —— 把生效语言推过去。
+        //   改语言只整页重载、壳进程不重启，不推的话托盘会一直停在
+        //   启动时的语言上。WebUI 没有这个桥（`setShellLanguage` 缺席）。
+        try {
+          if (window.crannia && typeof window.crannia.setShellLanguage === "function") {
+            window.crannia.setShellLanguage(code);
+          }
+        } catch (e) { /* 桥坏了不拦渲染：界面照常起来 */ }
+      })
+      .finally(() => { if (alive) setReady(true); });
     return () => { alive = false; };
   }, [client]);
   if (!ready) return <Boundary><div className="boot" /></Boundary>;

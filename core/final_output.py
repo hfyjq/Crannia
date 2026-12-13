@@ -9,11 +9,13 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import threading
 
 __all__ = ["TOOL_NAME", "SCHEMA", "set_expected", "expected", "submit",
-           "check", "take", "clear", "final_output"]
+           "check", "take", "clear", "final_output",
+           "bind_wire_schema", "wire_plan"]
 
 TOOL_NAME = "final_output"
 
@@ -62,12 +64,16 @@ def submit(session_id: str, data) -> dict:
                     "error": "这一轮没有要求结构化输出；不要调用 final_output。"}
         err = validate_data(data, row["schema"])
         row["attempts"] += 1
-        if err:
-            return {"success": False,
-                    "error": ("final_output 不合格：%s\n请修正后重新调用；"
-                              "不要在普通回复里补。" % err)}
-        row["result"] = data
-        row["done"] = True
+        if not err:
+            row["result"] = data
+            row["done"] = True
+    if err:
+        # 落盘在锁外 —— 记账是磁盘 IO，不该占着所有会话的那把锁。
+        from core import tool_call_log as _tc_log
+        _tc_log.note("final_output_invalid", tool=TOOL_NAME, detail=err)
+        return {"success": False,
+                "error": ("final_output 不合格：%s\n请修正后重新调用；"
+                          "不要在普通回复里补。" % err)}
     return {"success": True, "message": "已收下结构化输出。"}
 
 
@@ -106,6 +112,104 @@ def take(session_id: str):
 def clear(session_id: str) -> None:
     with _LOCK:
         _STATE.pop(str(session_id or ""), None)
+
+
+# ----------------------------------------------------------------------
+# 把「这一轮真正的 output_schema」绑进发给模型的工具定义
+# ----------------------------------------------------------------------
+#
+# 修前：`SCHEMA` 只有泛化的 `{data: object}`，任务 schema 只在提交后
+# 校验（`submit`）。模型因此是在"自由发挥"一个大 JSON —— 参数越深越大，
+# 写成非法 JSON 的概率越高，而 provider 侧没有生成时约束可用。
+#
+# 修后（每个请求一次，按会话）：
+#   * `data` 的 schema 换成任务 schema（模型看到了真形状）；
+#   * 对象节点递归补 `additionalProperties: false`（与 strict 的语义一致）；
+#   * schema 本身已经"全属性必填"时才带 `strict: true` —— OpenAI 的
+#     strict 要求每一层 object 都如此、且不许有可选字段；我们不改写用户
+#     schema 的必填语义（把可选字段强行改成必填会逼模型编值）。
+#     不满足就只嵌入 schema、不带 strict：仍有"模型看得见真 schema"的收益。
+#   * 支持不支持 strict 由 provider 画像判（`core/model_profiles.py::
+#     filter_tool_strict`）—— 不支持的端把字段剥掉再发，避免 400。
+
+#: 嵌入 schema 时剥掉的元字段（与 `bus/registry.py::_wire_schema` 同一条理由）。
+_SCHEMA_META = frozenset({"$schema"})
+
+
+def _prepare_embedded(schema: dict, depth: int = 0) -> dict:
+    """深拷贝任务 schema：剥元字段、对象节点递归补 `additionalProperties: false`。"""
+    if not isinstance(schema, dict) or depth > 8:
+        return copy.deepcopy(schema) if isinstance(schema, (dict, list)) else schema
+    out = {k: copy.deepcopy(v) for k, v in schema.items() if k not in _SCHEMA_META}
+    props = out.get("properties")
+    is_object = isinstance(props, dict) or "object" in _type_names(out)
+    if isinstance(props, dict):
+        out["properties"] = {
+            k: _prepare_embedded(v, depth + 1) if isinstance(v, dict) else v
+            for k, v in props.items()
+        }
+    if is_object:
+        out["additionalProperties"] = False
+    items = out.get("items")
+    if isinstance(items, dict):
+        out["items"] = _prepare_embedded(items, depth + 1)
+    return out
+
+
+def _type_names(schema: dict) -> list:
+    t = schema.get("type")
+    if isinstance(t, list):
+        return [str(x) for x in t]
+    return [str(t)] if t is not None else []
+
+
+def _all_properties_required(schema, depth: int = 0) -> bool:
+    """每一层 object 的属性都在 `required` 里吗（strict 的硬条件）。"""
+    if not isinstance(schema, dict) or depth > 8:
+        return False
+    props = schema.get("properties")
+    if isinstance(props, dict):
+        required = schema.get("required") or []
+        if not isinstance(required, list):
+            return False
+        if set(props) - set(required):
+            return False
+        if schema.get("additionalProperties") is not False:
+            return False
+    for sub in (props or {}).values() if isinstance(props, dict) else ():
+        if isinstance(sub, dict) and not _all_properties_required(sub, depth + 1):
+            return False
+    items = schema.get("items")
+    if isinstance(items, dict) and not _all_properties_required(items, depth + 1):
+        return False
+    return True
+
+
+def wire_plan(task_schema: dict) -> tuple[bool, str]:
+    """这个任务 schema 能不能开 strict。返回 `(能不能, 原因)`。"""
+    if not isinstance(task_schema, dict):
+        return False, "schema is not an object"
+    embedded = _prepare_embedded(task_schema)
+    if _all_properties_required(embedded):
+        return True, "every object property is required"
+    return False, "optional properties present (strict off; schema still embedded)"
+
+
+def bind_wire_schema(tool_def: dict, task_schema: dict) -> dict:
+    """返回这个会话专用的 `final_output` 工具定义（深拷贝，不动注册表那份）。"""
+    out = copy.deepcopy(tool_def)
+    fn = out.setdefault("function", {})
+    params = fn.setdefault("parameters", {})
+    embedded = _prepare_embedded(task_schema)
+    params["type"] = "object"
+    params["properties"] = {"data": embedded}
+    params["required"] = ["data"]
+    params["additionalProperties"] = False
+    if _all_properties_required(embedded):
+        fn["strict"] = True
+    else:
+        fn.pop("strict", None)
+    return out
 
 
 def _current_sid() -> str:

@@ -409,7 +409,7 @@ class Permission:
         修前这里把 capture / input / a11y 一律标"本轮未实现"并列进 degraded，
         而三个模块（`x11_capture` / `x11_input` / `x11_a11y`）已经实现并在
         `capture.py` / `input.py` / `uia.py` 的入口分派过来 —— 用户会被告知
-        "不能用"（评审 B2）。
+        "不能用"。
         """
         from core import i18n
         ok, why = available()

@@ -92,7 +92,7 @@ FRAMEWORK_CHANNELS: dict[str, EgressChannel] = {
         route_for=(), auto=True, audit=True, source="framework",
         note="固定后端：模型能给的不是目的地（是 query），"
              "所以它替代不了任何 deny 族 —— 它就是搜索本身"),
-    # 带自定义头的 HTTP 请求（P2）。纯只读 GET 可被分类器放行，
+    # 带自定义头的 HTTP 请求。纯只读 GET 可被分类器放行，
     # 带 body / 凭据 / 非 GET 的永远要问（`auto_allowed_for_call`）。
     "web_request": EgressChannel(
         tool="web_request", channel="http", target="url",

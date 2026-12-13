@@ -538,7 +538,7 @@ def test_no_ask_set_is_conservative() -> None:
     重定向 / 管道 / 串联 / 取变量 —— 两条都要满足。
     误差方向朝"多问"：`cat a b > c` 的 `cat` 明明够格，`>` 把它整条踢出去。
     """
-    print("\n-- 免问集（WB3）--")
+    print("\n-- 免问集 --")
     check("★ `ls -la` 够格", bool(CP.no_ask_reason("ls -la")))
     check("★ 带路径也够格（`_basename` 生效）",
           bool(CP.no_ask_reason("/usr/bin/cat a.txt")))

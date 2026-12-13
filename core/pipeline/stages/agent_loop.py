@@ -73,6 +73,39 @@ class AgentLoopStage(Stage):
         if ctx.metadata.get("group_reply_done"):
             return ctx
 
+        # ---- 长期目标（/goal）的本轮状态 ----
+        #
+        # 1) 新用户消息：已达成 → 清掉；暂停 → 恢复；
+        # 2) 审批回答：只有审批恢复（提问回答不恢复）；
+        # 3) 其余（框架轮 / 子调用）不动。
+        _goal_key = session_key_of_ctx(ctx)
+        _goal_mod = None
+        _goal_on = False
+        try:
+            from core import goal as _goal
+            _goal_mod = _goal
+            _rep = getattr(ctx, "approval_replay", None) or {}
+            if _rep:
+                if (_goal.paused_for(_goal_key) == "approval"
+                        and _rep.get("result") is None):
+                    _goal.resume(_goal_key)
+            elif ctx.user_message is not None:
+                if _goal.is_complete(_goal_key):
+                    _goal.clear(_goal_key)
+                elif _goal.is_paused(_goal_key):
+                    _goal.resume(_goal_key)
+            _goal_on = _goal.is_active(_goal_key)
+        except Exception as _goal_exc:                  # noqa: BLE001
+            print(f"[goal] turn state unavailable (goal disabled this turn): "
+                  f"{type(_goal_exc).__name__}: {_goal_exc}")
+
+        if _goal_on and _goal_mod is not None:
+            try:
+                _goal_mod.begin_turn(_goal_key)
+            except Exception as _goal_exc:              # noqa: BLE001
+                print(f"[goal] begin_turn failed (token total may drift): "
+                      f"{type(_goal_exc).__name__}: {_goal_exc}")
+
         # 把这一段的工作目录钉进任务上下文
         #
         # 为什么在这里、不在调度器入口：`ctx.storage_id` 是在
@@ -285,6 +318,35 @@ class AgentLoopStage(Stage):
             ok = _on_overflow(ctx.messages)
             return ctx.messages if ok else None
 
+        # 活跃目标：这一轮的用户消息前挂一条目标说明（副本、落库但界面不显示）。
+        # 第一次给完整版，之后给短版；`/clear` 或新目标会重置 briefed。
+        if _goal_on and _goal_mod is not None and ctx.user_message is not None:
+            try:
+                _goal_note = _goal_mod.turn_note(_goal_key)
+                if _goal_note:
+                    ctx.messages.append({"role": "user",
+                                         "content": _goal_note,
+                                         "kind": "framework_note"})
+                    _goal_mod.mark_briefed(_goal_key)
+            except Exception as _goal_exc:              # noqa: BLE001
+                print(f"[goal] note injection failed (this turn runs without it): "
+                      f"{type(_goal_exc).__name__}: {_goal_exc}")
+
+        def _goal_pending_kind() -> str:
+            if _goal_mod is None:
+                return ""
+            try:
+                return _goal_mod.pending_kind(ctx)
+            except Exception:                           # noqa: BLE001
+                return ""
+
+        def _goal_background_running() -> bool:
+            try:
+                from core import jobs
+                return bool(jobs.running_for(_goal_key))
+            except Exception:                           # noqa: BLE001
+                return False
+
         _msg_count_before = len(ctx.messages)
         if supports_streaming:
             # 一行日志，说明这一轮走的是哪条路。
@@ -323,6 +385,10 @@ class AgentLoopStage(Stage):
                 _on_overflow=_on_overflow,
                 #: 压力/主动请求的压缩口（与另一条路同名同义）。
                 compact_cb=_compact_now,
+                #: 长期目标（/goal）：只有主阶段打开；子 agent / 辅助调用保持关闭。
+                _goal_enabled=_goal_on,
+                _goal_pending_kind=_goal_pending_kind,
+                _goal_background_running=_goal_background_running,
             ):
                 final_state = state
 
@@ -365,6 +431,10 @@ class AgentLoopStage(Stage):
                 _on_overflow=_on_overflow,
                 #: 压力/主动请求的压缩口（与另一条路同名同义）。
                 compact_cb=_compact_now,
+                #: 长期目标（/goal）：与流式那条同名同义（锁步）。
+                _goal_enabled=_goal_on,
+                _goal_pending_kind=_goal_pending_kind,
+                _goal_background_running=_goal_background_running,
             )
 
             ctx.response = response

@@ -48,6 +48,7 @@ const ACCEPT = "image/*,application/pdf,text/*,.md,.json,.yaml,.yml,.csv,.docx,.
 
 export function Composer({
   client, droppedFiles, onSend, busy, mode, onMode, effort, onEffort, connected, running, onStart, waiting,
+  goalActive = false,
   takeover, onTakeover,
   //:群聊不画模式选择器（三种群聊一律固定「自动」）。
   hideMode,
@@ -517,6 +518,7 @@ export function Composer({
       ) : null}
       <StatusBar phrase={phrase} startedAt={turnStartedAt} running={barOpen}
                  outputTokens={outputTokens} waiting={waiting}
+                 goalActive={goalActive}
                  retry={retry} onCancel={onCancel} onDismissError={onDismissError}
                  compacting={compacting} compactFailed={compactFailed}
                  compactSince={compactSince}

@@ -17,7 +17,7 @@ export function createClient(baseUrl = "") {
   async function ensureToken() {
     if (token) return token;
     // 第一优先：壳注入的那一个（`preload.cjs` → `window.crannia.token`）。
-    //    `/ping` 默认不吐令牌（审计第 2 条），桌面壳自己生成、
+    //    `/ping` 默认不吐令牌（任何本机进程都读得到它的响应），桌面壳自己生成、
     //    经环境变量给后端、经 `additionalArguments` 给渲染进程。
     //    浏览器里单独调试后端时没有这座桥，退到 `/ping`，
     //    那一条要求服务端设了 `CRANNIA_ALLOW_PING_TOKEN=1`。

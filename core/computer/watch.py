@@ -39,7 +39,7 @@ from . import guard, win32
 IS_WINDOWS = sys.platform == "win32"
 #: `ctypes.wintypes` 在 Linux 上 import 就抛 —— 这一句必须留在平台判断里。
 #: 修前它写在顶层：Linux 上导入 watch 就失败，而 `session.enable()` 把
-#: "装急停钩子"当启用的硬前置 -> 整个接管在 Linux 上永远启不来（评审 B1）。
+#: "装急停钩子"当启用的硬前置 -> 整个接管在 Linux 上永远启不来。
 if IS_WINDOWS:
     from ctypes import wintypes
 
@@ -262,7 +262,7 @@ def _do_disable(reason: str) -> None:
 
 def start(our_pids: set[int]) -> tuple[bool, str]:
     """装急停钩子。Linux 走 `backends/linux_watch.py`（X11 = XRecord；
-    Wayland 观察不到全局输入 -> 如实拒绝 —— 见评审 B1）。"""
+    Wayland 观察不到全局输入 -> 如实拒绝）。"""
     if not IS_WINDOWS:
         from .backends import linux_watch
         return linux_watch.start(our_pids)

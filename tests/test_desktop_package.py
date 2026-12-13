@@ -126,7 +126,7 @@ def test_the_shipped_config_carries_no_local_preferences():
     """出厂 `config.yaml` 里不许有开发机的选择。
 
     这个文件会原样进安装包，而且首次启动就被搬到数据根、之后升级永不覆盖
-    —— 错一次的代价是永久的（`设计原则` 第 28 条）。
+    —— 错了没有第二次机会：升级不覆盖，只影响装出来的人。
 
     两条判据：
       · `channel.default` 是中性值：没有 IM 通道，由首启引导问用户；
@@ -436,7 +436,7 @@ def test_every_file_the_shell_opens_is_packaged():
           {"require", "path.join(__dirname)", "crannia-app://"} <= names, repr(names))
 
     #: ① 引用的东西在源码树里真的存在（否则钉的是一个不存在的名字）。
-    #:   `apps/desktop/dist` 是**构建产物**，不是源码 —— 干净检出里没有它，
+    #:   `apps/desktop/dist` 是构建产物，不是源码 —— 干净检出里没有它，
     #:   而这份测试要能公开跑（公开 CI 不 build）。它的存在性由打包那一步管。
     _BUILD_OUTPUTS = ("apps/desktop/dist",)
     missing_src = [r for r, _w in refs

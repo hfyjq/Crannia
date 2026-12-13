@@ -456,7 +456,9 @@ export const ROWS = [
     note: "前往 GitHub 项目页反馈 issue —— 需要能使用的 GitHub 账号，反馈时注意隐私保护" },
   // 下面不写说明：把 URL 摆在行里既挤又不像一条动作。
   { id: "project", section: "other", kind: "act", act: "open_project", local: true,
-    label: "项目主页", button: "跳转" },
+    label: "项目主页", button: "跳转",
+    note: "如果 Crannia 对您有帮助，请给我们点亮一颗 Star，这对我们很重要！",
+    noteClass: "star-note" },
 ];
 
 /** 上级开关开着时才显示的那一行。

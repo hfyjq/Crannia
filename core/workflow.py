@@ -142,8 +142,16 @@ def _type_ok(value, name: str) -> bool:
     return False
 
 
-def validate_data(value, schema, path: str = "value") -> str:
-    """按支持的子集校验一个值。返回错误串（`""` = 通过）。"""
+def validate_data(value, schema, path: str = "value", *,
+                  enforce_required: bool = True,
+                  enforce_additional: bool = True) -> str:
+    """按支持的子集校验一个值。返回错误串（`""` = 通过）。
+
+    两个开关是给工具参数那道闸用的：`required` / `additionalProperties`
+    在工具这一侧由 handler 签名判（`_missing_required_args` /
+    `_unknown_tool_args` —— 执行侧的事实），manifest 里这两格可能与签名漂移。
+    输出 schema（`run_workflow` / `final_output`）保持默认全查。
+    """
     if not isinstance(schema, dict):
         return "%s: schema 不是对象" % path
     enum = schema.get("enum")
@@ -157,22 +165,28 @@ def validate_data(value, schema, path: str = "value") -> str:
                 path, "/".join(str(n) for n in names), type(value).__name__)
     if isinstance(value, dict):
         req = schema.get("required") or []
-        missing = [k for k in req if k not in value]
+        missing = [k for k in req if k not in value] if enforce_required else []
         if missing:
             return "%s 缺少必填字段：%s" % (path, ", ".join(missing))
         props = schema.get("properties") or {}
-        if schema.get("additionalProperties") is False:
+        if enforce_additional and schema.get("additionalProperties") is False:
             extra = sorted(set(value) - set(props))
             if extra:
                 return "%s 有未定义的字段：%s" % (path, ", ".join(extra))
         for key, sub in props.items():
             if key in value:
-                err = validate_data(value[key], sub, "%s.%s" % (path, key))
+                err = validate_data(
+                    value[key], sub, "%s.%s" % (path, key),
+                    enforce_required=enforce_required,
+                    enforce_additional=enforce_additional)
                 if err:
                     return err
     if isinstance(value, list) and isinstance(schema.get("items"), dict):
         for i, item in enumerate(value):
-            err = validate_data(item, schema["items"], "%s[%d]" % (path, i))
+            err = validate_data(
+                item, schema["items"], "%s[%d]" % (path, i),
+                enforce_required=enforce_required,
+                enforce_additional=enforce_additional)
             if err:
                 return err
     return ""

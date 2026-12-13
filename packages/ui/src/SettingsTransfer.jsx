@@ -175,7 +175,7 @@ export function SettingsTransfer({ client, notify, mode, onClose, onReload }) {
       //: 界面语言改了要整页重载，与设置页保存那条是同一个判据
       //:   （`App.jsx` 里紧跟着注释）：模块级词表（`NAV` / `POOLS` / 设置表）
       //:   在 import 时就定下来了，只 `onReload()` 会「设置里已经是中文、
-      //:   界面还是英文」—— 正是 `B13` 那个形状：同一件事两个入口只落了一处。
+      //:   界面还是英文」—— 正是那个形状：同一件事两个入口只落了一处。
       if (d && d.changed
           && Object.prototype.hasOwnProperty.call(d.changed, "interface_language")) {
         window.location.reload();

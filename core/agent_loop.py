@@ -52,6 +52,8 @@ from core import auto_review as AC
 # 逐条轨迹（默认关；关着时只是一次字典读，零成本）。
 from core import tool_outcome as _tool_outcome
 from core import trace as _trace
+# 工具调用异常账本（本地文件，不是遥测）—— 用户报告时的证据。
+from core import tool_call_log as _tc_log
 from core.events import (
     EVT_COMPACT_PROGRESS, EVT_DELTA, EVT_SAY, EVT_STEER_DELIVERED, EVT_THINKING,
     EVT_TOOL_END, EVT_TOOL_START, EVT_TOOL_RESULTS_PRUNED, EVT_TURN_END,
@@ -343,14 +345,18 @@ def _disabled_message(tool_name: str, owner: str) -> str:
     )
 
 
+#: 接管类工具 —— 会话条件里"靠用户开接管才发"的那两个。
+#: 定义在这里（`_SESSION_ONLY_REASONS` 的家）；`bus/registry.py` 的检索面
+#: 按需读它 —— 两处各写一份清单必然漂（机械读者钉着"全仓只此一份"）。
+TAKEOVER_TOOLS: frozenset[str] = frozenset({"computer", "browser"})
+
 #: 会话条件工具被拒时，为什么拿不到 + 下一步走哪。
 #: 与 `_not_offered_message` 的通用话术方向相反：那里给路线（去搜），
 #: 这里给替代路线（换别的工具做完，或请用户开启对应状态）—— 搜是搜不出来的。
 _SESSION_ONLY_REASONS = {
     #: 接管类共用一句 —— 与检索结果的 `gated.reason` 是同一个常量，
     #: 两处各写一份必然漂（用户看到的开启方式与模型看到的开启方式会分叉）。
-    "computer": TAKEOVER_GATED_REASON,
-    "browser": TAKEOVER_GATED_REASON,
+    **{name: TAKEOVER_GATED_REASON for name in TAKEOVER_TOOLS},
     "ask_member": (
         "It is only offered in group chats, and this conversation is not one."),
     "run_workflow": (
@@ -442,6 +448,27 @@ def _unknown_tool_message(tool_name: str) -> str:
     )
 
 
+def _ensure_unique_call_ids(tool_calls: list, turn_no) -> None:
+    """就地把缺 id / 重复 id 的调用补成唯一值（sync 与 stream 共用）。
+
+    上游对空 id 直接 400；而空 id 或重复 id 还会让下一轮的 history 检查
+    把它读成悬空 tool_call（本轮结果是按另一个 id 配的）。
+    后缀用序号而不是工具名 —— 同名并发调用否则会撞成同一个 id。
+    """
+    seen: set = set()
+    for i, tc in enumerate(tool_calls or []):
+        tid = tc.get("id")
+        if not isinstance(tid, str) or not tid or tid in seen:
+            base = "call_%s_%s" % (turn_no, i)
+            tid = base
+            n = 1
+            while tid in seen:          # 合成 id 也不许与已有 id 撞
+                tid = "%s_%s" % (base, n)
+                n += 1
+            tc["id"] = tid
+        seen.add(tid)
+
+
 def _parse_tool_args(raw) -> tuple[dict, str | None]:
     """把 `tool_calls[].function.arguments` 解析成 dict。返回 `(args, error)`。
 
@@ -465,6 +492,12 @@ def _parse_tool_args(raw) -> tuple[dict, str | None]:
     """
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         return {}, None
+    if isinstance(raw, str):
+        # 有的端点会给 UTF-8 BOM（序列化器带的）；它不是空白，`json.loads`
+        # 会直接拒。剥掉它 —— 与文档解析那边的 `stripBOM` 同一条理由。
+        raw = raw.lstrip("﻿")
+        if not raw.strip():
+            return {}, None
     if isinstance(raw, dict):        # 有的 provider 直接给 dict，不是字符串
         return raw, None
     try:
@@ -660,6 +693,61 @@ def _args_fragment_report(raw) -> str:
     else:
         body = "%r … %r" % (text[:_ARGS_HEAD], text[-_ARGS_TAIL:])
     return "len=%d %s" % (n, body)
+
+
+def _schema_shape_error(tool_name: str, tool_args: dict) -> str:
+    """参数形状（类型 / 枚举 / 嵌套结构）与工具 schema 的差异。
+
+    返回错误串（带路径，如 `arguments.plan.steps[0].count`），`""` = 通过。
+
+    只查形状，不查 `required` / `additionalProperties`：那两格由
+    `_missing_required_args` / `_unknown_tool_args` 按 handler 签名判 ——
+    执行侧的事实比 manifest 更准，manifest 里这两格可能与签名漂移。
+    与它们同一族：拒绝必须成对回填、带路线。
+
+    `final_output` 的 `data` 不在这里查：工具定义里的 `data` 是通用描述，
+    真正的任务 schema 由 `core/final_output.py::submit` 在提交时校验
+    （那里能拿到本会话的 schema，且失败会退回重试）。
+    """
+    try:
+        from bus.registry import get_tool_parameter_schema
+        schema = get_tool_parameter_schema(tool_name)
+        if not isinstance(schema, dict) or not isinstance(tool_args, dict):
+            return ""
+        from core.workflow import validate_data
+        return validate_data(tool_args, schema, "arguments",
+                             enforce_required=False,
+                             enforce_additional=False)
+    except Exception:                                          # noqa: BLE001
+        # 形状校验自己坏了不许拦住调用：判不了就保持今天的行为。
+        return ""
+
+
+def _schema_shape_message(tool_name: str, detail: str) -> str:
+    """参数形状不符的回执 —— 拒 + 说清路径 + 下一步。"""
+    return (
+        f"Error: '{tool_name}' 这次调用的参数形状不对：{detail}。"
+        f"**没有执行任何东西。**\n"
+        f"按这个工具声明的参数 schema 改正后，重发这次调用。")
+
+
+def _case_repaired_tool_name(tool_name: str, session_id: str) -> str:
+    """工具名大小写不对时，改成已注册的小写名（唯一一种可识别的修正）。
+
+    判据：只修名字、不修内容。而且目标名必须
+    （a）真的注册了、（b）本会话可见 —— 后者由执行侧那个活集合判，
+    不满足就原样返回，让后面"不存在 / 没发给你"两条分支给准确路线。
+    """
+    if not tool_name or get_tool_handler(tool_name) is not None:
+        return tool_name
+    low = tool_name.lower()
+    if low == tool_name or get_tool_handler(low) is None:
+        return tool_name
+    if not is_tool_active(session_id, low):
+        return tool_name
+    print(f"[tools] tool name case repaired: '{tool_name}' -> '{low}'")
+    _tc_log.note("name_repaired", tool=tool_name, detail="-> %s" % low)
+    return low
 
 
 def _bad_args_message(tool_name: str, detail: str, raw) -> str:
@@ -1907,6 +1995,11 @@ def replay_pending_call(messages: list, *, call_id: str, tool_name: str,
               f" - falling back to old receipt")
         return False
 
+    # 挂起时记的是历史里模型写的原名；派发时可能已经做过大小写修复。
+    # 不在这儿修一次，用户点了同意之后会走到"未知工具"那一支 ——
+    # 「批了却什么都没发生」正是审批重放要消灭的形状。
+    tool_name = _case_repaired_tool_name(tool_name, session_id)
+
     tool_args, _args_err = _parse_tool_args(raw_args)
     _t0 = time.monotonic()
     _err: str | None = None
@@ -1941,6 +2034,8 @@ def replay_pending_call(messages: list, *, call_id: str, tool_name: str,
         elif _args_err is not None:
             content = _bad_args_message(tool_name, _args_err, raw_args)
             _denied = True
+            _tc_log.note("parse_error", tool=tool_name, detail=_args_err,
+                         args_len=len(str(raw_args or "")))
         # 未知参数名 —— 重放这条路同样要过
         elif (unknown := _unknown_tool_args(tool_name, tool_args)):
             content = _unknown_args_message(
@@ -1948,6 +2043,14 @@ def replay_pending_call(messages: list, *, call_id: str, tool_name: str,
             _denied = True
             print(f"[tools] '{tool_name}' has unknown args {unknown}, refusing dispatch"
                   f" - this is a replay")
+        # 参数形状 —— 新闸对重放同样要生效（见本函数 docstring 的那条纪律）
+        elif (shape := _schema_shape_error(tool_name, tool_args)):
+            content = _schema_shape_message(tool_name, shape)
+            _denied = True
+            print(f"[tools] '{tool_name}' args do not match its schema, refusing dispatch"
+                  f" - this is a replay")
+            _tc_log.note("schema_mismatch", tool=tool_name, detail=shape,
+                         args_len=len(json.dumps(tool_args, ensure_ascii=False)))
         # 重放也要过计划模式的闸
         #
         # 判据与循环里那一支逐字同一套（`plan_mode_active` +
@@ -2661,6 +2764,10 @@ def _prefetch_readonly(tool_calls: list, session_id: str,
             return {}
         tool_args, err = _parse_tool_args(tc["function"]["arguments"])
         if err is not None:
+            return {}
+        # 形状不对的不预取：拒绝是派发链的职责（那里会回执 + 记账），
+        # 这条只是别让它在并发池里先跑一次。
+        if _schema_shape_error(name, tool_args):
             return {}
         # `run_subagent` 特判 —— 它注册的 handler 是
         # `_not_dispatched`（占位、永不执行，见 `bus/registry.py::
@@ -3769,6 +3876,15 @@ def agent_loop(
     # 不动父那一轮。与会话级 `is_cancelled` 是与关系（两条各管一件事）。
     # `None` = 没有任务级令牌，既有路径一个字节不变。
     cancel_check: Callable[[], bool] | None = None,
+    # ---- 长期目标（`/goal`）----
+    # 只有主阶段会打开它。子 agent / 记忆抽取 / 辅助调用保持 `False`，
+    # 否则它们会继承父那一轮的目标并被迫续跑。
+    _goal_enabled: bool = False,
+    #: 这一轮挂着的用户动作：`"ask"` / `"approval"` / `""`。
+    #: 由阶段给（它拿得到 `ctx.pending_*`）；`None` = 不判。
+    _goal_pending_kind: Callable[[], str] | None = None,
+    #: 这个会话还有后台任务在跑吗。`None` = 不判。
+    _goal_background_running: Callable[[], bool] | None = None,
 ) -> SessionState:
     """
     Process one user message with tool-calling support.
@@ -4014,6 +4130,62 @@ def agent_loop(
         _stop_active = True
         return res.get("reason") or "钩子要求继续"
 
+    def _pause_goal(reason: str, paused_for_: str = "") -> None:
+        """把本会话的目标暂停。没有目标 / 已达成时是空操作。"""
+        if not _goal_enabled:
+            return
+        try:
+            from core import goal as _goal
+            _goal.pause(session_id, reason, paused_for_)
+        except Exception as exc:                       # noqa: BLE001
+            print("[goal] pause failed (%s: %s) - goal may stay active"
+                  % (type(exc).__name__, exc))
+
+    def _pause_goal_pending() -> None:
+        """审批 / 提问挂起时的暂停。区分种类：提问回答不恢复目标。"""
+        kind = ""
+        if _goal_pending_kind is not None:
+            try:
+                kind = str(_goal_pending_kind() or "")
+            except Exception:                          # noqa: BLE001
+                kind = ""
+        if kind == "ask":
+            _pause_goal(tr("等待你的回答"), "ask")
+        else:
+            _pause_goal(tr("等待你的授权"), "approval")
+
+    def _goal_stop_blocks(reply: str):
+        """目标接缝。返回 `(action, message, extra_tokens)`。
+
+        只有主阶段会打开 `_goal_enabled`；子 agent / 辅助调用一律 `none`。
+        任何异常都只暂停目标，绝不弄挂这一轮。
+        """
+        if not _goal_enabled:
+            return "none", "", 0
+        try:
+            from core import goal as _goal
+            pending = ""
+            if _goal_pending_kind is not None:
+                try:
+                    pending = str(_goal_pending_kind() or "")
+                except Exception:                      # noqa: BLE001
+                    pending = ""
+            background = False
+            if _goal_background_running is not None:
+                try:
+                    background = bool(_goal_background_running())
+                except Exception:                      # noqa: BLE001
+                    background = False
+            return _goal.stop_check(
+                session_id=session_id, reply=reply, provider=provider,
+                messages=messages, tokens_used=tokens_used,
+                pending_action=pending, background_running=background)
+        except Exception as exc:                       # noqa: BLE001
+            print("[goal] stop check failed (%s: %s) - pausing goal"
+                  % (type(exc).__name__, exc))
+            _pause_goal("目标检查失败：%s" % type(exc).__name__)
+            return "none", "", 0
+
 
     # 被截断掉的那半截留在这里。
     #   为什么需要它：续写那次返回的是接着写的那一半，若拿它当最终回复，
@@ -4055,6 +4227,7 @@ def agent_loop(
             # 消费即清除：这一轮到此为止，标志没有留下的理由。
             # （调度器在轮末还会再清一次 —— 覆盖"设得太晚、没被读到"的情况。）
             _consume_cancel(session_id)
+            _pause_goal(tr("你按了停止"))
             content = tr(CANCEL_REPLY)
             messages.append({"role": "assistant", "content": content})
             return (content, messages, session_chunks, tokens_used)
@@ -4064,6 +4237,7 @@ def agent_loop(
         # 这一条管"这一个任务停下"（用户/模型取消一条后台子 agent）。
         # 不许清会话标志 —— 那是父那一轮的（子的取消不是父的中断）。
         if cancel_check is not None and cancel_check():
+            _pause_goal(tr("这个任务被取消了"))
             content = ("（这个子任务被取消了。已经做完的步骤都保留着 —— "
                        "如果要交回结论，请说明它**只做了一部分**。）")
             messages.append({"role": "assistant", "content": content})
@@ -4393,6 +4567,9 @@ def agent_loop(
         content = response.content
         tool_calls = response.tool_calls
 
+        # ⑤ 与流式那条同一条（锁步）：缺 id / 重复 id 的调用补唯一值。
+        _ensure_unique_call_ids(tool_calls, _turn_no)
+
         # 把模型中途说的话发给用户（EVT_SAY）
         #
         # 这一段文本一直在产生：一次真实会话的 75 条 assistant 消息里，
@@ -4501,6 +4678,11 @@ def agent_loop(
                                  "kind": "framework_note"})
                 continue
         if content and not tool_calls:
+            # 完成标记只给目标接缝看；落库 / 显示前剥掉。
+            _goal_raw = content
+            if _goal_enabled:
+                from core import goal as _goal
+                content = _goal.strip_markers(content)
             assistant_msg: dict = {"role": "assistant", "content": content}
             if reasoning:
                 assistant_msg["reasoning_content"] = reasoning
@@ -4511,6 +4693,15 @@ def agent_loop(
             # 这一轮工具产出的图/音/视频挂到这条回复上。
             _attach_artifacts(messages, _artifacts)
             _end_turn(_turn_no, _t_turn, _tool_count)
+            _goal_action, _goal_msg, _goal_extra = _goal_stop_blocks(_goal_raw)
+            tokens_used += _goal_extra
+            if _goal_action == "continue":
+                messages.append({"role": "user", "content": _goal_msg,
+                                 "kind": "framework_note"})
+                continue
+            if _goal_action == "stop":
+                return (_terminal_reply(_carry + content, _finish_of(response)),
+                        messages, session_chunks, tokens_used)
             _hook_stop = _hook_stop_blocks()
             if _hook_stop:
                 messages.append({"role": "user",
@@ -4531,6 +4722,17 @@ def agent_loop(
                                  "content": _ARTIFACT_ONLY_REPLY,
                                  "artifacts": list(_artifacts)})
                 _end_turn(_turn_no, _t_turn, _tool_count)
+                _goal_action, _goal_msg, _goal_extra = _goal_stop_blocks(
+                    _ARTIFACT_ONLY_REPLY)
+                tokens_used += _goal_extra
+                if _goal_action == "continue":
+                    messages.append({"role": "user", "content": _goal_msg,
+                                     "kind": "framework_note"})
+                    continue
+                if _goal_action == "stop":
+                    return (_terminal_reply(_ARTIFACT_ONLY_REPLY,
+                                            _finish_of(response)),
+                            messages, session_chunks, tokens_used)
                 _hook_stop = _hook_stop_blocks()
                 if _hook_stop:
                     messages.append({"role": "user",
@@ -4544,6 +4746,15 @@ def agent_loop(
             #   上（找不到就什么都不做，不发明空消息）。
             _attach_artifacts(messages, _artifacts)
             _end_turn(_turn_no, _t_turn, _tool_count)
+            _goal_action, _goal_msg, _goal_extra = _goal_stop_blocks(_carry)
+            tokens_used += _goal_extra
+            if _goal_action == "continue":
+                messages.append({"role": "user", "content": _goal_msg,
+                                 "kind": "framework_note"})
+                continue
+            if _goal_action == "stop":
+                return (_terminal_reply(_carry, _finish_of(response)),
+                        messages, session_chunks, tokens_used)
             _hook_stop = _hook_stop_blocks()
             if _hook_stop:
                 messages.append({"role": "user",
@@ -4563,7 +4774,7 @@ def agent_loop(
             "tool_calls": _redact_calls_for_history([
                 {
                     "id": tc["id"],
-                    "type": tc["type"],
+                    "type": tc.get("type") or "function",
                     "function": tc["function"],
                 }
                 for tc in tool_calls
@@ -4594,6 +4805,8 @@ def agent_loop(
 
         for _tc_idx, tc in enumerate(tool_calls):
             tool_name = tc["function"]["name"]
+            # 工具名大小写可修（唯一一种可识别的修正）；其余名字问题交给后面的闸。
+            tool_name = _case_repaired_tool_name(tool_name, session_id)
             # 坏 JSON 不再静默降成 `{}` —— 见 `_parse_tool_args` 的 docstring
             tool_args, _args_err = _parse_tool_args(tc["function"]["arguments"])
 
@@ -4634,6 +4847,7 @@ def agent_loop(
                 # 别把已经做完的活一起扔掉 —— 工具关掉、让它收个尾。
                 content = _brake_wrap_up(provider, messages, system_prompt, _why,
                                          _fallback, session_id, thinking=thinking)
+                _pause_goal(tr("本轮被循环断路器刹住"))
                 messages.append({"role": "assistant", "content": content})
                 # 同上：这一轮已经开始过（turn.start 发过了），收尾事件必须发。
                 _end_turn(_turn_no, _t_turn, _tool_count)
@@ -4736,6 +4950,11 @@ def agent_loop(
                     print(f"[tools] args are not valid JSON, refusing dispatch '{tool_name}'"
                           f" - {_args_err}"
                           f"; {_args_fragment_report(tc['function']['arguments'])}")
+                    _tc_log.note(
+                        "parse_error", tool=tool_name, detail=_args_err,
+                        provider=str(getattr(provider, "_provider_name", "") or ""),
+                        model=model_name_of(provider),
+                        args_len=len(str(tc["function"]["arguments"] or "")))
 
                 # 参数压根没到也不许跑
                 # 与上面那支同形、紧挨着：一个管"JSON 坏了"，一个管"参数空了"。
@@ -4757,6 +4976,20 @@ def agent_loop(
                     _denied = True
                     print(f"[tools] '{tool_name}' has unknown args {unknown}, refusing dispatch"
                           f" - it accepts {_known_tool_args(tool_name) or '(no args)'}")
+
+                # 参数形状不对也不许跑（类型 / 枚举 / 嵌套结构）。
+                # 与上面两支互补：签名管"名字与必填"，这里管"值长得对不对"。
+                # 判据与回执见 `_schema_shape_error` 的 docstring。
+                elif (shape := _schema_shape_error(tool_name, tool_args)):
+                    tool_result_content = _schema_shape_message(tool_name, shape)
+                    _denied = True
+                    print(f"[tools] '{tool_name}' args do not match its schema, refusing dispatch"
+                          f" - {shape}")
+                    _tc_log.note(
+                        "schema_mismatch", tool=tool_name, detail=shape,
+                        provider=str(getattr(provider, "_provider_name", "") or ""),
+                        model=model_name_of(provider),
+                        args_len=len(json.dumps(tool_args, ensure_ascii=False)))
 
                 # 计划模式：执行侧的闸
                 #
@@ -5198,6 +5431,7 @@ def agent_loop(
         #    （`_fill_skipped_tool_calls` 修的是刹车那两条路，不是这里）。
         if _saw_pending:
             print("[approval] this batch has a pending approval - stopping this turn")
+            _pause_goal_pending()
             _attach_artifacts(messages, _artifacts)
             return (content or "", messages, session_chunks, tokens_used)
 
@@ -5214,6 +5448,7 @@ def agent_loop(
     _fallback = (
         f"（已达到单轮工具调用上限 {max_turns} 次。已完成的步骤都保留在会话里，"
         f"可以让我接着做，或换个说法重新描述任务。）")
+    _pause_goal(tr("本轮达到 max_turns 上限"))
     _content = _brake_wrap_up(
         provider, messages, system_prompt,
         f"单轮工具调用次数到了上限（{max_turns} 次）",
@@ -5292,6 +5527,10 @@ async def agent_loop_stream(
     _origin: str = "",
     #: 与 sync 逐字同名/同义（任务级取消；判据见那边）。
     cancel_check: Callable[[], bool] | None = None,
+    # ---- 长期目标（`/goal`）—— 与 sync 逐字同名/同义 ----
+    _goal_enabled: bool = False,
+    _goal_pending_kind: Callable[[], str] | None = None,
+    _goal_background_running: Callable[[], bool] | None = None,
 ) -> AsyncIterator[SessionState]:
     """
     Async streaming variant of :func:`agent_loop`.
@@ -5473,6 +5712,59 @@ async def agent_loop_stream(
         _stop_left -= 1
         _stop_active = True
         return res.get("reason") or "钩子要求继续"
+
+    def _pause_goal(reason: str, paused_for_: str = "") -> None:
+        """与 sync 逐字同义（锁步）。"""
+        if not _goal_enabled:
+            return
+        try:
+            from core import goal as _goal
+            _goal.pause(session_id, reason, paused_for_)
+        except Exception as exc:                       # noqa: BLE001
+            print("[goal] pause failed (%s: %s) - goal may stay active"
+                  % (type(exc).__name__, exc))
+
+    def _pause_goal_pending() -> None:
+        """与 sync 逐字同义（锁步）。"""
+        kind = ""
+        if _goal_pending_kind is not None:
+            try:
+                kind = str(_goal_pending_kind() or "")
+            except Exception:                          # noqa: BLE001
+                kind = ""
+        if kind == "ask":
+            _pause_goal(tr("等待你的回答"), "ask")
+        else:
+            _pause_goal(tr("等待你的授权"), "approval")
+
+    def _goal_stop_blocks(reply: str):
+        """与 sync 逐字同义（锁步）。"""
+        if not _goal_enabled:
+            return "none", "", 0
+        try:
+            from core import goal as _goal
+            pending = ""
+            if _goal_pending_kind is not None:
+                try:
+                    pending = str(_goal_pending_kind() or "")
+                except Exception:                      # noqa: BLE001
+                    pending = ""
+            background = False
+            if _goal_background_running is not None:
+                try:
+                    background = bool(_goal_background_running())
+                except Exception:                      # noqa: BLE001
+                    background = False
+            return _goal.stop_check(
+                session_id=session_id, reply=reply, provider=provider,
+                messages=messages, tokens_used=tokens_used,
+                pending_action=pending, background_running=background)
+        except Exception as exc:                       # noqa: BLE001
+            print("[goal] stop check failed (%s: %s) - pausing goal"
+                  % (type(exc).__name__, exc))
+            _pause_goal("目标检查失败：%s" % type(exc).__name__)
+            return "none", "", 0
+
     _recovery_left = MAX_OUTPUT_RECOVERY
     _thinking_left = MAX_THINKING_RECOVERY
     # 被截断掉的那半截留在这里。
@@ -5521,6 +5813,7 @@ async def agent_loop_stream(
         # 刹车 1：用户中断（检查点在每次迭代开头，与 sync 同位置）
         if is_cancelled(session_id):
             _consume_cancel(session_id)
+            _pause_goal(tr("你按了停止"))
             content = tr(CANCEL_REPLY)
             messages.append({"role": "assistant", "content": content})
             _attach_artifacts(messages, _artifacts)
@@ -5914,9 +6207,13 @@ async def agent_loop_stream(
             tool_calls_list = []
             for _idx in sorted(tool_calls_accumulated):
                 _tc = tool_calls_accumulated[_idx]
+                # ⑥ 兜底名沿用协议里的槽位号（`call_{index}`）—— 这一格有读者
+                #   （`test_stream_accumulator` 钉着具体值）。
                 if not _tc.get("id"):
                     _tc["id"] = f"call_{_idx}"
                 tool_calls_list.append(_tc)
+            # 缺 id / 重复 id / 非字符串 id 再统一收一次（与 sync 同一条）。
+            _ensure_unique_call_ids(tool_calls_list, _turn_no)
 
             # ── `ICE`：模型搬回来的句柄换回真值 —— 与 sync 同一条判据
             #    （锁步，`_ice_restore_parts` 两路共用那一个换的动作）。
@@ -5957,6 +6254,8 @@ async def agent_loop_stream(
 
             for _tc_idx, tc in enumerate(tool_calls_list):
                 tool_name = tc["function"]["name"]
+                # 与 sync 同一条（锁步）：大小写可修的名字先修，其余交给后面的闸。
+                tool_name = _case_repaired_tool_name(tool_name, session_id)
                 # 与 sync 逐字同一条（见 `_parse_tool_args`）
                 tool_args, _args_err = _parse_tool_args(tc["function"]["arguments"])
 
@@ -5997,6 +6296,7 @@ async def agent_loop_stream(
                     content = _brake_wrap_up(provider, messages, system_prompt, _why,
                                              _fallback, session_id,
                                              thinking=thinking)
+                    _pause_goal(tr("本轮被循环断路器刹住"))
                     messages.append({"role": "assistant", "content": content})
                     _end_turn(_turn_no, _t_turn, _tool_count)
                     yield (content, messages, session_chunks, tokens_used)
@@ -6058,6 +6358,11 @@ async def agent_loop_stream(
                         print(f"[tools] args are not valid JSON, refusing dispatch '{tool_name}'"
                               f" - {_args_err}"
                               f"; {_args_fragment_report(tc['function']['arguments'])}")
+                        _tc_log.note(
+                            "parse_error", tool=tool_name, detail=_args_err,
+                            provider=str(getattr(provider, "_provider_name", "") or ""),
+                            model=model_name_of(provider),
+                            args_len=len(str(tc["function"]["arguments"] or "")))
 
                     # 参数压根没到也不许跑 —— 与 sync 同位置、同顺序
                     elif (missing := _missing_required_args(tool_name, tool_args)):
@@ -6074,6 +6379,18 @@ async def agent_loop_stream(
                         print(f"[tools] '{tool_name}' has unknown args {unknown},"
                               f" refusing dispatch - it accepts "
                               f"{_known_tool_args(tool_name) or '(no args)'}")
+
+                    # 参数形状不对也不许跑 —— 与 sync 同位置、同顺序（锁步）
+                    elif (shape := _schema_shape_error(tool_name, tool_args)):
+                        tool_result_content = _schema_shape_message(tool_name, shape)
+                        _denied = True
+                        print(f"[tools] '{tool_name}' args do not match its schema,"
+                              f" refusing dispatch - {shape}")
+                        _tc_log.note(
+                            "schema_mismatch", tool=tool_name, detail=shape,
+                            provider=str(getattr(provider, "_provider_name", "") or ""),
+                            model=model_name_of(provider),
+                            args_len=len(json.dumps(tool_args, ensure_ascii=False)))
 
                     # 计划模式：执行侧的闸 —— 与 sync 同位置、同顺序
                     # 只接一条路是看不见的（流式是分叉副本，
@@ -6375,6 +6692,7 @@ async def agent_loop_stream(
             # （后者会让同一批里后面的 `tool_call` 悬空，上游 400）。
             if _saw_pending:
                 print("[approval] this batch has a pending approval - stopping this turn")
+                _pause_goal_pending()
                 _attach_artifacts(messages, _artifacts)
                 yield (accumulated_content or "", messages, session_chunks, tokens_used)
                 return
@@ -6451,6 +6769,11 @@ async def agent_loop_stream(
         #   也要有一条非空的 assistant 消息当锚点（否则刷新后图没了）。
         if not accumulated_content and _artifacts:
             accumulated_content = _ARTIFACT_ONLY_REPLY
+        # 完成标记只给目标接缝看；落库 / 显示前剥掉（与 sync 锁步）。
+        _goal_raw = accumulated_content
+        if _goal_enabled:
+            from core import goal as _goal
+            accumulated_content = _goal.strip_markers(accumulated_content)
         # 回复里链接到的工作区媒体也收进来（锁步）。
         if accumulated_content:
             _artifacts.extend(_link_artifacts(accumulated_content))
@@ -6460,6 +6783,16 @@ async def agent_loop_stream(
         messages.append(assistant_msg)
         _attach_artifacts(messages, _artifacts)
         _end_turn(_turn_no, _t_turn, _tool_count)   # 与 sync 同位置
+        _goal_action, _goal_msg, _goal_extra = _goal_stop_blocks(_goal_raw)
+        tokens_used += _goal_extra
+        if _goal_action == "continue":
+            messages.append({"role": "user", "content": _goal_msg,
+                             "kind": "framework_note"})
+            continue
+        if _goal_action == "stop":
+            yield (_terminal_reply(_carry + accumulated_content, stream_finish),
+                   messages, session_chunks, tokens_used)
+            return
         _hook_stop = _hook_stop_blocks()
         if _hook_stop:
             messages.append({"role": "user",
@@ -6488,6 +6821,7 @@ async def agent_loop_stream(
     # 两条路共用这一份文案，别再各写各的：
     #    同一次刹车，两条路说的不是同一句话时，流式那条会少了半句
     #    「已经做的没丢」。
+    _pause_goal(tr("本轮达到 max_turns 上限"))
     _content = _brake_wrap_up(
         provider, messages, system_prompt,
         f"单轮工具调用次数到了上限（{max_turns} 次）",
@@ -7152,7 +7486,7 @@ def _write_outside_pending_payload(tool_name: str, exc) -> str:
 
 
 def _write_outside_auto_decide(session_id: str, exc, messages, provider,
-                               *, origin: str = ""):
+                               *, origin: str = "", tool_name: str = ""):
     """自动模式下由分类器代答一次「区外写」。
 
     返回 `True`（判安全 且已补好一次性授权）· `False`（判危险 / 没答上来，
@@ -7300,7 +7634,7 @@ def _write_outside_result(tool_name: str, exc, *, session_id, origin, messages,
     _auto = None
     try:
         _auto = _write_outside_auto_decide(session_id, exc, messages, provider,
-                                           origin=origin)
+                                           origin=origin, tool_name=tool_name)
     except Exception as _ae:                                 # noqa: BLE001
         print(f"[auto] out-of-workspace check failed (falling back to asking): {type(_ae).__name__}: {_ae}")
         _auto = None

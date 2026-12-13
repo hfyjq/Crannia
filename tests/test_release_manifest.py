@@ -312,7 +312,7 @@ def test_artifact_checks_catch_the_four_real_failures():
 
         unpacked4, rel4 = _fake_release(t / "c", pkgs={})
         txt = " ".join(d for _w, d in MR.check_artifact(unpacked4, rel4, platform="win32"))
-        check("★★ 依赖清单为空 -> 抓得住（审计原话）", "pythonPackages" in txt, txt)
+        check("★★ 依赖清单为空 -> 抓得住", "pythonPackages" in txt, txt)
 
         unpacked5, rel5 = _fake_release(t / "d", app_files=("main.py",))
         txt = " ".join(d for _w, d in MR.check_artifact(unpacked5, rel5, platform="win32"))

@@ -1,5 +1,5 @@
 {
- "fetched": "2026-12-07",
+ "fetched": "2026-12-12",
  "note": "models.dev 的 limit（context + output）与 reasoning_options 摘录，只含我们支持的 provider。重跑 scripts/refetch_window_table.py 更新。★ schema 2（2026-10-06）：一条从**裸整数**（= context）改成**嵌套字典**—— 裸整数那条读法仍然认（`core/window_estimate.py::_row_field`），所以旧表不会读崩。",
  "providers": {
   "anthropic": {
@@ -446,16 +446,6 @@
      "reasons": true,
      "types": [
       "effort"
-     ]
-    }
-   },
-   "claude-sonnet-4-5": {
-    "context": 200000,
-    "output": 64000,
-    "reasoning": {
-     "reasons": true,
-     "types": [
-      "budget_tokens"
      ]
     }
    },
@@ -1363,20 +1353,6 @@
      "reasons": false
     }
    },
-   "ministral-3b": {
-    "context": 128000,
-    "output": 8192,
-    "reasoning": {
-     "reasons": false
-    }
-   },
-   "mistral-medium-2505": {
-    "context": 128000,
-    "output": 128000,
-    "reasoning": {
-     "reasons": false
-    }
-   },
    "mistral-small-2503": {
     "context": 128000,
     "output": 32768,
@@ -1467,7 +1443,7 @@
    },
    "ByteDance/Seed-2.0-pro": {
     "context": 256000,
-    "output": 128000,
+    "output": 131072,
     "reasoning": {
      "reasons": true
     }
@@ -1646,6 +1622,22 @@
     "output": 131072,
     "reasoning": {
      "reasons": false
+    }
+   },
+   "Qwen/Qwen4-35B-A3B": {
+    "context": 1048576,
+    "output": 262144,
+    "reasoning": {
+     "effort_values": [
+      "none",
+      "low",
+      "high",
+      "xhigh"
+     ],
+     "reasons": true,
+     "types": [
+      "effort"
+     ]
     }
    },
    "Qwen/Qwen4-Max": {
@@ -1974,6 +1966,16 @@
      ]
     }
    },
+   "inclusionAI/Ling-3.2-flash": {
+    "context": 262144,
+    "output": 32768,
+    "reasoning": {
+     "reasons": true,
+     "types": [
+      "toggle"
+     ]
+    }
+   },
    "inclusionAI/LingSante-3.1-air-VL": {
     "context": 131072,
     "output": 32768,
@@ -2266,7 +2268,18 @@
     "context": 524288,
     "output": 524288,
     "reasoning": {
-     "reasons": true
+     "effort_values": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "max"
+     ],
+     "reasons": true,
+     "types": [
+      "effort"
+     ]
     }
    },
    "zai-org/GLM-4.6": {
@@ -2940,12 +2953,6 @@
      "reasons": false
     }
    },
-   "grok-imagine-video": {
-    "context": 1024,
-    "reasoning": {
-     "reasons": false
-    }
-   },
    "grok-imagine-video-1.5": {
     "context": 1024,
     "reasoning": {
@@ -3009,6 +3016,22 @@
     }
    },
    "deepseek-v4.1-flash-1017": {
+    "context": 1000000,
+    "output": 384000,
+    "reasoning": {
+     "effort_values": [
+      "low",
+      "high",
+      "max"
+     ],
+     "reasons": true,
+     "types": [
+      "effort",
+      "toggle"
+     ]
+    }
+   },
+   "deepseek-v4.1-flash-economy": {
     "context": 1000000,
     "output": 384000,
     "reasoning": {
@@ -4833,6 +4856,23 @@
      ]
     }
    },
+   "gpt-6.3-astra": {
+    "context": 1050000,
+    "output": 128000,
+    "reasoning": {
+     "effort_values": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "reasons": true,
+     "types": [
+      "effort"
+     ]
+    }
+   },
    "gpt-daybreak-blue-latest": {
     "context": 1050000,
     "output": 128000,
@@ -4997,6 +5037,23 @@
      ]
     }
    },
+   "amazon/ergo-1.0:tee": {
+    "context": 1048576,
+    "output": 131072,
+    "reasoning": {
+     "effort_values": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "reasons": true,
+     "types": [
+      "effort"
+     ]
+    }
+   },
    "amazon/nova-2-lite-v1": {
     "context": 1000000,
     "output": 65535,
@@ -5017,13 +5074,6 @@
    "amazon/nova-micro-v1": {
     "context": 128000,
     "output": 5120,
-    "reasoning": {
-     "reasons": false
-    }
-   },
-   "amazon/nova-premier-v1": {
-    "context": 1000000,
-    "output": 32000,
     "reasoning": {
      "reasons": false
     }
@@ -5319,7 +5369,7 @@
    },
    "bytedance-seed/seed-2-1-turbo": {
     "context": 262144,
-    "output": 256000,
+    "output": 262144,
     "reasoning": {
      "reasons": true,
      "types": [
@@ -5948,6 +5998,21 @@
      ]
     }
    },
+   "google/gemini-nano-banana-3": {
+    "context": 131072,
+    "output": 65536,
+    "reasoning": {
+     "effort_values": [
+      "none",
+      "minimal",
+      "high"
+     ],
+     "reasons": true,
+     "types": [
+      "effort"
+     ]
+    }
+   },
    "google/gemini-omni-1.1-flash": {
     "context": 131072,
     "output": 65536,
@@ -6024,6 +6089,16 @@
      ]
     }
    },
+   "google/gemma-4-26b-a4b-it:tee": {
+    "context": 262144,
+    "output": 65536,
+    "reasoning": {
+     "reasons": true,
+     "types": [
+      "toggle"
+     ]
+    }
+   },
    "google/gemma-4-31b-it": {
     "context": 262144,
     "output": 16384,
@@ -6037,6 +6112,16 @@
    "google/gemma-4-31b-it:free": {
     "context": 262144,
     "output": 32768,
+    "reasoning": {
+     "reasons": true,
+     "types": [
+      "toggle"
+     ]
+    }
+   },
+   "google/gemma-4-31b-it:tee": {
+    "context": 131072,
+    "output": 65536,
     "reasoning": {
      "reasons": true,
      "types": [
@@ -6111,6 +6196,16 @@
     }
    },
    "inclusionai/ling-3.2-air": {
+    "context": 262144,
+    "output": 32768,
+    "reasoning": {
+     "reasons": true,
+     "types": [
+      "toggle"
+     ]
+    }
+   },
+   "inclusionai/ling-3.2-flash": {
     "context": 262144,
     "output": 32768,
     "reasoning": {
@@ -6225,6 +6320,24 @@
     }
    },
    "meta/muse-ember": {
+    "context": 1048576,
+    "output": 524288,
+    "reasoning": {
+     "effort_values": [
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "reasons": true,
+     "types": [
+      "effort"
+     ]
+    }
+   },
+   "meta/muse-ember-1.1:free": {
     "context": 1048576,
     "output": 524288,
     "reasoning": {
@@ -6381,7 +6494,7 @@
    },
    "microsoft/phi-4": {
     "context": 16384,
-    "output": 14745,
+    "output": 16384,
     "reasoning": {
      "reasons": false
     }
@@ -6544,7 +6657,7 @@
     }
    },
    "mistralai/mistral-small-3.2-24b-instruct": {
-    "context": 256000,
+    "context": 131072,
     "output": 16384,
     "reasoning": {
      "reasons": false
@@ -6609,7 +6722,7 @@
    },
    "moonshotai/kimi-k3.1-pro": {
     "context": 1048576,
-    "output": 1048576,
+    "output": 770000,
     "reasoning": {
      "effort_values": [
       "none",
@@ -6727,8 +6840,8 @@
     }
    },
    "nvidia/nemotron-3.5-lightning": {
-    "context": 262144,
-    "output": 32768,
+    "context": 1048576,
+    "output": 262144,
     "reasoning": {
      "reasons": true,
      "types": [
@@ -6845,13 +6958,6 @@
      ]
     }
    },
-   "openai/gpt-5-image": {
-    "context": 400000,
-    "output": 128000,
-    "reasoning": {
-     "reasons": true
-    }
-   },
    "openai/gpt-5-mini": {
     "context": 400000,
     "output": 128000,
@@ -6876,19 +6982,6 @@
       "minimal",
       "low",
       "medium",
-      "high"
-     ],
-     "reasons": true,
-     "types": [
-      "effort"
-     ]
-    }
-   },
-   "openai/gpt-5-pro": {
-    "context": 400000,
-    "output": 128000,
-    "reasoning": {
-     "effort_values": [
       "high"
      ],
      "reasons": true,
@@ -7490,6 +7583,23 @@
      ]
     }
    },
+   "openai/gpt-6.3-astra": {
+    "context": 1050000,
+    "output": 128000,
+    "reasoning": {
+     "effort_values": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+     ],
+     "reasons": true,
+     "types": [
+      "effort"
+     ]
+    }
+   },
    "openai/gpt-audio": {
     "context": 128000,
     "output": 16384,
@@ -7556,26 +7666,6 @@
      ]
     }
    },
-   "openai/o3": {
-    "context": 200000,
-    "output": 100000,
-    "reasoning": {
-     "reasons": true,
-     "types": [
-      "toggle"
-     ]
-    }
-   },
-   "openai/o3-pro": {
-    "context": 200000,
-    "output": 100000,
-    "reasoning": {
-     "reasons": true,
-     "types": [
-      "toggle"
-     ]
-    }
-   },
    "openrouter/auto": {
     "context": 2000000,
     "output": 2000000,
@@ -7605,25 +7695,6 @@
     }
    },
    "particle-ai/particle-1": {
-    "context": 1048576,
-    "output": 131072,
-    "reasoning": {
-     "effort_values": [
-      "none",
-      "minimal",
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "max"
-     ],
-     "reasons": true,
-     "types": [
-      "effort"
-     ]
-    }
-   },
-   "particle-ai/particle-1:free": {
     "context": 1048576,
     "output": 131072,
     "reasoning": {
@@ -7837,7 +7908,7 @@
    },
    "qwen/qwen3-next-80b-a3b-instruct": {
     "context": 262144,
-    "output": 32768,
+    "output": 16384,
     "reasoning": {
      "reasons": false
     }
@@ -7883,6 +7954,16 @@
      ]
     }
    },
+   "qwen/qwen3.5-27b:tee": {
+    "context": 262144,
+    "output": 65536,
+    "reasoning": {
+     "reasons": true,
+     "types": [
+      "toggle"
+     ]
+    }
+   },
    "qwen/qwen3.5-35b-a3b": {
     "context": 262144,
     "output": 81920,
@@ -7895,7 +7976,7 @@
    },
    "qwen/qwen3.5-397b-a17b": {
     "context": 262144,
-    "output": 65536,
+    "output": 81920,
     "reasoning": {
      "reasons": true,
      "types": [
@@ -7944,6 +8025,16 @@
     }
    },
    "qwen/qwen3.6-27b": {
+    "context": 262144,
+    "output": 65536,
+    "reasoning": {
+     "reasons": true,
+     "types": [
+      "toggle"
+     ]
+    }
+   },
+   "qwen/qwen3.6-27b:tee": {
     "context": 262144,
     "output": 65536,
     "reasoning": {
@@ -8031,7 +8122,23 @@
    },
    "qwen/qwen3.8-27b": {
     "context": 1024000,
-    "output": 131072,
+    "output": 65536,
+    "reasoning": {
+     "effort_values": [
+      "none",
+      "low",
+      "medium",
+      "xhigh"
+     ],
+     "reasons": true,
+     "types": [
+      "effort"
+     ]
+    }
+   },
+   "qwen/qwen3.8-27b:tee": {
+    "context": 262144,
+    "output": 65536,
     "reasoning": {
      "effort_values": [
       "none",
@@ -8117,6 +8224,22 @@
      ]
     }
    },
+   "qwen/qwen4-35b-a3b:tee": {
+    "context": 1048576,
+    "output": 65536,
+    "reasoning": {
+     "effort_values": [
+      "none",
+      "low",
+      "high",
+      "xhigh"
+     ],
+     "reasons": true,
+     "types": [
+      "effort"
+     ]
+    }
+   },
    "qwen/qwen4-max": {
     "context": 1000000,
     "output": 131072,
@@ -8135,7 +8258,7 @@
    },
    "radixark/daisyrose-27b": {
     "context": 262144,
-    "output": 235929,
+    "output": 262144,
     "reasoning": {
      "effort_values": [
       "none",
@@ -8203,7 +8326,7 @@
    },
    "ricursiveai/ripple-65b-preview": {
     "context": 131072,
-    "output": 117964,
+    "output": 131072,
     "reasoning": {
      "reasons": true,
      "types": [
@@ -8298,19 +8421,6 @@
      "reasons": false
     }
    },
-   "stealth/tinsel-alpha": {
-    "context": 1048576,
-    "output": 943718,
-    "reasoning": {
-     "effort_values": [
-      "max"
-     ],
-     "reasons": true,
-     "types": [
-      "effort"
-     ]
-    }
-   },
    "stepfun/step-3.7-flash": {
     "context": 256000,
     "output": 256000,
@@ -8328,7 +8438,7 @@
    },
    "stepfun/step-5": {
     "context": 1048576,
-    "output": 65536,
+    "output": 64000,
     "reasoning": {
      "effort_values": [
       "low",
@@ -8364,21 +8474,6 @@
      "reasons": false
     }
    },
-   "tencent/hy3": {
-    "context": 262144,
-    "output": 128000,
-    "reasoning": {
-     "effort_values": [
-      "none",
-      "low",
-      "high"
-     ],
-     "reasons": true,
-     "types": [
-      "effort"
-     ]
-    }
-   },
    "tencent/hy4": {
     "context": 1048576,
     "output": 65536,
@@ -8401,21 +8496,6 @@
      "reasons": true,
      "types": [
       "toggle"
-     ]
-    }
-   },
-   "tencent/hy4-preview": {
-    "context": 1048576,
-    "output": 262144,
-    "reasoning": {
-     "effort_values": [
-      "none",
-      "low",
-      "high"
-     ],
-     "reasons": true,
-     "types": [
-      "effort"
      ]
     }
    },
@@ -8442,7 +8522,7 @@
    },
    "thinkingmachines/inkling": {
     "context": 1048576,
-    "output": 524288,
+    "output": 262144,
     "reasoning": {
      "effort_values": [
       "none",
@@ -8460,6 +8540,24 @@
    },
    "thinkingmachines/inkling-2-mini": {
     "context": 1048576,
+    "output": 65536,
+    "reasoning": {
+     "effort_values": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "max"
+     ],
+     "reasons": true,
+     "types": [
+      "effort"
+     ]
+    }
+   },
+   "thinkingmachines/inkling-2-mini:tee": {
+    "context": 262144,
     "output": 65536,
     "reasoning": {
      "effort_values": [
@@ -8594,7 +8692,7 @@
    },
    "x-ai/grok-4.20-multi-agent": {
     "context": 2000000,
-    "output": 1800000,
+    "output": 30000,
     "reasoning": {
      "effort_values": [
       "low",
@@ -8804,6 +8902,16 @@
    "z-ai/glm-5.1": {
     "context": 204800,
     "output": 131072,
+    "reasoning": {
+     "reasons": true,
+     "types": [
+      "toggle"
+     ]
+    }
+   },
+   "z-ai/glm-5.1:tee": {
+    "context": 202752,
+    "output": 65535,
     "reasoning": {
      "reasons": true,
      "types": [
@@ -9319,7 +9427,7 @@
    },
    "~z-ai/glm-latest": {
     "context": 1048576,
-    "output": 131072,
+    "output": 943718,
     "reasoning": {
      "effort_values": [
       "low",
@@ -10598,21 +10706,6 @@
      "reasons": true
     }
    },
-   "deepseek-ai/DeepSeek-V4-Pro-0813": {
-    "context": 1048576,
-    "output": 384000,
-    "reasoning": {
-     "effort_values": [
-      "high",
-      "max"
-     ],
-     "reasons": true,
-     "types": [
-      "effort",
-      "toggle"
-     ]
-    }
-   },
    "deepseek-ai/DeepSeek-V4.1-Flash": {
     "context": 1048576,
     "output": 384000,
@@ -10646,6 +10739,22 @@
     }
    },
    "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast": {
+    "context": 1048576,
+    "output": 384000,
+    "reasoning": {
+     "effort_values": [
+      "none",
+      "low",
+      "high",
+      "max"
+     ],
+     "reasons": true,
+     "types": [
+      "effort"
+     ]
+    }
+   },
+   "deepseek-ai/DeepSeek-V4.1-Flash-1017-spot": {
     "context": 1048576,
     "output": 384000,
     "reasoning": {
@@ -10753,21 +10862,6 @@
      ]
     }
    },
-   "openai/gpt-oss-120b": {
-    "context": 131072,
-    "output": 131072,
-    "reasoning": {
-     "effort_values": [
-      "low",
-      "medium",
-      "high"
-     ],
-     "reasons": true,
-     "types": [
-      "effort"
-     ]
-    }
-   },
    "reflection/Beam-1.0-501B-A23B": {
     "context": 1048576,
     "output": 131072,
@@ -10817,25 +10911,6 @@
      "effort_values": [
       "none",
       "high"
-     ],
-     "reasons": true,
-     "types": [
-      "effort"
-     ]
-    }
-   },
-   "thinkingmachines/Inkling": {
-    "context": 524288,
-    "output": 131072,
-    "reasoning": {
-     "effort_values": [
-      "none",
-      "minimal",
-      "low",
-      "medium",
-      "high",
-      "xhigh",
-      "max"
      ],
      "reasons": true,
      "types": [
@@ -10908,8 +10983,8 @@
   },
   "volcengine": {
    "deepseek-v4-1-flash-260910": {
-    "context": 1000000,
-    "output": 384000,
+    "context": 1048576,
+    "output": 393216,
     "reasoning": {
      "effort_values": [
       "none",
@@ -10924,8 +10999,8 @@
     }
    },
    "deepseek-v4-1-flash-261017": {
-    "context": 1000000,
-    "output": 384000,
+    "context": 1048576,
+    "output": 393216,
     "reasoning": {
      "effort_values": [
       "none",
@@ -10940,8 +11015,8 @@
     }
    },
    "deepseek-v4-1-flash-economy-261017": {
-    "context": 1000000,
-    "output": 384000,
+    "context": 1048576,
+    "output": 393216,
     "reasoning": {
      "effort_values": [
       "none",
@@ -10956,8 +11031,8 @@
     }
    },
    "deepseek-v4-flash-ga-260731": {
-    "context": 1000000,
-    "output": 384000,
+    "context": 1048576,
+    "output": 393216,
     "reasoning": {
      "effort_values": [
       "none",
@@ -10972,8 +11047,8 @@
     }
    },
    "deepseek-v4-pro-ga-260813": {
-    "context": 1000000,
-    "output": 384000,
+    "context": 1048576,
+    "output": 393216,
     "reasoning": {
      "effort_values": [
       "none",
@@ -10988,7 +11063,7 @@
     }
    },
    "doubao-seed-2-0-lite-260428": {
-    "context": 256000,
+    "context": 262144,
     "output": 131072,
     "reasoning": {
      "effort_values": [
@@ -11004,7 +11079,7 @@
     }
    },
    "doubao-seed-2-0-mini-260428": {
-    "context": 256000,
+    "context": 262144,
     "output": 131072,
     "reasoning": {
      "effort_values": [
@@ -11020,8 +11095,8 @@
     }
    },
    "doubao-seed-2-0-pro-260215": {
-    "context": 256000,
-    "output": 128000,
+    "context": 262144,
+    "output": 131072,
     "reasoning": {
      "effort_values": [
       "none",
@@ -11036,8 +11111,8 @@
     }
    },
    "doubao-seed-2-1-lite-260915": {
-    "context": 1024000,
-    "output": 256000,
+    "context": 1048576,
+    "output": 262144,
     "reasoning": {
      "effort_values": [
       "none",
@@ -11052,8 +11127,8 @@
     }
    },
    "doubao-seed-2-1-pro-260628": {
-    "context": 256000,
-    "output": 256000,
+    "context": 262144,
+    "output": 262144,
     "reasoning": {
      "effort_values": [
       "none",
@@ -11068,8 +11143,8 @@
     }
    },
    "doubao-seed-2-1-pro-260915": {
-    "context": 1024000,
-    "output": 256000,
+    "context": 1048576,
+    "output": 262144,
     "reasoning": {
      "effort_values": [
       "none",
@@ -11084,8 +11159,8 @@
     }
    },
    "doubao-seed-2-1-turbo-260628": {
-    "context": 256000,
-    "output": 256000,
+    "context": 262144,
+    "output": 262144,
     "reasoning": {
      "effort_values": [
       "none",
@@ -11100,8 +11175,8 @@
     }
    },
    "doubao-seed-character-260628": {
-    "context": 128000,
-    "output": 32000,
+    "context": 131072,
+    "output": 32768,
     "reasoning": {
      "effort_values": [
       "none",
@@ -11116,8 +11191,8 @@
     }
    },
    "doubao-seed-evolving": {
-    "context": 1024000,
-    "output": 256000,
+    "context": 1048576,
+    "output": 262144,
     "reasoning": {
      "effort_values": [
       "none",
@@ -11139,7 +11214,7 @@
     }
    },
    "glm-5-2-260617": {
-    "context": 1000000,
+    "context": 1048576,
     "output": 131072,
     "reasoning": {
      "effort_values": [
@@ -11154,7 +11229,7 @@
     }
    },
    "glm-5-3-flash-260828": {
-    "context": 1000000,
+    "context": 1048576,
     "output": 131072,
     "reasoning": {
      "effort_values": [
@@ -11169,7 +11244,7 @@
     }
    },
    "glm-5-4-261123": {
-    "context": 1000000,
+    "context": 1048576,
     "output": 131072,
     "reasoning": {
      "effort_values": [

@@ -330,3 +330,16 @@ Andrew Gallant）与打包来源（MIT，Microsoft）。只随包发布 Windows 
 | **许可** | Molio：**modified Apache-2.0**，全文见 `licenses/Molio-LICENSE.txt` |
 | **内容** | 未复制代码；仅对两条协议事实参考（媒体密钥的三种写法，以及 `getuploadurl` / `sendmessage` 的字段形状） |
 | **说明** | 字段名与编码方式由 iLink 服务端决定，属协议事实；本条目即 Apache-2.0 的署名履约 |
+
+---
+
+## 19. goal 提示词的参照（OpenAI Codex，Apache-2.0）
+
+| | |
+|---|---|
+| **本体** | OpenAI **Codex**（[`openai/codex`](https://github.com/openai/codex)） |
+| **许可** | **Apache-2.0** —— `Copyright 2025 OpenAI`（仓根 `LICENSE` / `NOTICE`） |
+| **内容** | `core/goal.py` 的续跑、完成审计、阻塞判据与验收器提示词；**学习其 goal 实现后改写**，原文见 `codex-rs/ext/goal/templates/goals/continuation.md`（同目录另有 `budget_limit.md`、`objective_updated.md`） |
+| **改动** | 中译并压缩；`update_goal` 工具改为 HTML 注释标记 + 框架侧独立验收；去掉 token 预算（只记账）；改为按会话暂停/恢复。原文版权归 OpenAI，改写部分归本项目 |
+| **许可文本** | 本项目 `LICENSE` 即同版 Apache-2.0 全文 |
+| **NOTICE 归属** | 原仓 `NOTICE` 中与本参照相关的声明：`OpenAI Codex` / `Copyright 2025 OpenAI`（该 NOTICE 另含与本参照无关的 Ratatui MIT 声明） |

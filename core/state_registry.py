@@ -306,6 +306,12 @@ SESSION_SCOPED: Tuple[SessionState, ...] = (
         "不清的后果：新一段对话的 `last_turn_at` 也被清了（同一条 purge），"
         "所以通常无害；但若不清，这一格会跟着会话键留下来，"
         "让新对话在 `last_turn_at` 前进之前被旧时刻压住（该给回顾时不给）"),
+    SessionState(
+        "goal", "core/goal.py::_GOALS", "purge_session",
+        _lazy("core.goal", "forget"),
+        "★ 长期目标（`/goal`）。不清：上一段对话的目标会跟着会话键"
+        "活到下一段，用户以为 `/clear` 已经结束它，模型却继续按旧目标跑。"
+        "`forget` 同时删 `session_goals` 那一行（内存与库一处清）"),
     # 这两条是「授权」，不是「数据」 ——
     #   `/clear` 对它们做的是回收权限，不是丢东西。
     SessionState(
@@ -511,7 +517,7 @@ SESSION_SCOPED_BY_OTHER: Tuple[SessionState, ...] = (
     SessionState(
         "x11_inject_until", "core/computer/backends/x11_input.py::_inject_until",
         "★ **有意不清** —— 80 ms 的注入窗口是进程级时间戳，与会话无关",
-        note="评审 B8：X11 没有 LLKHF_INJECTED，只能按时间近似"),
+        note="X11 没有 LLKHF_INJECTED，只能按时间近似"),
     # 出网代理的读数与账本 —— 同族：不是会话态
     # census 逮到它们是对的（读一次系统代理 / 写一次环境变量就会被写）。
     # `/clear` 与它们无关：代理是这台机器的设置，不随对话变化。
@@ -924,7 +930,7 @@ PROCESS_SHARED: Tuple[ProcessState, ...] = (
     ProcessState(
         "_creds", "core/model_configs.py::_creds",
         "`core/model_configs._LOCK` 护着（与 `_cache` **同一把锁、同一次原子写**）",
-        "★ 模型 api 的内存镜像（D6 单文件后与 `_cache` **同一份** "
+        "★ 模型 api 的内存镜像（单文件后与 `_cache` **同一份** "
         "`data/runtime/model_configs.json` 的 `api` 字段）。"
         "⚠️ 内存层仍分离：条目出模块时不带 `api`（导出结构上拿不到明文）。"
         "⚠️ 它也不是真相源。★ 与 `_cache` 一次原子写，写失败只出声、不回滚。"
@@ -972,6 +978,20 @@ PROCESS_SHARED: Tuple[ProcessState, ...] = (
         "测试之间会换 sandbox）。"
         "⚠️ **它旁边的 `_bound` 不在这里** —— 那是 `ContextVar`，按定义不在"
         "扫描面上（每任务一份、自洁），见 `core/state_registry.py` 顶部那段"),
+    ProcessState(
+        "_ST", "core/goal.py::_ST",
+        "★ **无锁**：与 `core/session_model.py::_ST` 逐字同一形状"
+        "（只在 `_short_term()` 里写一次，比赛的两方写进去的是同一个对象）",
+        "★ 惰性拿到的 `ShortTermMemory` 单例引用（goal 状态落库用）。"
+        "⚠️ `/clear` 不清它（它认的是库，不是会话）；"
+        "`goal.reset_for_tests()` 会清它（测试之间会换 sandbox）。"),
+    ProcessState(
+        "_CHECKED", "core/goal.py::_CHECKED",
+        "★ 无锁：只有 `add` / `clear`，元素是会话键字符串 ——"
+        "两个方向写进去的都只是「查过了」，没有会分叉的事实",
+        "★ **进程级的查库去重表**（哪些会话键已经从库里试过一次）。"
+        "它是 IO 保护，不是会话态：`/clear` 不清（清了只是多几次读库）。"
+        "⚠️ 会随手问过的会话键增长（每键一个字符串），不落盘、重启即空。"),
     ProcessState(
         "_last", "core/channel_health.py::_last",
         "★ 无锁读不了 —— 读写都在 `_lock` 里（`note()` 每轮一条、`snapshot()` 只在端点里）",

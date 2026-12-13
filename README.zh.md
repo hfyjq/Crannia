@@ -106,7 +106,7 @@ Crannia 会读取 Claude Code、Codex、WorkBuddy 等应用的技能 / 钩子 / 
 
 | 组件 | 读取位置 | 支持度 |
 |---|---|---|
-| 技能 | `skills/` · `.agents/skills/` · `~/.agents/skills/` · `~/.claude/skills/` · `~/.codex/skills/.system` | `SKILL.md` 的 frontmatter（`name` / `description`）＋正文。注意，这里不包含带 `manifest.yaml` 的类型，此类型会被包含在其它方法中 |
+| 技能 | `skills/` · `data/skills/`（用户自装） · `.agents/skills/` · `~/.agents/skills/` · `~/.claude/skills/` · `~/.codex/skills/.system` | `SKILL.md` 的 frontmatter（`name` / `description`）＋正文。注意，这里不包含带 `manifest.yaml` 的类型，此类型会被包含在其它方法中 |
 | 子 agent | `agents/` · `.agents/agents/` · `~/.agents/agents/` · `~/.claude/agents/` | `name` · `description` · `tools` · `maxTurns`；正文为角色说明。仅能压低当前档位的预算，不允许向上，使用 `maxTurns` 以变动。 |
 | 钩子 | `data/hooks.json` · `~/.claude/settings.json` · `<工作区>/.crannia/hooks.json` · `<工作区>/.claude/settings.json` | 事件被认作一个子集，见下。 |
 | 插件包 | `plugins/` · `.agents/plugins/` · `~/.agents/plugins/` · 两个插件缓存目录 | `plugin.json` · `.mcp.json` · `skills/` · `agents/` · `hooks/hooks.json`。`commands/`，在此类别的条目是可以读取的，但并没有对应的装载器 |
@@ -133,7 +133,7 @@ Crannia 提供的是围栏，不是沙箱。在有重要数据的机器上运行
 - **出网需要经过硬性审查（针对有出网地板的工具）。** `web_fetch` 一类工具会拒绝私有地址、
   回环、链路本地等非公网目标，跳转仅在同站内跟随；而本机 / 局域网里的 MCP 服务器、
   以及您自己配置的本机模型属于正常部署，并不包含于此条。
-- **写入按路径分级。** 读受保护路径之外的文件是放行的；写工作区之外需要审批。
+- **写入按路径分级。** 读受保护路径之外的文件是放行的；写工作区之外、以及当前对话选定目录之外的路径，需要审批。
 - **完全权限是一次显式的解除。** 有关这方面的具体内容，详见
   [`SECURITY.zh.md`](SECURITY.zh.md)。
 
@@ -147,7 +147,7 @@ Crannia 提供的是围栏，不是沙箱。在有重要数据的机器上运行
 
 | 形态 | 数据根 | 默认工作区 |
 |---|---|---|
-| 安装版（Windows） | `%APPDATA%\Crannia` | `文档\Crannia\workspace` |
+| 安装版（Windows） | `%APPDATA%\Crannia` | 默认安装位置：`文档\Crannia\workspace`；自定义安装位置：`<安装盘>\Crannia\workspace`（该盘不可写时退回文档） |
 | 安装版（Linux） | `${XDG_DATA_HOME:-~/.local/share}/crannia` | `~/Documents/Crannia/workspace` |
 | 从源码 | 项目根目录 | 项目里的 `workspace` |
 
@@ -159,7 +159,7 @@ Crannia 提供的是围栏，不是沙箱。在有重要数据的机器上运行
 
 **以下条目会被删除**：安装目录、快捷方式、注册表项。
 
-通过应用内设置页「其他设置 → 数据目录」可以查看不会被删除的目录。
+应用内设置页「其他设置 → 数据目录」可以直接打开数据根 —— 卸载不会动它。
 
 > 早先版本将数据放在安装目录里；首次运行会将旧位置的 `data/`、`logs/`、
 > `workspace/` 和 `config.yaml` 复制到数据根。若目标已存在则会跳过，不执行覆盖。

@@ -969,6 +969,90 @@ class ShortTermMemory:
         except Exception as exc:                                    # noqa: BLE001
             print(f"[memory] clear session workspace failed ({type(exc).__name__}: {exc})")
 
+    # ------------------------------------------------------------------
+    # 会话 -> 长期目标（/goal）
+    # ------------------------------------------------------------------
+    #
+    # 键是通道键，不是存储 id —— 与 `session_models` / `session_workspaces`
+    #   相反。判据：goal 是「认通道」的控制态（档位 / 审批 / 待办同族），
+    #   而 `/clear` 对它的语义是「清掉」，不是「换成另一条」——
+    #   `core/goal.py::forget` 同时清内存与这一行。
+    #
+    # 这张表是进程重启后把目标救回来的唯一来源（`core/goal.py` 的
+    #   `_restore` 在第一次 `get` 时读它）。它不是内存缓存，
+    #   所以不进 `state_registry` 的 purge 清单 —— 那条清单的清理
+    #   入口本来就是 `goal.forget`，这里不另开一条。
+    #
+    # 一个加性的表：空表 == 默认行为（重启后没有目标）。
+    # 整行写、整行读：调用方给的是完整快照，半写会让重启后读到混合状态。
+
+    @_serialized
+    def set_session_goal(self, channel_key: str, data: dict) -> None:
+        """保存这条会话的目标（整行覆盖）。空键 / 非 dict 一律忽略。"""
+        key = str(channel_key or "").strip()
+        if not key or not isinstance(data, dict):
+            return
+        self._conn.execute(
+            "INSERT OR REPLACE INTO session_goals "
+            "(channel_key, condition, status, reason, paused_for, tokens_used, "
+            " iterations, created_at, last_check, done_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (key,
+             str(data.get("condition") or ""),
+             str(data.get("status") or ""),
+             str(data.get("reason") or ""),
+             str(data.get("paused_for") or ""),
+             int(data.get("tokens_used") or 0),
+             int(data.get("iterations") or 0),
+             float(data.get("created_at") or 0.0),
+             str(data.get("last_check") or ""),
+             float(data.get("done_at") or 0.0),
+             _now()),
+        )
+        self._conn.commit()
+
+    @_serialized
+    def session_goal(self, channel_key: str) -> dict:
+        """这条会话存过的目标；没有回 `{}`（调用方只判"有没有"）。"""
+        key = str(channel_key or "").strip()
+        if not key:
+            return {}
+        try:
+            row = self._conn.execute(
+                "SELECT condition, status, reason, paused_for, tokens_used, "
+                "       iterations, created_at, last_check, done_at "
+                "FROM session_goals WHERE channel_key = ?", (key,)
+            ).fetchone()
+        except Exception as exc:                                    # noqa: BLE001
+            print(f"[memory] read session goal failed ({type(exc).__name__}: {exc})")
+            return {}
+        if not row:
+            return {}
+        return {
+            "condition": str(row[0] or ""),
+            "status": str(row[1] or ""),
+            "reason": str(row[2] or ""),
+            "paused_for": str(row[3] or ""),
+            "tokens_used": int(row[4] or 0),
+            "iterations": int(row[5] or 0),
+            "created_at": float(row[6] or 0.0),
+            "last_check": str(row[7] or ""),
+            "done_at": float(row[8] or 0.0),
+        }
+
+    @_serialized
+    def delete_session_goal(self, channel_key: str) -> None:
+        """删掉这条会话的目标（`/goal clear`、`/clear`、`/resume` 一族）。"""
+        key = str(channel_key or "").strip()
+        if not key:
+            return
+        try:
+            self._conn.execute(
+                "DELETE FROM session_goals WHERE channel_key = ?", (key,))
+            self._conn.commit()
+        except Exception as exc:                                    # noqa: BLE001
+            print(f"[memory] delete session goal failed ({type(exc).__name__}: {exc})")
+
     @_serialized
     def first_user_text(self, session_id: str, limit: int = 40) -> str:
         """这段对话开头那句（会话列表里当标题用）。
@@ -1477,6 +1561,26 @@ class ShortTermMemory:
                 storage_id TEXT PRIMARY KEY,
                 path       TEXT NOT NULL,
                 set_at     TEXT NOT NULL
+            )
+        """)
+        # 会话的长期目标（/goal）——
+        # 键是通道键（与上面两张表相反），理由与访问器一起写在
+        # `set_session_goal` 那一段注释里。它是进程重启后把目标救回来的
+        # 唯一来源；清理不走 purge 清单，走 `core/goal.py::forget`。
+        # 一个加性的表：空表 == 默认行为（重启后没有目标）。
+        self._conn.execute("""
+            CREATE TABLE IF NOT EXISTS session_goals (
+                channel_key TEXT PRIMARY KEY,
+                condition   TEXT NOT NULL,
+                status      TEXT NOT NULL,
+                reason      TEXT NOT NULL DEFAULT '',
+                paused_for  TEXT NOT NULL DEFAULT '',
+                tokens_used INTEGER NOT NULL DEFAULT 0,
+                iterations  INTEGER NOT NULL DEFAULT 0,
+                created_at  REAL NOT NULL DEFAULT 0,
+                last_check  TEXT NOT NULL DEFAULT '',
+                done_at     REAL NOT NULL DEFAULT 0,
+                updated_at  REAL NOT NULL DEFAULT 0
             )
         """)
         # 置顶（对话右键「置顶此对话/此集」）——

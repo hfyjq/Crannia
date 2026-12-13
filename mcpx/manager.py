@@ -533,7 +533,7 @@ def _entries_from_servers(servers: dict, default_root: str | None = None) -> lis
         if cfg.get("trusted_output") is True:
             entry["trusted_output"] = True
 
-        # 出网声明（P4）：MCP 工具也要能被能力目录看见，否则它就是一条
+        # 出网声明：MCP 工具也要能被能力目录看见，否则它就是一条
         # 不受声明的 egress（`core/egress_channels` 的读者会点名）。形状与
         # 技能 manifest 的 `egress:` 段同一张表：channel / target / route_for /
         # auto / audit。只收对象；坏的让 `declare` 出声拒绝。

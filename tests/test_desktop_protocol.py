@@ -445,8 +445,8 @@ URL 那几条只能在 `raw` 上查。
     out.append(("接入已有后端也置位 `backendReady`",
                 re.search(r"async function attachExistingBackend[\s\S]*?backendReady = true",
                           body) is not None, ""))
-    # 令牌改由壳自己生成（不再从 `/ping` 解析 ——
-    #:   审计第 2 条）。这条从"解析那一步"改钉"生成那一步"。
+    # 令牌改由壳自己生成（不再从 `/ping` 解析）。
+    #:   这条从"解析那一步"改钉"生成那一步"。
     out.append(("★ 启动令牌由壳自己生成（`crypto.randomBytes`）",
                 "crypto.randomBytes" in body, ""))
     return out

@@ -118,7 +118,7 @@ check("main.cjs no longer passes dir via -ArgumentList",
 check("main.cjs checks the install dir before installing",
   mainSrc.indexOf("checkInstallDir(dir)") >= 0, "");
 
-// ── (7) 代码包"未确认"状态的判定（2026-12-08 审查 P1）────────────
+// ── (7) 代码包"未确认"状态的判定 ────────────────────────────
 // 状态文件 = 指针已切、但后端/框架还没起完就死了的现场。
 const act = U.unconfirmedCodePackAction;
 check("no state -> none",

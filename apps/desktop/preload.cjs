@@ -52,7 +52,7 @@ const BRIDGE_OK = !!webUtils && typeof webUtils.getPathForFile === "function";
 /** 启动令牌 —— 由 `main.cjs` 经 `webPreferences.additionalArguments`
  * 注入本进程（`--crannia-token=…`），这里只读不改。
  *
- *  判据：`/ping` 不再明文回令牌（审计第 2 条），
+ *  判据：令牌不走 `/ping`（那个响应任何本机进程都读得到），
  *  渲染进程改从这里拿；浏览器里单独调试后端时才用
  *  `CRANNIA_ALLOW_PING_TOKEN=1` 那条退路（见 `web/server.py::ping`）。
  *  只暴露一个字符串，不是 `process` 句柄 —— 最小白名单照旧。
@@ -166,6 +166,10 @@ contextBridge.exposeInMainWorld("crannia", {
   //   读不到这里的 localStorage）都跟着用户的显式选择走。
   //   同一条最小白名单：只给这个具名动作，不收任意字符串以外的参数。
   setThemeMode: (mode) => ipcRenderer.send("theme:mode", String(mode || "")),
+  // 把页面生效的界面语言告诉壳（托盘 / 右键菜单由壳绘制，页面里的 `t()`
+  //   到不了那里；改语言只重载页面、壳进程不重启）。
+  //   只收一个语言码字符串，主进程那侧认不出就忽略（不回中文）。
+  setShellLanguage: (lang) => ipcRenderer.send("shell:language", String(lang || "")),
   // 选目录（工作区 / 技能安装共用）：只回一个绝对路径（空串 = 用户取消）。
   //   与上面同一条最小白名单：只给具名动作，不给 `ipcRenderer` 裸句柄。
   //   `opts` 只收两个字符串：标题（渲染侧按当前语言给）与起始目录。

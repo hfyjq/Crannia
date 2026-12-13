@@ -402,8 +402,8 @@ def _check_token() -> bool:
 def ping():
     """Plain-text endpoint to verify HTTP responses work.
 
-    默认不吐令牌（第三方审计第 2 条：`/ping` 把本地 API 的
-    Bearer Token 明文给任何本机进程）。桌面壳改成自己生成令牌、用环境变量
+    默认不吐令牌：`/ping` 的响应任何本机进程都读得到，Bearer Token
+    不该走这条路。桌面壳改成自己生成令牌、用环境变量
     传给后端（`CRANNIA_LAUNCH_TOKEN`），再经 `additionalArguments` 注入渲染进程
     （`preload.cjs` → `window.crannia.token`）。
 
@@ -793,10 +793,24 @@ def api_incidents():
     return jsonify({"items": items, "count": len(items)})
 
 
+def _goal_snapshot(session_key: str):
+    """`/api/status` 里的 goal 一格。读不到就 `None` —— 状态接口不许被它弄挂。"""
+    try:
+        from core import goal
+        return goal.snapshot(session_key)
+    except Exception as exc:  # noqa: BLE001
+        print("[goal] status snapshot failed (%s: %s) - goal cell omitted"
+              % (type(exc).__name__, exc))
+        return None
+
+
 @app.route("/api/status")
 def api_status():
     if not _check_token():
         return jsonify({"error": "unauthorized"}), 403
+    #: 这个前端自己那条会话的键（私聊 / 群聊）。下面 `session` 与 `goal`
+    #: 共用同一个推导点 —— 两处各推一次就会在群聊参数上分叉。
+    _web_sk = session_key_for(_web_session(request.args.get("group") or ""))
     out = {
         "framework_running": _FRAMEWORK_RUNNING,
         "init_error": _FRAMEWORK_INIT_ERROR,
@@ -845,7 +859,10 @@ def api_status():
         #: 这个前端自己那条会话的键（私聊 = `workspace:private`）。
         #: TUI 拿它订阅 `/api/events`：订阅不带键 = 全部会话，IM 群聊的事件
         #:   会画进这个界面。键只在这里推导一次。
-        "session": session_key_for(_web_session(request.args.get("group") or "")),
+        "session": _web_sk,
+        #: 本会话的长期目标（`/goal`）。没有就是 `None`；只读，不冻结任何东西。
+        #: 群聊里设置目标会被命令拒绝，所以群聊这一格通常是 `None`。
+        "goal": _goal_snapshot(_web_sk),
     }
     #: 轨迹开关的当前值 ——
     #:   右缘那一格按钮只在打开时才出现。
@@ -5526,9 +5543,10 @@ def api_get_settings():
     #: 数据目录的真实位置 —— 设置页那一行拿它给按钮用。
     #:   只读：它不经 `POST /api/settings` 写回（那边按载荷里的键写），
     #:   所以不会把路径腌进 `settings.json`。
-    #:   判据是"用户要能在卸载之前把东西捞走"，而路径只有服务端知道
-    #:   （安装版里它是 `<安装目录>\resources\app\data`，开发版是仓根 `data/`）。
-    settings.setdefault("data_dir", str(_SETTINGS_PATH.parent))
+    #:   判据是"用户要能在卸载之前把东西捞走"，所以给数据根、不是它下面的
+    #:   `data/`：`data/` 里没有 `logs/` 与 `config.yaml`。
+    #:   安装版 = `%APPDATA%\Crannia`；开发版 = 仓根。
+    settings.setdefault("data_dir", str(_paths.data_root()))
     # 数据格式那一格：兼容模式要一直看得见，
     #    判据同 ICE 的「保护已降级」—— 不是弹一次就走的一次性提示。
     try:

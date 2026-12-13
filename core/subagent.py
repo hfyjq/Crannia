@@ -526,7 +526,7 @@ def run_child(*, snapshot, assistant_msg: dict, task: str, provider,
     text = (content or "").strip()
     if not text:
         text = EMPTY_OUTPUT
-    # `WB5`：回父之前先"去毒"（确定性那半永远跑，见 `_sanitize_report`）
+    # 回父之前先"去毒"（确定性那半永远跑，见 `_sanitize_report`）
     text = _sanitize_report(text)
     # 回报带上实际用的模型：父拿到结果时才知道这段是谁说的，
     # 跨模型 fork 的前缀假设也才能被外部判定（同模型才同前缀）。

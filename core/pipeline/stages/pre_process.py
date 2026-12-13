@@ -58,16 +58,6 @@ class PreProcessStage(Stage):
             ctx.metadata["stop"] = True
             return ctx
 
-        # ---- 输入校验 ----
-        # 空串不会进入校验：它能通过上一条判断的唯一原因是带了图，
-        # 而 `_validate_input("")` 问的是"这段文本像不像乱码"——
-        # 对一段不存在的文本没有答案。
-        validation = _validate_input(user_input) if user_input else None
-        if validation:
-            ctx.metadata["stop"] = True
-            ctx.response = validation
-            return ctx
-
         pool = ctx.session_pool
         session_key = session_key_of_ctx(ctx)
 
@@ -281,6 +271,12 @@ class PreProcessStage(Stage):
                 user_input = ctx.user_message.strip()
                 break
             return getattr(self, _spec.handler)(ctx, user_input)
+
+        # CMD_REWRITE 的处理器也可能把这一轮判成“命令轮”（`/goal` 的
+        # 查看 / 暂停 / 清除分支就是）：它们设了 stop 却没有 return。
+        # 这里按 stop 早退 —— 否则后面的回顾、记忆准备都会白跑一轮。
+        if ctx.metadata.get("stop"):
+            return ctx
 
         # ---- `/recap`：用户回来时说一句"我们到哪了" ----
         #
@@ -613,6 +609,11 @@ class PreProcessStage(Stage):
         if task.output_schema:
             from core import final_output as _fo
             _fo.set_expected(session_key, task.output_schema, task.retries)
+            # 出声说清"真 schema 已绑进工具定义、strict 开没开" ——
+            # 用户报告"为什么还写坏了"时，这一行是第一手读数。
+            _strict, _why = _fo.wire_plan(task.output_schema)
+            print("[final_output] schema bound to the tool; strict=%s (%s)"
+                  % ("on" if _strict else "off", _why))
             try:
                 from bus.registry import note_discovered
                 note_discovered(session_key, ["final_output"])
@@ -1158,6 +1159,87 @@ class PreProcessStage(Stage):
         ctx.response = _handle_recap(ctx, session_key, pool)
         return ctx
 
+    def _cmd_goal(self, ctx: StageContext, user_input: str) -> StageContext:
+        """`/goal` —— 看 / 设 / 编辑 / 暂停 / 恢复 / 清除长期目标。
+
+        它是 `CMD_REWRITE`：设置条件的那一支要把这一轮的 `user_message`
+        换成条件本身，落回主循环；查看 / 暂停 / 恢复 / 清除那一支设
+        `ctx.metadata["stop"]`，由派发器在循环之后早退。
+        """
+        session_key = session_key_of_ctx(ctx)
+        if session_key.startswith("workspace:group:"):
+            ctx.metadata["stop"] = True
+            ctx.response = tr("群聊里不能设置长期目标。")
+            return ctx
+
+        from core import goal
+
+        rest = user_input[len("/goal"):].strip()
+        parts = rest.split(maxsplit=1)
+        sub = parts[0].lower() if parts else ""
+        exact = len(parts) <= 1
+
+        if not rest or (exact and sub in ("status", "show")):
+            ctx.metadata["stop"] = True
+            ctx.response = _handle_goal_view(session_key)
+            return ctx
+
+        if exact and sub in ("clear", "off", "cancel"):
+            old = goal.clear(session_key)
+            ctx.metadata["stop"] = True
+            if old:
+                ctx.response = tr("已清除目标：%s") % old.get("condition", "")
+            else:
+                ctx.response = tr("当前没有目标。")
+            return ctx
+
+        if exact and sub == "pause":
+            ctx.metadata["stop"] = True
+            if goal.is_complete(session_key):
+                ctx.response = tr("目标已达成；不需要暂停。")
+            elif goal.is_paused(session_key):
+                ctx.response = tr("目标已经暂停。")
+            elif goal.pause(session_key, tr("你暂停了目标"), "user"):
+                ctx.response = tr("目标已暂停。发一句话或用 /goal resume 继续。")
+            else:
+                ctx.response = tr("当前没有目标。")
+            return ctx
+
+        if exact and sub == "resume":
+            ctx.metadata["stop"] = True
+            if goal.is_complete(session_key):
+                ctx.response = tr("目标已达成；用 /goal <新条件> 设置新目标。")
+            elif goal.is_active(session_key):
+                ctx.response = tr("目标已经在进行中。")
+            elif goal.resume(session_key):
+                ctx.response = tr("目标已恢复。")
+            else:
+                ctx.response = tr("当前没有目标。")
+            return ctx
+
+        if sub == "edit":
+            target = parts[1].strip() if len(parts) > 1 else ""
+            if not goal.get(session_key):
+                ctx.metadata["stop"] = True
+                ctx.response = tr("当前没有目标；用 /goal <条件> 新建。")
+                return ctx
+            if not target:
+                ctx.metadata["stop"] = True
+                ctx.response = tr("用法：/goal edit <完成条件>")
+                return ctx
+        else:
+            target = rest
+
+        try:
+            goal.set_goal(session_key, target)
+        except ValueError as exc:
+            ctx.metadata["stop"] = True
+            ctx.response = str(exc)
+            return ctx
+
+        ctx.user_message = str((goal.get(session_key) or {}).get("condition") or "")
+        return ctx
+
     def _cmd_resume(self, ctx: StageContext, user_input: str) -> StageContext:
         # ---- /resume ----
         #
@@ -1241,12 +1323,6 @@ class PreProcessStage(Stage):
 # 辅助函数
 # ------------------------------------------------------------------
 
-# 输入校验阈值
-_MAX_INPUT_LENGTH = 10_000      # chars — longer inputs are truncated with a warning
-_MIN_PRINTABLE_RATIO = 0.15    # below this ratio → likely gibberish / binary
-_MAX_EMOJI_RATIO = 0.30        # above this ratio → likely emoji spam
-
-
 def _attach_turn_images(ctx) -> None:
     """把 `ctx.message_chain` 里的媒体做成这一轮的块。
 
@@ -1294,57 +1370,6 @@ def _attach_turn_images(ctx) -> None:
     #   （`image_url` / `input_audio`）。改名会动 `StageContext` 的签名与
     #   六处读点，而判据只看"有没有块"，不是"块是什么"（`agent_loop.user_content`）。
     ctx.user_images = result.blocks or []
-
-
-def _validate_input(text: str) -> str | None:
-    """*text* 未通过输入校验时返回错误说明，否则返回 `None`。
-
-    检查项：
-      1. 超长消息（>10K 字符）—— 截断并警告。
-      2. 疑似乱码 / 二进制输入 —— 可打印字符比例过低。
-      3. 表情刷屏 —— 表情占比过高且没有有意义的文本。
-    """
-    # --- 1. Super-long input ---
-    if len(text) > _MAX_INPUT_LENGTH:
-        truncated = text[:_MAX_INPUT_LENGTH]
-        return (
-            f"⚠️ 您的消息过长（{len(text):,} 字符），已截断至 "
-            f"{_MAX_INPUT_LENGTH:,} 字符。如果内容不完整，请分段发送。\n\n"
-            f"--- 截断内容 ---\n{truncated}\n---"
-        )
-
-    # --- 2. 表情刷屏检测（放在乱码检查之前 —— 按 CJK/ASCII 启发式，
-    #        表情不算"可打印"）---
-    emoji_count = sum(
-        1 for c in text
-        if '\U0001f000' <= c <= '\U0001ffff'
-        or '\U0001f300' <= c <= '\U0001f5ff'
-        or '\U0001f600' <= c <= '\U0001f64f'
-        or '\U0001f680' <= c <= '\U0001f6ff'
-        or '\U0001f900' <= c <= '\U0001f9ff'
-        or '☀' <= c <= '➿'   # Misc symbols
-        or '⭐' <= c <= '⭕'
-    )
-    if len(text) >= 20 and emoji_count / len(text) > _MAX_EMOJI_RATIO:
-        return (
-            tr("⚠️ 您的消息主要是表情符号。请用文字描述您的需求，我会尽力帮助您。")
-        )
-
-    # --- 3. Gibberish / binary detection ---
-    printable = sum(
-        1 for c in text
-        if c.isalpha() or c.isdigit() or c in " ,.!?;:()-–—""''\n\r\t"
-        or '一' <= c <= '鿿'   # CJK Unified
-        or '　' <= c <= '〿'   # CJK punctuation
-        or '＀' <= c <= '￯'   # Fullwidth forms
-    )
-    ratio = printable / max(len(text), 1)
-    if ratio < _MIN_PRINTABLE_RATIO:
-        return (
-            tr("⚠️ 您的输入似乎包含大量非文本内容。如果您想解析文件，请使用对应的解析指令。")
-        )
-
-    return None
 
 
 # ------------------------------------------------------------------
@@ -1711,6 +1736,40 @@ def _handle_language(parts: list, session_key: str) -> str:
             % RL.LANG_NAMES.get(want, want))
 
 
+def _handle_goal_view(session_key: str) -> str:
+    """`/goal` 的只读回执：条件、状态、token、续跑次数、上次判据。"""
+    from core import goal
+
+    st = goal.snapshot(session_key)
+    if not st:
+        return tr("当前没有目标。用法：/goal <完成条件>")
+
+    status = {
+        goal.STATUS_ACTIVE: tr("进行中"),
+        goal.STATUS_PAUSED: tr("已暂停"),
+        goal.STATUS_COMPLETE: tr("已达成"),
+    }.get(str(st.get("status") or ""), tr("未知"))
+    lines = [
+        tr("目标：%s") % st.get("condition", ""),
+        tr("状态：%s") % status,
+    ]
+    if st.get("reason"):
+        lines.append(tr("说明：%s") % st["reason"])
+    lines.append(tr("已用：%s tokens · 续跑 %s 次")
+                 % (format(int(st.get("tokens_used") or 0), ","),
+                    int(st.get("iterations") or 0)))
+    if st.get("last_check"):
+        lines.append(tr("上次判据：%s") % st["last_check"])
+
+    if st.get("status") == goal.STATUS_PAUSED:
+        lines.append(tr("继续：/goal resume；清除：/goal clear"))
+    elif st.get("status") == goal.STATUS_ACTIVE:
+        lines.append(tr("暂停：/goal pause；清除：/goal clear"))
+    else:
+        lines.append(tr("清除：/goal clear；新目标：/goal <完成条件>"))
+    return "\n".join(lines)
+
+
 def _handle_effort(parts: list, session_key: str) -> str:
     """`/effort` —— 看或改投入档。用户改档的唯一入口。
 
@@ -2026,6 +2085,12 @@ def _handle_resume(parts, ctx, session_key: str, pool) -> str:
         return tr("【%d】就是当前这一段，无需切换。") % idx
 
     sid, msgs = pool.resume(session_key, target["storage_id"])
+    # 与 `_post_thread_switch` 同一条：切到旧线程不继承当前目标。
+    try:
+        from core import goal as _goal
+        _goal.forget(session_key)
+    except Exception:                                   # noqa: BLE001
+        pass
     ctx.session_id = session_key
     ctx.storage_id = sid
     ctx.messages = msgs
@@ -2070,6 +2135,13 @@ def _post_thread_switch(ctx, session_key: str, sid: str, msgs: list) -> None:
     from core.prompt_assembler import reset_git_status_cache
     reset_git_status_cache()
     reset_tier_cache(session_key)
+    # 目标不跟着换线程走：副本 / 回退出来的那一段不应该继承上一段的
+    # 长期目标，否则模型会在用户没要求的地方继续跑。
+    try:
+        from core import goal as _goal
+        _goal.forget(session_key)
+    except Exception:                                   # noqa: BLE001
+        pass
     ctx.session_id = session_key
     ctx.storage_id = sid
     ctx.messages = msgs
@@ -2548,6 +2620,8 @@ _COMMANDS: tuple = (
     _CommandSpec("/btw", "顺带问一句，不进入主对话与历史", "_cmd_btw",
                  MATCH_PREFIX),
     _CommandSpec("/recap", "回顾最近的对话进度", "_cmd_recap"),
+    _CommandSpec("/goal", "设置或管理长期目标（/goal <条件> · pause | resume | clear）",
+                 "_cmd_goal", MATCH_BOTH, CMD_REWRITE),
     _CommandSpec("/resume", "切换回以前的对话（/resume 查看列表）",
                  "_cmd_resume", MATCH_BOTH),
     _CommandSpec("/fork", "复制当前对话为新线程", "_cmd_fork"),

@@ -257,7 +257,7 @@ _EXPLICIT_DESTRUCTIVE: dict[str, bool] = {
     "web_request":  False,
     # 技能配置写：写的是持久安全配置（口令/密码）。按「改得回来吗」它可改，
     #   但它没有自己的审批发射点 —— 要它"先问一次"，只能是 destructive=True
-    #   让兜底闸接住（设计 P3 明写"审批"）。代价是它每次调用都问；
+    #   让兜底闸接住（这条要求"先问一次"）。代价是它每次调用都问；
     #   这是有意的：改安全配置本来就该每次问。
     "skill_config_write": True,
     # 接管能做出不可逆的事（删数据 / 付款）。
@@ -816,6 +816,21 @@ def get_tool_schemas() -> list[dict]:
     return _registry["tool_schemas"]
 
 
+def get_tool_parameter_schema(name: str) -> dict | None:
+    """这个工具发给模型的 `parameters`（原样；`None` = 没有/不是对象）。
+
+    读的是基础定义，不是按会话特化的那一份 —— 工具参数的形状校验
+    永远对着模型被告知的通用 schema 判，`final_output` 的 `data`
+    由 `submit()` 按任务 schema 单独校验。
+    """
+    for tool_def in _registry["tool_schemas"]:
+        fn = tool_def.get("function") if isinstance(tool_def, dict) else None
+        if isinstance(fn, dict) and fn.get("name") == name:
+            params = fn.get("parameters")
+            return params if isinstance(params, dict) else None
+    return None
+
+
 def get_tool_summaries() -> list[str]:
     """Return name: one-line-description strings for each tool.
 
@@ -1282,8 +1297,31 @@ def is_owner_disabled(owner: str) -> bool:
 
 
 def get_tool_schemas_active(session_id: str = "") -> list[dict]:
-    """`get_active_tool_names` 的 schema 视图（wire 上的 `tools=`）。"""
-    return get_tool_schemas_filtered(list(get_active_tool_names(session_id)))
+    """`get_active_tool_names` 的 schema 视图（wire 上的 `tools=`）。
+
+    本会话声明了任务包 `output_schema` 时，把真 schema 绑进 `final_output`
+    的工具定义（见 `core/final_output.py::bind_wire_schema`）——
+    只换这一个条目、顺序不动（缓存前缀按序匹配）。
+    绑定失败退回通用 schema 并出声：一次请求不许因此崩掉。
+    """
+    schemas = get_tool_schemas_filtered(list(get_active_tool_names(session_id)))
+    if not session_id:
+        return schemas
+    try:
+        from core import final_output as _fo
+        task_schema = _fo.expected(session_id)
+        if not task_schema:
+            return schemas
+        for i, tool_def in enumerate(schemas):
+            fn = tool_def.get("function") if isinstance(tool_def, dict) else None
+            if not isinstance(fn, dict) or fn.get("name") != _fo.TOOL_NAME:
+                continue
+            out = list(schemas)
+            out[i] = _fo.bind_wire_schema(tool_def, task_schema)
+            return out
+    except Exception as exc:                                   # noqa: BLE001
+        print("[tools] final_output schema binding failed: %s" % exc)
+    return schemas
 
 
 def is_tool_active(session_id: str, name: str) -> bool:
@@ -1449,7 +1487,7 @@ def search_tools(query: str, limit: int = 5) -> dict:
     sid = _current_session_id()
     hidden = _hidden_session_tools(sid) | _gated_tools()
     gated_rows = [row for row in scored
-                  if row[1] in hidden and row[1] in _TAKEOVER_TOOLS]
+                  if row[1] in hidden and row[1] in _takeover_tools()]
     if hidden:
         scored = [row for row in scored if row[1] not in hidden]
 
@@ -1761,10 +1799,17 @@ _SESSION_TOOLS: frozenset[str] = frozenset(
      "request_compaction"})
 
 #: 接管类工具 —— `_SESSION_TOOLS` 里"靠用户开接管才发"的那两个。
-#:   检索面拿它决定"哪些隐藏工具值得单独列出来"：其余成员缺的是群聊 /
-#:   档位 / 上下文压力，模型对它们做不了任何事，列出来只会造成"为什么
-#:   搜得到却调不动"的困惑。
-_TAKEOVER_TOOLS: frozenset[str] = frozenset({"computer", "browser"})
+#:   定义在 `core/agent_loop.py`（`TAKEOVER_TOOLS`，与 `_SESSION_ONLY_REASONS`
+#:   同处）；这里不抄第二份 —— 检索面与拒绝话术必须同口径。
+def _takeover_tools() -> frozenset[str]:
+    """懒读 agent_loop 的那一份（模块级 import 会绕成环）。"""
+    try:
+        from core.agent_loop import TAKEOVER_TOOLS
+        return TAKEOVER_TOOLS
+    except Exception as exc:                                   # noqa: BLE001
+        # 读不到不许安静 —— 检索面会少掉 gated 那一格、常驻说明会整段消失。
+        print("[tools] takeover tool list unavailable: %s" % exc)
+        return frozenset()
 
 #: 接管类工具的开启方式与开口判据。
 #:   一个来源，两个读者：检索结果的 `gated` 那一格，以及拒绝话术
@@ -1778,7 +1823,7 @@ TAKEOVER_GATED_REASON: str = (
 
 
 def takeover_tools_note() -> str:
-    """给 `<tool_discovery>` 的那一段（名字由 `_TAKEOVER_TOOLS` 算出，不手抄）。
+    """给 `<tool_discovery>` 的那一段（名字由 `TAKEOVER_TOOLS` 算出，不手抄）。
 
     判据：模型要在没有搜索的时候也知道这条路存在 —— 用户卡住时
     它未必会去搜。所以这段进每一条请求的 system prompt；代价是每条请求的
@@ -1786,7 +1831,7 @@ def takeover_tools_note() -> str:
     已经开着接管的会话也会看到它：措辞写的是"当它们不在本请求的工具里时"
     这个条件句，两种情况都是真话。
     """
-    names = sorted(n for n in _TAKEOVER_TOOLS if n in _registry["tools"])
+    names = sorted(n for n in _takeover_tools() if n in _registry["tools"])
     if not names:
         return ""
     joined = " and ".join("`%s`" % n for n in names)

@@ -7,6 +7,7 @@
     "tool_call": "unknown",
     "parallel_tool_call": "unknown",
     "response_schema": "unknown",
+    "strict_tools": "unknown",
     "system_message": true,
     "thinking": {
       "supported": "unknown",
@@ -93,6 +94,7 @@
         "tool_call": true,
         "parallel_tool_call": true,
         "response_schema": true,
+        "strict_tools": true,
         "system_message": true,
         "thinking": {
           "supported": "unknown",
@@ -120,6 +122,12 @@
         "note": "新代际用 max_completion_tokens，旧模型用 max_tokens；不要同时发两个。端配置的「其他」卡映射到这一家，但上游未必是 OpenAI，未知字段落 unknown 而不是照抄 true。所以这两格只在 models 里按官方模型逐个给，provider 默认留空/false。"
       },
       "models": {
+        "gpt-6": {
+          "compat": {
+            "max_tokens_field": "max_completion_tokens",
+            "reports_finish_reason": true
+          }
+        },
         "gpt-5": {
           "compat": {
             "max_tokens_field": "max_completion_tokens",
@@ -169,6 +177,7 @@
         "tool_call": true,
         "parallel_tool_call": true,
         "response_schema": true,
+        "strict_tools": true,
         "system_message": true,
         "thinking": {
           "supported": "unknown",
@@ -261,6 +270,13 @@
         },
         "status": "active",
         "note": "工具定义上的缓存标记会被忽略；tools 的顺序与字段结构必须逐次一致。兼容端点用 enable_thinking 一类开关，不同代际字段名不同，落 unknown 而不是猜。"
+      },
+      "models": {
+        "qwen3.8-flash": {
+          "response_schema": true,
+          "strict_tools": true,
+          "note": "2026-12-12 经测试反馈（OpenAI 兼容口）：response_format + json_schema 与 strict function schema 均通过。模型名按包含匹配，带日期后缀的同一代也命中。"
+        }
       }
     },
     "zhipu": {

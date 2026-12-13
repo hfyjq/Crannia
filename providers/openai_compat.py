@@ -4,10 +4,10 @@ DeepSeek、GLM、Qwen、Moonshot 等大量供应商使用 OpenAI chat-completion
 API 格式。本模块提供共用实现 —— 具体 provider 只需提供端点、模型名与
 tokenizer 配置。
 
-提供 `chat()` / `chat_stream()` 两条请求路径、`KeyRotator` 多 key 轮换，
-以及 `RateLimiter` 接入。
+提供 `chat()` / `chat_stream()` 两条请求路径、`KeyRotator` 多 key 轮换。
 """
 
+import json
 import time
 
 from typing import AsyncIterator, NoReturn, Optional
@@ -35,8 +35,24 @@ from providers.base import (
     record_wire_model,
 )
 from providers.key_rotation import KeyRotator
-from providers.rate_limiter import RateLimiter
 from core.token_calibrator import TokenCalibrator
+
+
+def _wire_arguments(raw) -> str:
+    """把工具参数统一成 wire 上的字符串形状。
+
+    协议要求 `arguments` 是字符串；少数兼容端点直接回对象（或 `None`）。
+    不归一化的话，对象会原样进历史，下一轮请求再把它发回去 —— 有的网关
+    按"字符串"校验就整轮 400。`None` 归一成空串：那是合法的"无参调用"。
+    """
+    if raw is None:
+        return ""
+    if isinstance(raw, str):
+        return raw
+    try:
+        return json.dumps(raw, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return ""
 
 
 def _raise_bad_payload(payload, *, streaming: bool = False) -> NoReturn:
@@ -200,8 +216,7 @@ class OpenAICompatProvider(BaseProvider):
 
     新增 provider 时继承本类并覆盖类级常量。
 
-    接受 api_keys: list[str] 做多 key 轮换；接入 `RateLimiter`；
-    原生实现 `chat_stream()`。
+    接受 api_keys: list[str] 做多 key 轮换；原生实现 `chat_stream()`。
     """
 
     # ------------------------------------------------------------------
@@ -231,11 +246,6 @@ class OpenAICompatProvider(BaseProvider):
         context_window: int = 65536,
         window_source: str = "未知",
         api_keys: Optional[list[str]] = None,
-        # 默认 0 = 不启用客户端限流。工厂的 `if rate_limit_cfg:` 对空字典
-        # 判假会跳过赋值，从而让这里的默认值生效，两端都必须是 0，
-        # 只有显式配置正数才会建限流器。
-        rpm: int = 0,
-        tpm: int = 0,
         # 价格表是按 `(provider, model)` 查的 —— 光有 `model` 不够
         # （`claude-sonnet-4-5` 在 anthropic 与 azure 下是两个价）。
         # 装载器给的是目录名（= 我们自己的 provider 键，也是价格表的键）。
@@ -295,11 +305,6 @@ class OpenAICompatProvider(BaseProvider):
             self._rotator = KeyRotator(api_keys, cooldown_seconds=0.0)
         elif api_keys:
             self._rotator = KeyRotator(api_keys, cooldown_seconds=60.0)
-
-        # --- 客户端限流 ---
-        self._rate_limiter: Optional[RateLimiter] = None
-        if rpm > 0 and tpm > 0:
-            self._rate_limiter = RateLimiter(rpm=rpm, tpm=tpm)
 
         # 用初始 key 造客户端
         # 构造只走 `_build_client` 一处 —— 全仓 `OpenAI(` 这个字面量
@@ -684,6 +689,12 @@ class OpenAICompatProvider(BaseProvider):
     ) -> ChatResponse:
         """Send a chat-completion request and return a ChatResponse."""
 
+        # `strict` 是可选 wire 字段：画像没明确支持的端不发
+        # （`core/model_profiles.py::filter_tool_strict`）。估算用的也是过滤后的表。
+        from core import model_profiles as _profiles
+        tools = _profiles.filter_tool_strict(
+            tools, self._provider_name, self._model)
+
         # 限流检查 + 给校准器做预检估算。
         # `system` 与 `tools` 都必须计入：API 的 prompt_tokens（校准器的
         # `actual`）两者都算 —— 见 base.estimate_request_tokens。
@@ -692,9 +703,6 @@ class OpenAICompatProvider(BaseProvider):
         estimated_input = self.estimate_message_tokens(
             messages, system=system, tools=tools
         )
-        if self._rate_limiter:
-            self._rate_limiter.acquire(expected_tokens=estimated_input)
-
         declared = self._declared_reasoning()
         kwargs: dict = {
             "model": self._model,
@@ -722,7 +730,6 @@ class OpenAICompatProvider(BaseProvider):
             kwargs["tools"] = tools
         # 画像禁发的参数在这里统一删；字段名按画像换。同步与流式各一处，
         # 不能只改一条 —— 否则打开流式之后行为就漂了。
-        from core import model_profiles as _profiles
         kwargs = _profiles.filter_request_params(
             kwargs, self._provider_name, self._model)
 
@@ -814,7 +821,7 @@ class OpenAICompatProvider(BaseProvider):
                             "type": tc.type,
                             "function": {
                                 "name": tc.function.name,
-                                "arguments": tc.function.arguments,
+                                "arguments": _wire_arguments(tc.function.arguments),
                             },
                         }
                         for tc in msg.tool_calls
@@ -886,15 +893,12 @@ class OpenAICompatProvider(BaseProvider):
     ) -> AsyncIterator[StreamChunk]:
         """Stream a chat response as async generator of StreamChunks."""
 
-        # 限流检查 + 给校准器做预检估算。
-        # 与 chat() 完全一致 —— 两条路必须走同一个投影（见 _wire_messages），
-        # 且 `tools` 必须计入估算（理由见 chat()）。
-        estimated_input = self.estimate_message_tokens(
-            messages, system=system, tools=tools
-        )
-        if self._rate_limiter:
-            self._rate_limiter.acquire(expected_tokens=estimated_input)
+        # 与 chat() 同一条（锁步）：strict 按画像过滤，估算用过滤后的表。
+        from core import model_profiles as _profiles
+        tools = _profiles.filter_tool_strict(
+            tools, self._provider_name, self._model)
 
+        # 与 chat() 完全一致 —— 两条路必须走同一个投影（见 _wire_messages）。
         declared = self._declared_reasoning()
         kwargs: dict = {
             "model": self._model,
@@ -918,7 +922,6 @@ class OpenAICompatProvider(BaseProvider):
             kwargs["tools"] = tools
         # 画像禁发的参数在这里统一删；字段名按画像换。同步与流式各一处，
         # 不能只改一条 —— 否则打开流式之后行为就漂了。
-        from core import model_profiles as _profiles
         kwargs = _profiles.filter_request_params(
             kwargs, self._provider_name, self._model)
         # Streaming token accounting: OpenAI-compatible streams only carry a
@@ -1004,7 +1007,7 @@ class OpenAICompatProvider(BaseProvider):
                         # Tool call delta
                         if delta.tool_calls:
                             for tc_delta in delta.tool_calls:
-                                # 三处都不许归一化。
+                                # id / name 两处都不许归一化。
                                 #
                                 # 把"没有这个字段"变成空串会让空串
                                 # 看起来像一个身份：后续分片（协议上本来就不带
@@ -1014,6 +1017,10 @@ class OpenAICompatProvider(BaseProvider):
                                 #
                                 # `function` 本身也可能是 None（只带 id 的分片）
                                 #用 `getattr(..., None)`，别直接取属性。
+                                #
+                                # `arguments` 是例外：协议要求它是字符串，而个别
+                                # 兼容端点直接给对象 —— 原样拼进累积器会是
+                                # `str += dict`（整条流崩）。给对象时转成 JSON 文本。
                                 fn = getattr(tc_delta, "function", None)
                                 yield StreamChunk(
                                     tool_call={
@@ -1021,7 +1028,8 @@ class OpenAICompatProvider(BaseProvider):
                                         "type": "function",
                                         "function": {
                                             "name": getattr(fn, "name", None),
-                                            "arguments": getattr(fn, "arguments", None),
+                                            "arguments": _wire_arguments(
+                                                getattr(fn, "arguments", None)),
                                         },
                                     },
                                     # 槽位号：累积的唯一依据（协议保证给）

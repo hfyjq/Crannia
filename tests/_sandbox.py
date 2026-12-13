@@ -43,6 +43,12 @@ def tempdir(prefix: str = "lv_tmp_") -> Path:
     atexit.register(shutil.rmtree, d, ignore_errors=True)
     return d
 
+
+#: 工具诊断账本（`core/tool_call_log.py`）在测试里的落点。
+#: 不设的话它会写生产 `data/runtime/` —— 快照 `data/` 断言"没动"的测试
+#: 会因此红（并行时更明显）。直接跑单个测试文件时也覆盖到。
+os.environ.setdefault("CRANNIA_DIAG_DIR", str(tempdir("lv_diag_")))
+
 #: 临时目录里要预先造好的相对目录。
 #: 用相对的默认路径，是因为被测代码用的就是相对默认值 ——
 #: `DocSessionStore.output_dir="workspace"`、skill 自己的数据库路径

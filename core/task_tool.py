@@ -11,7 +11,7 @@
 它不在 `_CORE_TOOLS` 里 —— 只有这个会话真的产生过后台任务时才值得
 付它的 schema 税。接法：`core/shell.py::_to_background` 创建任务时调
 `bus.registry.note_discovered(session_key, "task")`（只追加、不改前缀，
-`K5` 的判据）。回执里也直接点名这个工具，模型不用猜。
+缓存前缀的判据）。回执里也直接点名这个工具，模型不用猜。
 
 ## 判据
 

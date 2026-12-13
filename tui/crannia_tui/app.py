@@ -177,6 +177,9 @@ class CranniaApp(App):
         #: 接管开着没有。真相源在后端（`/api/computer-use/status`），
         #: 这里只是每 5 秒同步一次的影子 —— 不许拿它当判据。
         self._takeover = False
+        #: `/goal` 的当前快照（`/api/status` 的 `goal` 格）。`None` = 没有目标。
+        #: 与接管中同一处显示：输入框边框标题，goal 在前。
+        self._goal = None
         #: 顶栏那行模型标签（"model（配置名）"）—— 轮末刷新时比对用。
         self._model_label = ""
         #: 顶栏那行档位 —— 与上面同理，变了才重画抬头。
@@ -710,7 +713,13 @@ class CranniaApp(App):
         self._services, self._services_warn = services, warn
         takeover_changed = takeover != self._takeover
         self._takeover = takeover
-        if takeover_changed:
+        goal = status.get("goal") if isinstance(status, dict) else None
+        # 边框标题只跟 status 走；token / 原因变化不必每 5 秒重画一次。
+        _old_goal_status = (self._goal or {}).get("status") if isinstance(self._goal, dict) else ""
+        _new_goal_status = (goal or {}).get("status") if isinstance(goal, dict) else ""
+        goal_changed = _new_goal_status != _old_goal_status
+        self._goal = goal
+        if takeover_changed or goal_changed:
             self._set_takeover_title()
         if (mode != self._mode or effort != self._effort or services_changed
                 or takeover_changed):
@@ -1151,14 +1160,26 @@ class CranniaApp(App):
             bg=bg, sub=sub, focus=self._pill if self._nav else "")
 
     def _set_takeover_title(self) -> None:
-        """接管开着时，在输入框边框左上角写黄色的「【接管中】」。
+        """输入框边框左上角的状态词：`goal` 在前，接管中被挤到右边。
 
         放这里而不是底栏：底栏那三格在窄终端里会被挤掉（80 列时正好贴边），
-        而输入框的边框本来就空着 —— 它出现本身就是"正在接管"。
+        而输入框的边框本来就空着 —— 它出现本身就是"正在做事"。
+        `goal` 固定英文（与 Web 顶栏同一口径）；接管中仍走界面语言。
         """
         composer = self.query_one_optional("#composer", Composer)
-        if composer is not None:
-            composer.border_title = t("【接管中】") if self._takeover else ""
+        if composer is None:
+            return
+        parts = []
+        status = str((self._goal or {}).get("status") or "")
+        if status == "active":
+            parts.append("goal")
+        elif status == "paused":
+            parts.append("goal paused")
+        elif status == "complete":
+            parts.append("goal done")
+        if self._takeover:
+            parts.append(t("【接管中】"))
+        composer.border_title = "  ".join(parts)
 
     def on_composer_nav(self, event: Composer.Nav) -> None:
         act, arg = event.action, event.arg

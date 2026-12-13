@@ -122,7 +122,7 @@ see the table below for how far each one goes.
 
 | Component | Where we read | Support |
 |---|---|---|
-| Skills | `skills/` · `.agents/skills/` · `~/.agents/skills/` · `~/.claude/skills/` · `~/.codex/skills/.system` | `SKILL.md` frontmatter (`name` / `description`) plus the body. Note that this does not include types with a `manifest.yaml`; those are covered by another method. |
+| Skills | `skills/` · `data/skills/` (yours) · `.agents/skills/` · `~/.agents/skills/` · `~/.claude/skills/` · `~/.codex/skills/.system` | `SKILL.md` frontmatter (`name` / `description`) plus the body. Note that this does not include types with a `manifest.yaml`; those are covered by another method. |
 | Subagents | `agents/` · `.agents/agents/` · `~/.agents/agents/` · `~/.claude/agents/` | `name` · `description` · `tools` · `maxTurns`; the body is the role description. It can only lower the current tier's budget, never raise it — use `maxTurns` to change it. |
 | Hooks | `data/hooks.json` · `~/.claude/settings.json` · `<workspace>/.crannia/hooks.json` · `<workspace>/.claude/settings.json` | The events are treated as a subset — see below. |
 | Plugins | `plugins/` · `.agents/plugins/` · `~/.agents/plugins/` · two plugin caches | `plugin.json` · `.mcp.json` · `skills/` · `agents/` · `hooks/hooks.json`. Entries under `commands/` can be read, but there is no corresponding loader. |
@@ -168,7 +168,8 @@ a machine that holds important data:
   machine or LAN, and a local model you configured, are normal deployments and are
   not covered by this rule.
 - **Writes are classified by path.** Reads outside protected paths are allowed;
-  writes outside the workspace require approval.
+  writes outside the workspace — and outside the directory selected for the
+  current conversation — require approval.
 - **Full access is an explicit unlock.** For the specifics, see
   [`SECURITY.md`](SECURITY.md).
 
@@ -184,7 +185,7 @@ under the **per-user data root**:
 
 | Build | Data root | Default workspace |
 |---|---|---|
-| Installed (Windows) | `%APPDATA%\Crannia` | `Documents\Crannia\workspace` |
+| Installed (Windows) | `%APPDATA%\Crannia` | `Documents\Crannia\workspace` for the default install location; `<install drive>\Crannia\workspace` for a custom one (falls back to Documents if that drive is not writable) |
 | Installed (Linux) | `${XDG_DATA_HOME:-~/.local/share}/crannia` | `~/Documents/Crannia/workspace` |
 | From source | the project directory | `workspace` inside the project |
 
@@ -199,8 +200,8 @@ installer — delete the `.AppImage` file; the data root stays until you remove 
 **The following will be deleted**: the install directory, shortcuts, registry
 entries.
 
-The settings page (“Other settings → Data directory”) shows the directories that
-will not be deleted.
+The settings page (“Other settings → Data directory”) opens the data root — the
+directory the uninstaller leaves untouched.
 
 > Older builds kept the data inside the installation directory; on first run the
 > framework copies `data/`, `logs/`, `workspace/` and `config.yaml` from there

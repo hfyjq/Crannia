@@ -685,7 +685,7 @@ def test_no_ask_readonly_switch() -> None:
       ④ 带管道的 `cat` -> 照问（分段符 -> 段数 > 1）
       ⑤ `git status` -> 照问（它是 `guarded`，免问集只碰 `allow` 档）
     """
-    print("\n-- 5g. ★★ 免问集（WB3）--")
+    print("\n-- 5g. ★★ 免问集 --")
     from core.shell import run_command
     _, wm = _real_guard_and_wm()
     wm._approval_scope = "sess-NA"

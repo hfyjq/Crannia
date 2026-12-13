@@ -16,7 +16,7 @@
 
     # 库在别处 / 基线要覆盖 / 落地时刻要手填
     .venv/Scripts/python.exe scripts/check_prompt_leak.py --db <path> --baseline 7
-    .venv/Scripts/python.exe scripts/check_prompt_leak.py --p1-time <YYYY-MM-DDTHH:MM:SS>
+    .venv/Scripts/python.exe scripts/check_prompt_leak.py --since <YYYY-MM-DDTHH:MM:SS>
 
 退出码: `0` 全部通过 · `1` 发现泄漏 · `2` 环境问题（库不存在等）
 
@@ -36,7 +36,7 @@
 system 消息）。所以判据是「计数不再增长」。
 
 ② 有没有 `created_at` 晚于不变量落地时刻的孤儿行 —— 那才是新泄漏。
-落地时刻是一个固定常数（`_P1_SINCE_UTC`，绝对时刻），比较前换算成
+落地时刻是一个固定常数（`_SINCE_UTC`，绝对时刻），比较前换算成
 与 `created_at` 相同的本机墙上时间。
 
 ③ 摘要行 必须带 `kind='history_summary'`，且必须是 `user` 角色。
@@ -71,7 +71,7 @@ ROOT = Path(__file__).resolve().parent.parent
 #: 存的是绝对时刻（UTC），比较前换成本机墙上时间 —— 库里的 `created_at`
 #: 是 `time.localtime()` 的结果、不带时区；写死一个本机时间的字符串，
 #: 换一台时区不同的机器，同一条分界线会整体平移几小时。
-_P1_SINCE_UTC = "2026-09-24T14:51:05+00:00"
+_SINCE_UTC = "2026-09-24T14:51:05+00:00"
 
 #: 观察基线（不变量落地之前留下的旧行）。仅供对比，
 #: 脚本不会因为"等于基线"而放过新行 —— ② 才是硬判据。
@@ -82,12 +82,12 @@ NUDGE_FINGERPRINT = "[This is a continuous conversation"
 SUMMARY_MARKER = "<historical_context>"
 
 
-def _p1_time() -> str:
+def _since_time() -> str:
     """分界线：这个时刻之前的孤儿行算观察基线，之后的算泄漏。
 
     返回本机墙上时间，与库里 `created_at` 的格式和时区语义一致。
     """
-    ts = datetime.fromisoformat(_P1_SINCE_UTC).timestamp()
+    ts = datetime.fromisoformat(_SINCE_UTC).timestamp()
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(ts))
 
 
@@ -157,14 +157,14 @@ def _calibration() -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="P1 不变量检查：system prompt 有没有又落库 / 又漏回消息表",
+        description="system prompt 不变量检查：有没有又落库 / 又漏回消息表",
     )
     ap.add_argument("--db", default=str(ROOT / "data" / "memory" / "short_term.db"),
                     help="short_term.db 路径")
     ap.add_argument("--baseline", type=int, default=_BASELINE_ORPHAN_SYSTEM,
                     help=f"孤儿 system 行的观察基线（默认 {_BASELINE_ORPHAN_SYSTEM}）")
-    ap.add_argument("--p1-time", default=None,
-                    help="P1 落地时刻，本机墙上时间（YYYY-MM-DDTHH:MM:SS）；"
+    ap.add_argument("--since", default=None,
+                    help="分界时刻，本机墙上时间（YYYY-MM-DDTHH:MM:SS）；"
                          "默认由脚本内固定绝对时刻换算")
     ap.add_argument("--verbose", action="store_true", help="打印每一条违规行")
     args = ap.parse_args()
@@ -175,7 +175,7 @@ def main() -> int:
         print("[check] 还没跑过框架就没有这个消息表 —— 这不是失败。")
         return 2
 
-    p1_time = args.p1_time or _p1_time()
+    since = args.since or _since_time()
     d = _fetch(db)
 
     orphans = d["orphan_system"]
@@ -183,15 +183,15 @@ def main() -> int:
     summaries = d["summary_rows"]
     unmarked = d["unmarked_summaries"]
 
-    new_orphans = [r for r in orphans if (r.get("created_at") or "") > p1_time]
-    new_nudges = [r for r in nudges if (r.get("created_at") or "") > p1_time]
+    new_orphans = [r for r in orphans if (r.get("created_at") or "") > since]
+    new_nudges = [r for r in nudges if (r.get("created_at") or "") > since]
     bad_summary_role = [r for r in summaries if r.get("role") != "user"]
 
     print("=" * 66)
-    print("P1 不变量检查 — system prompt 是否仍是「请求参数」")
+    print("system prompt 不变量检查 — 它是否仍是「请求参数」")
     print("=" * 66)
     print(f"库          : {db}")
-    print(f"P1 落地时刻 : {p1_time}")
+    print(f"分界时刻 : {since}")
     print()
 
     failures = []
@@ -210,9 +210,9 @@ def main() -> int:
         print(f"    OK 未增长")
 
     # ② 新泄漏（硬判据）
-    print(f"[2] 其中 created_at 晚于 P1 的（= 新泄漏）: {len(new_orphans)}")
+    print(f"[2] 其中 created_at 晚于分界的（= 新泄漏）: {len(new_orphans)}")
     if new_orphans:
-        failures.append(f"{len(new_orphans)} 条 P1 之后新写入的 system prompt 行")
+        failures.append(f"{len(new_orphans)} 条分界之后新写入的 system prompt 行")
         for r in new_orphans:
             print(f"    FAIL id={r['id']} {r['created_at']} "
                   f"{r['chars']}字符  {str(r['head'])[:44]}")
@@ -230,16 +230,16 @@ def main() -> int:
         print(f"    OK 全部是 user 角色")
     print(f"    其中丢了 kind 的 <historical_context> 行 : {len(unmarked)}")
     if unmarked:
-        failures.append(f"{len(unmarked)} 条摘要丢了 kind 标记（B5 回归路径）")
+        failures.append(f"{len(unmarked)} 条摘要丢了 kind 标记（回归路径）")
         for r in unmarked:
             print(f"    FAIL id={r['id']} {r['created_at']}  {str(r['head'])[:44]}")
 
     # ④ nudge 指纹
     print(f"[4] 续聊 nudge 落库行                      : {len(nudges)}"
           f"   （观察基线 {_BASELINE_NUDGE_ROWS}）")
-    print(f"    其中 P1 之后的                          : {len(new_nudges)}")
+    print(f"    其中分界之后的                          : {len(new_nudges)}")
     if new_nudges:
-        failures.append(f"{len(new_nudges)} 条 P1 之后落库的 nudge")
+        failures.append(f"{len(new_nudges)} 条分界之后落库的 nudge")
         for r in new_nudges:
             print(f"    FAIL id={r['id']} {r['created_at']}")
 

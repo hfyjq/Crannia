@@ -161,16 +161,24 @@ def _should_skip(rel: str) -> bool:
 
 
 def _copy_tree(src: Path, dst: Path) -> int:
-    """复制一个目录，跳过 `_should_skip` 认得的那些。回文件数。"""
+    """复制一个目录，跳过 `_should_skip` 认得的那些。回文件数。
+
+    `_should_skip` 的判据按仓根相对路径写（`skills/probe_good/**`）——
+    所以这里必须拿 `_ROOT` 当坐标系，不能拿被拷的那一层（`skills/`）：
+    后者会把 `probe_good` 算成裸的 `probe_good`，规则永远不命中
+    （症状：测试夹具随 TUI 独立包一起发出去）。
+    """
     n = 0
     for base, dirs, files in os.walk(src):
         rel_base = os.path.relpath(base, src)
         rel_base = "" if rel_base == "." else rel_base
+        proj_base = os.path.relpath(base, _ROOT)
+        proj_base = "" if proj_base == "." else proj_base
         dirs[:] = [d for d in dirs
-                   if not _should_skip(os.path.join(rel_base, d))]
+                   if not _should_skip(os.path.join(proj_base, d))]
         for name in files:
             rel = os.path.join(rel_base, name)
-            if _should_skip(rel):
+            if _should_skip(os.path.join(proj_base, name)):
                 continue
             target = dst / rel
             target.parent.mkdir(parents=True, exist_ok=True)

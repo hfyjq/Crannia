@@ -154,7 +154,7 @@ class StageContext:
     #: content part），由 `PreProcessStage` 从 `message_chain` 现做。
     #:
     #: 为什么不塞进 `user_message`：那条是 `str`，而且它的读者
-    #: （命令解析 / 审批回答 / `_validate_input` / 落库）全都按字符串用它。
+    #: （命令解析 / 审批回答 / 落库）全都按字符串用它。
     #: 把它变成块列表 = 把"唯一的文本入口"改成多态，改一处漏三处。
     #:另开一格，`agent_loop` 拼消息时合流。
     #:
