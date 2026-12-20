@@ -1,0 +1,12 @@
+Update notes - regular update (2026/12/20) v1.2.6
+
+Experience:
+1. The splash window no longer stays on top.
+
+Fixes:
+1. Improved background-task components.
+2. Fixed some issues in the conversation flow.
+3. Fixed some issues in skills and connectors.
+
+UI:
+1. Adjusted parts of the visual design.

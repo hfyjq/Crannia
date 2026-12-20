@@ -179,7 +179,7 @@ def test_summary_counts_states():
 def test_skill_warning_carries_the_specific_problem_and_path():
     """模型看到的不只是 `unstable_import`，还要有"哪一行/哪个模块"和目录。
 
-    现场：用户点开一张技能卡看到"已屏蔽"（前端错标），问模型时模型只能读到
+    症状：点开一张技能卡看到「已屏蔽」（前端错标），问模型时模型只能读到
     `体检告警：unstable_import` —— 既不知道是哪个 import，也不知道去哪个目录改。
     """
     import tempfile
@@ -202,6 +202,67 @@ def test_skill_warning_carries_the_specific_problem_and_path():
     assert e["state"] == CS.WARNING, e
     assert "core.agent_loop" in e.get("detail", ""), e
     assert e.get("path") == str(d), e
+
+
+def test_builtin_skill_unstable_import_is_not_a_user_warning():
+    """内置技能的 `unstable_import` 是框架侧的迁移欠账，不显示成告警。
+
+    负对照：同样的包换成非内置名字（外部安装）仍报告警 ——
+    稳定面是给第三方技能作者的契约，不是给框架自带技能的。
+    """
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        manifest = (
+            "kind: skill\nname: %s\nversion: 0.0.1\n"
+            "description: probe\ntools:\n  - name: probe_noop\n"
+            "    permission: read\n    destructive: false\n"
+            "    inputSchema:\n      type: object\n      properties: {}\n")
+        handler = (
+            "from core.agent_loop import AgentLoop\n"
+            "def probe_noop(**kw):\n    return {}\n")
+        # 各自一个父目录：`_sibling_declared_names` 按父目录找兄弟包，
+        #   放一起会把同名工具误判成跨包撞名。
+        builtin_dir = Path(tmp) / "a" / "file_parser"
+        builtin_dir.mkdir(parents=True)
+        (builtin_dir / "manifest.yaml").write_text(
+            (manifest % "file_parser"), encoding="utf-8")
+        (builtin_dir / "handler.py").write_text(handler, encoding="utf-8")
+        external_dir = Path(tmp) / "b" / "probe_external"
+        external_dir.mkdir(parents=True)
+        (external_dir / "manifest.yaml").write_text(
+            (manifest % "probe_external"), encoding="utf-8")
+        (external_dir / "handler.py").write_text(handler, encoding="utf-8")
+        got = CS.skill_entries(rows=[
+            {"name": "file_parser", "path": str(builtin_dir),
+             "state": "on", "kind": "tool"},
+            {"name": "probe_external", "path": str(external_dir),
+             "state": "on", "kind": "tool"},
+        ])
+    by_name = {e["name"]: e for e in got}
+    assert by_name["file_parser"]["state"] == CS.OK, by_name["file_parser"]
+    assert by_name["probe_external"]["state"] == CS.WARNING, by_name["probe_external"]
+
+
+def test_prompt_skill_without_manifest_is_not_a_warning():
+    """指令型技能本来就没有 manifest.yaml —— `manifest_missing` 不转成告警。
+
+    负对照：同一目录按工具型（`kind="tool"` / 缺省）上报时仍算告警。
+    """
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "probe_prompt"
+        d.mkdir()
+        (d / "SKILL.md").write_text(
+            "---\nname: probe_prompt\ndescription: probe\n---\n", encoding="utf-8")
+        got = CS.skill_entries(rows=[
+            {"name": "probe_prompt", "path": str(d),
+             "state": "on", "kind": "prompt"},
+            {"name": "probe_prompt_tool", "path": str(d),
+             "state": "on", "kind": "tool"},
+        ])
+    by_name = {e["name"]: e for e in got}
+    assert by_name["probe_prompt"]["state"] == CS.OK, by_name["probe_prompt"]
+    assert by_name["probe_prompt_tool"]["state"] == CS.WARNING, by_name["probe_prompt_tool"]
 
 
 def _main():

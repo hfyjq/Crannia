@@ -1159,7 +1159,7 @@
    标题吃掉剩余宽度并省略；两头的标都 `flex:0 0 auto` ——
    侧栏拉窄时它们不参与压缩，不会被标题压过去、也不会消失。 */
 .thread-row-head{display:flex;align-items:center;gap:6px;min-width:0}
-.thread-row b{flex:1 1 auto;min-width:0;font-size:13px;font-weight:500;color:var(--c-side-fg-02);
+.thread-row b{flex:1 1 auto;min-width:0;font-size:13px;font-weight:500;color:var(--c-side-fg-04);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .thread-row small{font-size:10px;color:var(--c-side-fg-05)}
 /* 「当前」那条会话的尾标 —— 橙色，与置顶钉同一个色族。 */
@@ -2812,7 +2812,7 @@ h4.md-h,h5.md-h,h6.md-h{font-size:13.5px}
 @keyframes cardFadeIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
 
 /*:没配模型 API 时那条亮红色横幅（点它去端配置页）。
-   用户逐字给的文案在 `Composer.jsx`。 */
+   界面文案在 `Composer.jsx`。 */
 .api-missing{display:block;width:100%;margin:0 0 8px;padding:9px 12px;
   border:1px solid var(--c-danger-solid);border-radius:8px;
   background:var(--c-danger-solid);color:var(--c-on-danger);
@@ -2885,7 +2885,7 @@ code.le-val{font-size:12.5px}
 .mem-field input,.mem-field textarea{border:1px solid var(--c-app-line-16);border-radius:7px;background:var(--c-app-bg-57);padding:8px 10px;font-size:12px;color:var(--ink)}
 /* 正文不给人拖高度：右栏本来就撑满剩余高度，正文超出了就自己上下滚。
    留 `resize:vertical` 的代价是拖一次就把版面顶出去 —— 文本域长高但不改
-   网格行高，于是压到下面「保存 / 删除」那一行上（2026-11-02 现场）。 */
+   网格行高，于是压到下面「保存 / 删除」那一行上。 */
 .mem-field textarea{min-height:180px;flex:1;resize:none;line-height:1.65}
 /* 列表顶部的筛选框：与新建那条按钮同一列、同一套边框。 */
 .mem-search{border:1px solid var(--c-app-line-16);border-radius:7px;
@@ -3261,7 +3261,7 @@ code.le-val{font-size:12.5px}
 
 /* 状态条那句「处理中… / 用时 / token」的扫光在深色下要换一对颜色。
    浅色是「浅绿字 + 更亮的一条带」，两个令牌各自推导；到了深色，同一个
-   `*-bg-*` 令牌会被推成暗值 —— 文字跟着暗下去（现场：整行只有 ~#5a5a5a，
+   `*-bg-*` 令牌会被推成暗值 —— 文字跟着暗下去（整行只有 ~#5a5a5a，
    在黑底上几乎读不到）。这一对是**成对**的（带必须比字亮），逐令牌推导
    做不出这种关系，所以这一格手写；只用主题轴，不碰生成块。 */
 /* 选择器套 `:where()` 是有意的：这一条只负责给"默认那一档"换一对颜色，

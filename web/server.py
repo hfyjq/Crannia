@@ -1204,7 +1204,7 @@ def api_skill_install():
     """把用户选的一个目录装成技能（复制到用户技能目录）。
 
     与卸载那条同一条纪律的两个方向：那条的路径只从扫描结果取；
-    这条必须收用户给的路径（他要装的东西还没被扫到），所以只做三件事：
+    这条必须收调用方给的路径（要装的东西还没被扫到），所以只做三件事：
 
       1. 只读源：路径必须存在、是目录、且含 `SKILL.md` 或 `manifest.yaml`
          —— 不是这个形状的目录不当技能；
@@ -3550,7 +3550,7 @@ def _stop_channel(channel_id: str, *, wait_s: float = 5.0,
 
 @app.route("/api/channel/stop", methods=["POST"])
 def api_channel_stop():
-    """停一条通道（见 `_stop_channel` 的两段与那条"卡死"的现场）。"""
+    """停一条通道（见 `_stop_channel` 的两段与那条"卡死"情形）。"""
     if not _check_token():
         return jsonify({"error": "unauthorized"}), 403
     data = request.get_json(silent=True) or {}
@@ -6471,7 +6471,7 @@ def api_save_settings():
     #    与子 agent 派发时那条（`model_configs.instance_for`）用的是同一份账本。
     # 收的是配置条目 id（`m` + 8 位），
     #   不再是供应商目录名 —— 老值在这里会被拒（而不是静默存下去），
-    #   而拒的话术里带了可选清单，用户当场就能改对。
+    #   而拒的话术里带了可选清单，当场就能改对。
     if "subagent_model" in data:
         from core.subagent_model import ids as _sub_ids
         from core.subagent_model import legacy_note as _sub_legacy2
@@ -7636,6 +7636,14 @@ def api_shutdown():
         _services.stop_all()
     except Exception:  # noqa: BLE001
         pass
+    # `_graceful_exit` 走 `os._exit`（不跑 atexit），后台任务要在这里显式收。
+    try:
+        from core import jobs as _jobs
+        _n_jobs = _jobs.shutdown()
+        if _n_jobs:
+            _log(f"[shutdown] 已停止 {_n_jobs} 个后台任务")
+    except Exception as _exc:  # noqa: BLE001
+        _log(f"[shutdown] 停止后台任务失败：{type(_exc).__name__}: {_exc}")
     _log("[shutdown] 壳要求退出 —— 回执已发，0.3 秒后结束进程")
     import threading
     threading.Timer(0.3, _graceful_exit).start()
@@ -8010,7 +8018,7 @@ def api_update_log():
     """更新链的日志尾部（`data/updates/update.log`）。
 
     判据：设置页要把"上次为什么没更新"摆出来 —— 失败必须读得到，
-      而不是只有开发者看控制台（2026-11-14 真机那次失败一个字都没留下）。
+      而不是只有开发者看控制台（失败时一个字都没留下）。
     """
     if not _check_token():
         return jsonify({"error": "unauthorized"}), 403
@@ -8794,7 +8802,7 @@ def _scan_skills() -> list[dict]:
                             "setup_guide": cfg.get("setup_guide", ""),
                             # 条目列表那几个键 —— 漏了它们，
                             #   界面就退化成"只有一个空表单"，而配置其实一直在
-                            #   （现场：mail_parser 有两个账号，浮窗里一个都看不见）。
+                            #   （mail_parser 有两个账号，浮窗里一个都看不见）。
                             "named": bool(cfg.get("named")),
                             "entries_key": cfg.get("entries_key", ""),
                             "label_key": cfg.get("label_key", ""),

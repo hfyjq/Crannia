@@ -33,6 +33,17 @@ class PostProcessStage(Stage):
         _u_kind = ctx.metadata.get("user_message_kind")
         if _u_kind:
             user_msg["kind"] = str(_u_kind)
+            # `record_turn(messages=…)` 保存的是 `ctx.messages` 里的那条
+            #    user 消息，`user_msg` 只在 `messages is None` 的分支里才用得到。
+            #    只标在上面 = 运行中写下的行没有 kind：`/api/messages` 照收，
+            #    聊天记录里冒出内容为「后台任务回报…」的对话气泡，重启补标前一直在。
+            #    按内容认准这一轮那句（循环里还会注入别的 user 消息，不能取最后一条）。
+            for _m in reversed(ctx.messages or ()):
+                if (isinstance(_m, dict)
+                        and _m.get("role") == "user"
+                        and _m.get("content") == ctx.user_message):
+                    _m.setdefault("kind", str(_u_kind))
+                    break
         assistant_msg = {"role": "assistant", "content": ctx.response}
         # Preserve reasoning_content for DeepSeek thinking mode
         reasoning = ctx.metadata.get("reasoning_content")

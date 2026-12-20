@@ -12,7 +12,7 @@ from typing import AsyncIterator, Optional
 
 from core import window_estimate
 #: tiktoken 只许经这一处（见 `core/tokenizer.py`：随包词表 + 说得清的失败）。
-from core.tokenizer import get_encoding as _get_tiktoken_encoding
+from core.tokenizer import count_text as _count_text, get_encoding as _get_tiktoken_encoding
 from providers.base import (
     BaseProvider,
     ChatResponse,
@@ -418,7 +418,7 @@ class AnthropicProvider(BaseProvider):
 
         共用 `cl100k_base` 编码，保证跨 provider 只有一把尺。
         """
-        return len(self._tokenizer.encode(text))
+        return _count_text(self._tokenizer, text)
 
     def _thinking_kwargs(self, thinking) -> dict:
         """这一次请求的 `thinking` 参数 —— 一处定义、两条路共用。

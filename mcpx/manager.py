@@ -13,7 +13,7 @@ from typing import Any
 
 #: 「运行环境缺失」不是「连不上」。
 #:
-#: 现场：没装 Node 的机器上，`npx` 不存在，`_connect_stdio` 抛
+#: 没装 Node 的机器上，`npx` 不存在，`_connect_stdio` 抛
 #: `FileNotFoundError [WinError 2]`，被记成 `mcp_connect_failed`，界面弹
 #: 「兼容性警告 / 不支持 / 已被 Crannia 屏蔽」。
 #: 而真正的原因是这台机器少了那个可执行文件 —— 装上就好，
@@ -24,7 +24,7 @@ MCP_MISSING_RUNTIME = "mcp_missing_runtime"
 #:
 #: 没有它，一台卡住的服务器会把整个框架启动按在这里不动：
 #: `connect_external` 是 `submit(...)` 同步等结果，而 `submit` 默认
-#: 无限等。现场（2026-12-13 实测）：`@apify/actors-mcp-server` 缺 token 时
+#: 无限等。实测：`@apify/actors-mcp-server` 缺 token 时
 #: 打印一句要求、然后不退出也不回 initialize —— 界面一直停在小窗。
 #: 60 秒覆盖 npx / uvx 首次下载安装的常态开销。
 MCP_CONNECT_TIMEOUT_SECONDS = 60.0
@@ -121,7 +121,7 @@ _STDERR_SECRET_PATTERNS = (
 def _with_server_output(name: str, log_start, reason: str) -> str:
     """把服务器自己在 stderr 上说的最后一两句话接到原因后面。
 
-    现场（2026-12-13 实测）：`@sentry/mcp-server` 初始化时退出，stderr 写着
+    实测：`@sentry/mcp-server` 初始化时退出，stderr 写着
     「Not authenticated. Run 'npx ... auth login' first.」，`brave` 写着
     「BRAVE_API_KEY environment variable is required」—— 而用户看到的是
     `McpError: Connection closed`。服务器已经说清楚了，是我们没接出来。
@@ -583,6 +583,49 @@ def get_manager() -> MCPManager:
     return _manager
 
 
+def configured_server_names() -> set | None:
+    """配置里出现过的外部 MCP 服务器名（不管连不连得上、缺不缺环境变量）。
+
+    读不出配置 / 判不了插件包时回 `None`（判不了 ≠ 一台都没有）——
+    调用方据此不做清理，宁可留一条旧账，也不在解析失败时误删。
+    """
+    import json
+    from pathlib import Path
+
+    names: set = set()
+    path = Path("data/mcp_servers.json")
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raw = None
+    except OSError as exc:
+        print("[mcp] configured server names unreadable (%s: %s) - keeping quarantine ledger as is"
+              % (type(exc).__name__, exc))
+        return None
+    if raw is not None:
+        try:
+            data = json.loads(raw)
+        except ValueError as exc:
+            print("[mcp] configured server names unparsable (%s) - keeping quarantine ledger as is"
+                  % exc)
+            return None
+        if isinstance(data, dict):
+            servers = data.get("mcpServers")
+            if isinstance(servers, dict):
+                names.update(str(k) for k in servers)
+            elif _looks_like_flat_map(data):
+                names.update(str(k) for k in data)
+    try:
+        for entry in _package_mcp_configs(set()):
+            if entry.get("name"):
+                names.add(str(entry["name"]))
+    except Exception as exc:                              # noqa: BLE001
+        print("[mcp] plugin package servers unreadable (%s: %s) - keeping quarantine ledger as is"
+              % (type(exc).__name__, exc))
+        return None
+    return names
+
+
 def init_mcp(config: dict | None = None) -> int:
     """
     One-shot initialisation called by bus/core.py at startup.
@@ -594,6 +637,25 @@ def init_mcp(config: dict | None = None) -> int:
     """
     mgr = get_manager()
     mgr.config = config or {}
+
+    # 配置里已经删掉的 MCP 服务器，旧的屏蔽账是历史残留：
+    #   留着会让启动时弹一条「此插件已被屏蔽」的兼容性警告，而技能页
+    #   （读配置）里根本没有这一条。配置里还写着的保留 —— 那是现状。
+    try:
+        from bus.quarantine import prune_mcp_entries
+        _names = configured_server_names()
+        if _names is not None:
+            _legacy = mgr.config.get("mcp_servers")
+            if isinstance(_legacy, list):
+                _names.update(str(c.get("name")) for c in _legacy
+                              if isinstance(c, dict) and c.get("name"))
+            _gone = prune_mcp_entries(_names)
+            if _gone:
+                print("[quarantine] dropped stale MCP entries: %s"
+                      % ", ".join(sorted(_gone)))
+    except Exception as exc:                              # noqa: BLE001
+        print("[quarantine] stale MCP cleanup failed (%s: %s)"
+              % (type(exc).__name__, exc))
 
     total = mgr.load_builtin_servers()
 

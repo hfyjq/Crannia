@@ -177,6 +177,16 @@ def _main_passes_size_params(src: str) -> bool:
     return re.search(r'&w=\$\{[^}]+\}&h=\$\{[^}]+\}', src) is not None
 
 
+def _splash_is_not_topmost(src: str) -> bool:
+    """启动小窗不是置顶窗（`alwaysOnTop` 不许出现在 `openSplash` 里）。"""
+    i = src.find("function openSplash()")
+    j = src.find("function tellSplash(", i)
+    if i < 0 or j < 0:
+        return False
+    body = src[i:j]
+    return "alwaysOnTop: true" not in body and "setAlwaysOnTop(true" not in body
+
+
 def _theme_palette(src: str) -> bool:
     """深浅两档都在：默认 #191919 + 白线树；浅色覆盖 #f7f9f6 + 反相（黑线树）。"""
     i = src.find("@media (prefers-color-scheme: light)")
@@ -216,6 +226,11 @@ def main() -> int:
     check("standalone preview keeps its 600x600 default",
           re.search(r"--win-w:\s*600px", splash_src) is not None
           and re.search(r"--win-h:\s*600px", splash_src) is not None)
+    check("splash window is not always-on-top",
+          _splash_is_not_topmost(main_src), "")
+    check("topmost splash is caught (negative control)",
+          not _splash_is_not_topmost(
+              main_src.replace("skipTaskbar: true,", "skipTaskbar: true, alwaysOnTop: true,", 1)))
 
     print("\n-- 1. static: themed window, tree asset, scaling layout --")
     #: 两档底色与主界面的 `--th-app-bg` 同值：深色 #191919 / 浅色 #f7f9f6；

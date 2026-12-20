@@ -49,6 +49,10 @@ __all__ = ["init", "ssh_exec", "ssh_upload", "ssh_download", "ssh_probe"]
 MAX_OUTPUT = 64 * 1024
 DEFAULT_TIMEOUT = 20.0
 
+#: 单条 ssh 隧道的寿命（秒）—— 到点自动收。只属于 `ssh_forward`；
+#: 作业表本身不设时限。
+TUNNEL_LIFETIME_S = 30 * 60
+
 #: 由 `bus` 在装载时注入（`init(security_guard)`）。
 _guard = None
 
@@ -482,7 +486,7 @@ def ssh_forward(host: str, remote_host: str, remote_port: int,
     """本地端口转发：127.0.0.1:local_port → remote_host:remote_port（经 SSH）。
 
     工具本身立刻返回，隧道跑在统一任务表里（`task` 工具可查、可取消；
-    `/clear` 会停掉它）。寿限跟作业表一致（30 分钟），到点自动收。
+    `/clear` 会停掉它）。隧道自带 30 分钟寿限（`TUNNEL_LIFETIME_S`），到点自动收。
     这是 nc / socat 的 relay 那一路的正规替身。
     """
     t0 = time.monotonic()
@@ -549,7 +553,7 @@ def ssh_forward(host: str, remote_host: str, remote_port: int,
         sid = ""
 
     def _run(job) -> str:
-        deadline = time.monotonic() + (_jobs.JOB_MAX_LIFETIME_MS / 1000.0)
+        deadline = time.monotonic() + float(TUNNEL_LIFETIME_S)
         job.out.write(("%s 已开始\n" % label).encode("utf-8"))
         try:
             while not job.cancel_event.is_set() and time.monotonic() < deadline:
@@ -583,7 +587,7 @@ def ssh_forward(host: str, remote_host: str, remote_port: int,
                 pass
         if job.cancel_event.is_set():
             return "隧道已停止（取消）。"
-        return "隧道到寿限（30 分钟）自动停止；要续，重新调用。"
+        return "隧道到寿限（%d 分钟）自动停止；要续，重新调用。" % (TUNNEL_LIFETIME_S // 60)
 
     try:
         job = _jobs.start_thread(_run, kind=_jobs.KIND_SKILL, command=label,
@@ -604,6 +608,6 @@ def ssh_forward(host: str, remote_host: str, remote_port: int,
         "local": "127.0.0.1:%d" % actual,
         "remote": "%s:%d" % (rh, rport),
         "task_id": job.id,
-        "note": ("隧道在后台跑（30 分钟寿限）。用 task 工具查/停它；"
-                 "把 local 地址给需要连它的程序即可。"),
+        "note": ("隧道在后台跑（%d 分钟寿限）。用 task 工具查/停它；"
+                 "把 local 地址给需要连它的程序即可。" % (TUNNEL_LIFETIME_S // 60)),
     }, t0, truncated=False)

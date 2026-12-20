@@ -227,6 +227,33 @@ def release(owner: str) -> bool:
     return True
 
 
+def prune_mcp_entries(known_names) -> list[str]:
+    """丢掉指向已不在配置里的 MCP 服务器的账。返回删掉的 owner 列表。
+
+    `known_names` 是当前配置里的服务器名集合；不在里面的 `mcp:*` 账是历史
+    残留：启动时前端会读 `/api/quarantine` 弹「此插件已被屏蔽」，而技能页
+    读配置、根本没有这一条。`skill:*` 的账不归这里管。
+    """
+    global _cache
+    keep = {owner_for_mcp(str(n)) for n in (known_names or ())
+            if str(n or "").strip()}
+    with _LOCK:
+        data = dict(_cache if _cache is not None else _read())
+        gone = sorted(owner for owner in data
+                      if owner.startswith("mcp:") and owner not in keep)
+        if not gone:
+            return []
+        for owner in gone:
+            data.pop(owner, None)
+        _cache = data
+        try:
+            _write(data)
+        except Exception as exc:                                # noqa: BLE001
+            print(f"[quarantine] ledger write failed ({type(exc).__name__}: {exc})")
+        _sync_registry(data)
+    return gone
+
+
 def reset_for_tests() -> None:
     """清内存缓存 + 闸（不碰盘）—— 测试用。"""
     global _cache

@@ -356,10 +356,18 @@ def skill_entries(rows: list[dict] | None = None) -> list[dict]:
     """全部技能的状态（扫描口径与技能页一致）。
 
     *rows* 给了就用调用方已经扫好的那一份，避免同一请求扫两遍。
+
+    两类 WARN 不反映可用性，不转成「告警」：
+
+    · 内置技能随框架发布，`unstable_import` 是框架侧的迁移欠账
+      （棘轮在 `tests/test_stable_surface.py`），不影响使用；
+    · 指令型技能（只有 `SKILL.md`）本来就没有 `manifest.yaml`，
+      `manifest_missing` 是格式事实，不是异常。
     """
     from bus.quarantine import all_entries as quarantine_entries
     from core import config_requirements as requirements
     from core import skill_doctor
+    from core.skill_sources import is_builtin_skill
 
     blocked_all = quarantine_entries()
     rows = list(rows) if rows is not None else _skill_rows()
@@ -374,6 +382,13 @@ def skill_entries(rows: list[dict] | None = None) -> list[dict]:
         if not name:
             continue
         path = str(row.get("path") or "")
+        kind = str(row.get("kind") or "")
+        builtin = bool(row.get("builtin")) or is_builtin_skill(name)
+        suppressed_warn: set[str] = set()
+        if builtin:
+            suppressed_warn.add("unstable_import")
+        if kind == "prompt":
+            suppressed_warn.add("manifest_missing")
         fail_codes: list[str] = []
         warn_codes: list[str] = []
         detail = ""
@@ -381,12 +396,19 @@ def skill_entries(rows: list[dict] | None = None) -> list[dict]:
         if path:
             try:
                 diag = skill_doctor.examine(Path(path))
-                fail_codes = [f.code for f in diag.by_severity(skill_doctor.SEV_FAIL)]
-                warn_codes = [f.code for f in diag.by_severity(skill_doctor.SEV_WARN)]
+                findings = [
+                    f for f in diag.findings
+                    if not (f.severity == skill_doctor.SEV_WARN
+                            and f.code in suppressed_warn)
+                ]
+                fail_codes = [f.code for f in findings
+                              if f.severity == skill_doctor.SEV_FAIL]
+                warn_codes = [f.code for f in findings
+                              if f.severity == skill_doctor.SEV_WARN]
                 # 只给码太粗：模型知道"体检告警"，却不知道是哪个 import / 哪个字段。
                 #   把前几条人话一并带出去（不带路径以外的任何东西）——
                 #   这样它才能说"把 handler.py 里的 X 改成 Y"，而不是让用户去猜。
-                messages = [str(f.message).strip() for f in diag.findings
+                messages = [str(f.message).strip() for f in findings
                             if f.severity in (skill_doctor.SEV_FAIL,
                                               skill_doctor.SEV_WARN)]
                 detail = "；".join(m for m in messages[:3] if m)[:400]

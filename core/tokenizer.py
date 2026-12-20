@@ -52,6 +52,18 @@ def bundled_cache_dir() -> Path | None:
     return base if base.is_dir() else None
 
 
+def count_text(enc: Any, text: str) -> int:
+    """按普通文本数 token —— 文本里的特殊 token 字面量不当错误。
+
+    `Encoding.encode()` 默认 `disallowed_special="all"`：正文里只要出现
+    `<|endoftext|>` 之类的字面量就抛 `ValueError`。对话历史里出现它是
+    正常内容（工具读到的文件、日志、引用的 token 名），而预检估算会逐条
+    消息过一遍计数 —— 一个这样的字面量会让轮末的压缩闸门整轮失败。
+    这些字面量在这里只参与估算，按自然文本切分即可。
+    """
+    return len(enc.encode(text, disallowed_special=()))
+
+
 def get_encoding(name: str = "cl100k_base") -> Any:
     """取一个 tiktoken 编码器 —— 全仓唯一入口（别处不许再直调 `tiktoken`）。
 

@@ -17,8 +17,8 @@
      （过一会儿能查到它跑完了，且 stdout 里有它打的那行）
   2. 正常完成的命令不进表（反向断言）—— 谁把"每条命令都建档"写进去，
      这一条会红（那会让作业表无界增长，且每条命令都要留一个进程句柄）
-  3. 寿限兜底：到点真的杀（把寿限调成很小来测）—— 没有它，
-     一条 `while true` 能活到重启
+  3. 后台命令不设墙钟寿限（长跑服务不被到点收掉）；`shutdown()` 退出清理
+     真的停掉在跑的命令
   4. 查一个不存在的 id，说清"没有这个作业"（≠"在跑"），并列出已知的
   5. 两个参数都没给，当场拒（不靠 schema 的 `required` —— 派发层不执行它，
      空命令会一路走到审批、白弹一次浮窗）
@@ -162,20 +162,22 @@ def test_successful_commands_do_not_enter_the_job_table():
 
 
 # ------------------------------------------------------------------
-# 2. 寿限 / 查询 / 参数
+# 2. 时限 / 退出清理 / 查询 / 参数
 # ------------------------------------------------------------------
 
-def test_lifetime_cap_really_kills():
-    """寿限兜底：到点真的杀（把寿限调到很小来测）。
+def test_background_jobs_have_no_wall_clock_cap():
+    """后台命令没有固定墙钟寿限：长跑服务要能一直跑。
 
-    没有它，一条 `while true` 会活到框架重启 —— 而"框架持有执行体"买了
-    "别白干"，没买"永远活着"。
+    判据两面：① 模块里不再有寿限常量（防那个到点杀树的分支长回来）；
+    ② 真跑一条长命令，过了测试窗口仍然是 running，然后能显式取消。
     """
     from core import jobs
 
     jobs.clear()
-    saved = jobs.JOB_MAX_LIFETIME_MS
-    jobs.JOB_MAX_LIFETIME_MS = 1500          # 1.5 秒寿限
+    assert not hasattr(jobs, "JOB_MAX_LIFETIME_MS"), "寿限常量回来了"
+    src = (Path(__file__).parent.parent / "core" / "jobs.py").read_text(
+        encoding="utf-8")
+    assert "elapsed_ms() >=" not in src, "到点杀树的分支回来了"
     _g, wm = _real_guard_and_wm()
     restore = _install_wm(wm)
     try:
@@ -183,14 +185,43 @@ def test_lifetime_cap_really_kills():
         r = _granted_run(cmd, timeout_ms=500, wm=wm)
         job_id = r.get("job_id")
         assert job_id, f"没转后台：{r}"
-        snap = _wait_status(job_id, "timeout", seconds=20)
-        assert snap is not None and snap["status"] == "timeout", (
-            f"寿限没生效（作业还活着？）：{snap}")
-        assert f"{_MARK}-never" not in (snap.get("stdout") or ""), (
-            "被杀掉的作业居然留下了它后面的输出")
-        print(f"  [ok] 寿限到点真的杀（{snap['elapsed_ms']}ms 时结束）")
+        assert "最多活" not in (r.get("note") or ""), r.get("note")
+        time.sleep(1.5)
+        snap = jobs.poll(job_id)
+        assert snap is not None and snap["status"] == "running", (
+            f"长跑命令被自动收掉了：{snap}")
+        assert jobs.cancel(job_id) is True
+        snap = _wait_status(job_id, "killed", seconds=10)
+        assert snap is not None and snap["status"] == "killed", snap
+        assert f"{_MARK}-never" not in (snap.get("stdout") or ""), snap
+        print("  [ok] 后台命令不设墙钟寿限；显式取消能停")
     finally:
-        jobs.JOB_MAX_LIFETIME_MS = saved
+        restore()
+
+
+def test_shutdown_stops_running_background_tasks():
+    """进程退出清理：`jobs.shutdown()` 真的停掉在跑的后台命令。"""
+    from core import jobs
+
+    jobs.clear()
+    _g, wm = _real_guard_and_wm()
+    restore = _install_wm(wm)
+    try:
+        cmd = f"sleep 31 && echo {_MARK}-shutdown-never"
+        r = _granted_run(cmd, timeout_ms=500, wm=wm)
+        job_id = r.get("job_id")
+        assert job_id, f"没转后台：{r}"
+        n = jobs.shutdown()
+        assert n >= 1, f"shutdown() 没停掉在跑的任务：{n}"
+        snap = _wait_status(job_id, "killed", seconds=10)
+        assert snap is not None and snap["status"] == "killed", snap
+        root = Path(__file__).parent.parent
+        assert "atexit.register(shutdown)" in (root / "core" / "jobs.py").read_text(
+            encoding="utf-8"), "正常退出路径没有挂 shutdown"
+        assert "_jobs.shutdown()" in (root / "web" / "server.py").read_text(
+            encoding="utf-8"), "Web 退出（os._exit）没有显式停后台任务"
+        print("  [ok] shutdown() 停掉在跑的命令（退出前清理 + 两处接线）")
+    finally:
         restore()
 
 
@@ -377,7 +408,7 @@ def test_snapshot_carries_both_token_measures():
     """面板显示输出量，计费量另存 —— 两个量纲不许塌成一个。
 
     计费量含每步重发的输入，输出量只有 completion。把它们显示成同一个
-    名字，用户看到的就是一个比主线状态条大三十倍的数（真机问过一次）。
+    名字，显示出来的就是一个比主线状态条大三十倍的数。
     """
     from core import jobs
 

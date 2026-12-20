@@ -76,8 +76,10 @@ class ShortTermMemory:
         """
         heads = []
         try:
-            from core.tasks_notify import NOTIFICATION_PREFIX
+            from core.tasks_notify import (CRON_NOTIFICATION_PREFIX,
+                                           NOTIFICATION_PREFIX)
             heads.append(NOTIFICATION_PREFIX)
+            heads.append(CRON_NOTIFICATION_PREFIX)
         except Exception:                              # noqa: BLE001
             pass
         try:
@@ -1507,7 +1509,7 @@ class ShortTermMemory:
             "CREATE INDEX IF NOT EXISTS idx_threads_channel "
             "ON session_threads(channel_key, seq)"
         )
-        # 用户给对话起的名字 —— 覆盖自动标题（第一句）。
+        # 对话的自定义名字 —— 覆盖自动标题（第一句）。
         # 加性的表：空表 == 默认行为（标题仍取第一句）。
         # 键是存储 id（同 `stars` / `session_models`）：`/clear` 铸新 id，
         #   名字不跟过去；`/resume` 回旧线程时名字还在。

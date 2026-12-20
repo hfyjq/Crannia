@@ -8,8 +8,12 @@
 
 ```
 任务完成 → 排队（每会话一条待注入列表）
-         → 空闲，起一轮；忙，等这一轮结束再起
+         → 空闲：同来源的一批待注入合成一条消息，只起一轮；忙，等这一轮结束再起
 ```
+
+同一会话里与队首同来源（`background` / `cron`）的待注入一次全部取走：
+一次耗时很长的一轮结束后攒下的 N 条回报只花一轮，而不是 N 轮完整模型调用。
+不同来源不混（定时任务那一轮不许开审批，判据见 `build_event`）。
 
 载体是消息侧的一段文本（不是 system prompt、不是工具结果）——
 模型看到的是一条"用户侧"的回报，
@@ -280,9 +284,29 @@ def _ready_keys(scheduler, now: Optional[float] = None) -> list[str]:
     return out
 
 
-def _run_turn(key: str, item: dict, scheduler, deliver) -> None:
-    event = build_event(key, item["text"], item.get("task_id", ""),
-                        origin=str(item.get("origin") or "background"))
+def _origin_of(item: dict) -> str:
+    return str(item.get("origin") or "background")
+
+
+def _combined_text(items: list[dict]) -> str:
+    """多条回报拼成一条消息（每条自带来源抬头；单条时原样返回）。"""
+    texts = [str(it.get("text") or "") for it in items]
+    if len(texts) == 1:
+        return texts[0]
+    return "\n\n".join(t for t in texts if t)
+
+
+def _combined_task_id(items: list[dict]) -> str:
+    ids = [str(it.get("task_id") or "") for it in items]
+    ids = [i for i in ids if i]
+    if len(ids) == 1:
+        return ids[0]
+    return ",".join(ids)
+
+
+def _run_turn(key: str, items: list[dict], scheduler, deliver) -> None:
+    event = build_event(key, _combined_text(items), _combined_task_id(items),
+                        origin=_origin_of(items[0]))
     try:
         text = asyncio.run(scheduler.execute(event))
         try:
@@ -302,6 +326,9 @@ def _run_turn(key: str, item: dict, scheduler, deliver) -> None:
 def dispatch_once(scheduler=None, deliver=None, inline: bool = False) -> int:
     """把当前可起的通知轮发出去（返回起了几条）。
 
+    每个可起的会话只起一轮：队首来源相同的待注入一次全部取走、合成一条消息。
+    其余来源（如果有）留在队列里，等这一轮结束后再起。
+
     *inline=True* 给测试用：同步跑完，不开线程。
     """
     scheduler = scheduler or _scheduler
@@ -314,14 +341,20 @@ def dispatch_once(scheduler=None, deliver=None, inline: bool = False) -> int:
             queue = _pending.get(key) or []
             if not queue:
                 continue
-            item = queue.pop(0)
+            origin = _origin_of(queue[0])
+            batch = [it for it in queue if _origin_of(it) == origin]
+            rest = [it for it in queue if _origin_of(it) != origin]
+            if rest:
+                _pending[key] = rest
+            else:
+                _pending.pop(key, None)
             _dispatching.add(key)
         started += 1
         if inline:
-            _run_turn(key, item, scheduler, deliver)
+            _run_turn(key, batch, scheduler, deliver)
         else:
             threading.Thread(target=_run_turn,
-                             args=(key, item, scheduler, deliver),
+                             args=(key, batch, scheduler, deliver),
                              daemon=True).start()
     return started
 

@@ -12,6 +12,7 @@
 3. 命令被取消，不通知；子 agent 被取消，通知（部分结论有价值）。
 4. 忙时不抢：会话锁被占着 / 刚活动过 1 秒内，不起轮。
 5. 起轮用的 `MessageEvent` 带 `origin="background"` 与 `routed_session_key`。
+6. 同一会话攒下的同来源回报合成一条消息、只起一轮（不同来源不混）。
 
 ASCII-only 输出（Windows 控制台默认 GBK）。
 """
@@ -106,7 +107,7 @@ def test_killed_subagent_still_notifies():
 def test_a_job_marked_no_notify_is_silent():
     """前台那条不发回报（判据在创建时定，不是完成时）。
 
-    现场反馈：两个前台子 agent 跑完，用户先拿到正经回复，
+    回归：两个前台子 agent 跑完，先拿到正经回复，
     紧接着又冒出两条「B 的后台回报刚刚到…」「A 的任务报告也回来了…」。
     根因是"父拿到结论之后再 `mark_notified`"输给了完成钩子那条线程 ——
     `done_event.set()` 之后两条线程谁先跑是运气。
@@ -124,8 +125,8 @@ def test_a_job_marked_no_notify_is_silent():
 def test_task_wait_suppresses_the_completion_report():
     """`task(action="wait")` 已经就地拿到结论，丢掉还没起轮的那条回报。
 
-    现场反馈：前台 `sleep 15` 超时转后台，模型 `task wait` 等到结果、
-    答完；几秒后回报又起了一轮，用户看到一条"…与前面的汇报一致，没有新信息"。
+    回归：前台 `sleep 15` 超时转后台，模型 `task wait` 等到结果、
+    答完；几秒后回报又起了一轮，界面上多出一条"…与前面的汇报一致，没有新信息"。
     """
     jobs.clear()
     TN.reset()
@@ -236,6 +237,72 @@ def test_dispatch_builds_background_event_and_delivers():
     print("  [ok] 起轮：origin / routed_session_key / 回复投递")
 
 
+def test_multiple_pending_reports_batch_into_one_turn():
+    """同一会话攒下的多条回报合成一条消息、只起一轮。
+
+    形态：一次耗时很长的一轮里完成了多条后台任务，忙完后逐条各起一轮 =
+    每条一次完整模型调用（每轮重发整段上下文）。同来源的一批一次取走。
+    """
+    jobs.clear()
+    TN.reset()
+    for i in range(3):
+        TN._on_finish(_job(task_id="c-batch-%d" % i))
+    assert TN.pending_count() == 3, TN.pending_count()
+    sched = FakeScheduler()
+    delivered = []
+    n = TN.dispatch_once(scheduler=sched,
+                         deliver=lambda s, t: delivered.append(t),
+                         inline=True)
+    assert n == 1, "3 条回报应当只起 1 轮：%r" % (n,)
+    assert len(sched.events) == 1, len(sched.events)
+    text = sched.events[0].message.content
+    assert text.count(TN.NOTIFICATION_PREFIX) == 3, text
+    for i in range(3):
+        assert "c-batch-%d" % i in text, text
+    assert TN.pending_count() == 0, TN.pending_count()
+    assert delivered == ["reply-from-background"], delivered
+    print("  [ok] 3 条待注入 -> 1 轮（消息里 3 条都在）")
+
+
+def test_batch_only_groups_same_origin():
+    """不同来源不混：先起队首来源的一批，其余留在队列里等下一轮。"""
+    jobs.clear()
+    TN.reset()
+    TN._on_finish(_job(task_id="c-bg-1"))
+    TN.enqueue_note("workspace:private", "闹钟：开会", origin="cron",
+                    task_id="alarm-1")
+    TN._on_finish(_job(task_id="c-bg-2"))
+    sched = FakeScheduler()
+    n1 = TN.dispatch_once(scheduler=sched, deliver=lambda s, t: None, inline=True)
+    assert n1 == 1 and len(sched.events) == 1, (n1, len(sched.events))
+    ev1 = sched.events[0]
+    assert ev1.extras.get("origin") == "background", ev1.extras
+    text1 = ev1.message.content
+    assert "c-bg-1" in text1 and "c-bg-2" in text1, text1
+    assert "闹钟：开会" not in text1, "cron 混进了 background 那一轮"
+    assert TN.pending_count() == 1, TN.pending_count()
+    n2 = TN.dispatch_once(scheduler=sched, deliver=lambda s, t: None, inline=True)
+    assert n2 == 1 and len(sched.events) == 2, (n2, len(sched.events))
+    ev2 = sched.events[1]
+    assert ev2.extras.get("origin") == "cron", ev2.extras
+    assert ev2.message.content == "闹钟：开会", ev2.message.content
+    print("  [ok] 按来源合批：background 一批先走，cron 留到下一轮")
+
+
+def test_forget_task_drops_one_item_from_a_batch():
+    jobs.clear()
+    TN.reset()
+    for tid in ("c-keep-1", "c-drop", "c-keep-2"):
+        TN._on_finish(_job(task_id=tid))
+    assert TN.forget_task("c-drop") is True
+    sched = FakeScheduler()
+    TN.dispatch_once(scheduler=sched, deliver=lambda s, t: None, inline=True)
+    text = sched.events[0].message.content
+    assert "c-keep-1" in text and "c-keep-2" in text, text
+    assert "c-drop" not in text, text
+    print("  [ok] forget_task 只丢掉那一条，同批其余照发")
+
+
 def test_cron_note_says_it_is_a_preset_task():
     """两类定时任务的回报文案：第一行点明来源，各自带 kind 与处置。"""
     alarm = TN.cron_note_text(title="开会", kind="alarm", status="到点了",
@@ -291,7 +358,7 @@ def test_group_session_key_maps_to_a_group_session():
 
     两个键空间不是一回事（`platform:type:id` vs `workspace:...`）。
     夹具过去用的是 `web:private:probe`（通道串）—— 生产给的是会话键，
-    于是"两段串解析不了"这个真 bug 在测试里永远造不出来（现场：
+    于是"两段串解析不了"这个真 bug 在测试里永远造不出来（症状：
     后台任务跑完 `ValueError`，通知轮一次都起不来）。
     """
     jobs.clear()

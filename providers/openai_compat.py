@@ -18,7 +18,7 @@ from openai import OpenAI
 from core import llm_retry, net_proxy, window_estimate
 from core.llm_errors import headline
 #: tiktoken 只许经这一处（见 `core/tokenizer.py`：随包词表 + 说得清的失败）。
-from core.tokenizer import get_encoding as _get_tiktoken_encoding
+from core.tokenizer import count_text as _count_text, get_encoding as _get_tiktoken_encoding
 from providers.base import (
     BaseProvider,
     ChatResponse,
@@ -58,10 +58,10 @@ def _wire_arguments(raw) -> str:
 def _raise_bad_payload(payload, *, streaming: bool = False) -> NoReturn:
     """上游回了一份「不像 chat-completions」的东西 —— 换成一句能照着改的话。
 
-    真机（2026-12-07，中转站）：地址填了站点根（少了 `/v1`），请求打到首页，
+    实测（中转站）：地址填了站点根（少了 `/v1`），请求打到首页，
     返回 HTTP 200 + `text/html`。SDK 把正文原样交回来（`str`），于是
     `response.choices` 抛 `AttributeError: 'str' object has no attribute 'choices'`，
-    用户看到的是一句内部异常。流式那条更安静：HTML 一片也解析不出来，
+    界面上是一句内部异常。流式那条更安静：HTML 一片也解析不出来，
     模型回了个空 —— 一个字都不报。
 
     这里改成「地址可能少了版本路径」这一句，并在流式那条用
@@ -451,7 +451,7 @@ class OpenAICompatProvider(BaseProvider):
 
     def count_tokens(self, text: str) -> int:
         """Token count via tiktoken (cl100k_base by default)."""
-        return len(self._tokenizer.encode(text))
+        return _count_text(self._tokenizer, text)
 
     def _declared_reasoning(self):
         """这家模型自己声明的思考能力（查能力表）。

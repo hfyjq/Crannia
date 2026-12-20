@@ -272,7 +272,7 @@ SESSION_SCOPED: Tuple[SessionState, ...] = (
     SessionState(
         "jobs_table", "core/jobs.py::_jobs", "purge_session",
         _lazy("core.jobs", "clear", takes_sid=False),
-        "⚠️ 只清表、不杀进程（进程由寿限收）。不清：list_jobs 把上一段对话的"
+        "⚠️ 只清表、不杀进程（进程由 kill_all / 退出清理收）。不清：list_jobs 把上一段对话的"
         "完整命令行曝给模型"),
     SessionState(
         "foreground_procs", "core/jobs.py::_foreground", "purge_session",

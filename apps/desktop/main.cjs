@@ -22,7 +22,7 @@ const guard = require("./ipc-guard.cjs");
 // 文案与判定逻辑可以由纯 Node 测试直接钉住。
 const gone = require("./renderer-gone.cjs");
 // 换装脚本的生成与安装目录判据。不 import electron —— 纯函数，node 直接测。
-// 现场：路径含空格时 `$Dir` 被截断，装到了盘根，还触发 NSIS 按路径前缀误杀。
+// 路径含空格时 `$Dir` 会被截断、装到盘根，还会触发 NSIS 按路径前缀误杀。
 const updateApply = require("./update-apply.cjs");
 // 版本化 payload 的指针（`resources/current.json`）。不 import electron ——
 // 纯 Node，`tests/test_payload_pointer.py` 用真 node 直接跑。
@@ -235,7 +235,7 @@ else {
   app.whenReady().then(async () => {
     // 收掉 Electron 的默认应用菜单（File / Edit / View / Window）。
     //   它只有英文、且不在 `t()` 体系里 —— 中文 / 法文界面下会突兀地留一条
-    //     英文菜单（真机现场）。这种形态的桌面应用本来也不该有这条菜单。
+    //     英文菜单。这种形态的桌面应用本来也不该有这条菜单。
     //   macOS 例外：没有应用菜单连 Cmd+C/V 都受影响，那里保留默认。
     if (process.platform !== "darwin") Menu.setApplicationMenu(null);
     // 第一件事就把协议接上：下面 `openSplash()` 里那个 `loadURL` 立刻就要用它，
@@ -642,7 +642,7 @@ async function attachExistingBackend() {
   //: `probeEndpoint` 已经用这个令牌拿到 200 了。这里不置位的话，
   //:   页面里所有转发都会在 `if (!backendReady)` 那一支答 503 ——
   //:   外壳资源照常（dist 由壳端上来），只有 API 与 `/static/*` 静默失败
-  //:   （现场：logo 裂图、状态值一片空白）。GUI 与 TUI 共存时必然走到这条路。
+  //:   （logo 裂图、状态值一片空白）。GUI 与 TUI 共存时必然走到这条路。
   backendReady = true;
   console.log(`[backend] 接入已有后端：127.0.0.1:${API_PORT}（pid=${ep.pid}，${got}）`);
   return true;
@@ -866,7 +866,7 @@ function rollbackCodePack(applied) {
   }
 }
 
-/** 上一次换目录做到一半崩了 -> 把现场收拾回"能启动"的形状。 */
+/** 上一次换目录做到一半崩了 -> 把状态收拾回"能启动"的形状。 */
 function recoverInterruptedSwap() {
   let st = null;
   try { st = JSON.parse(fs.readFileSync(applyStateFile(), "utf8")); } catch (e) { return; }
@@ -952,7 +952,7 @@ function bumpUpdateAttempts(p) {
  *  （NSIS 的规矩，见 `update-apply.cjs`）。
  *
  *  为什么要一个"中转" PowerShell（`relay`）而不是直接 spawn 脚本：
- *    真机实测（2026-11-13）—— 直接 `spawn(powershell -File …)` 然后立刻
+ *    实测 —— 直接 `spawn(powershell -File …)` 然后立刻
  *    `app.exit(0)`，子进程会被一起收掉（脚本一次都没跑起来）。改成
  *    先起一个 PowerShell，让它用 `Start-Process` 把真正的脚本甩出去
  *    （Start-Process 起的进程不挂在我们的进程树上），等它交接完（2 秒）
@@ -963,7 +963,7 @@ const UPDATE_HOLD_MS = 1600;
 function applyPendingUpdate(p) {
   const dir = path.dirname(process.execPath);
   //: 安装目录判据：里面没有 Crannia.exe / 目录名是同级目录名的前缀
-  //:   就不装。这次现场：`$Dir` 被截成 `C:\Program`，装到盘根，还触发了
+  //:   就不装。样例：`$Dir` 被截成 `C:\Program`，装到盘根，还触发了
   //:   NSIS「按路径前缀杀进程」把 `C:\Program Files\*` 下全部进程杀了一遍。
   //:   只写日志 —— 不产出面向用户的文案（容易误解）。
   const check = updateApply.checkInstallDir(dir);
@@ -1135,10 +1135,12 @@ function trf(zh, en, ...args) {
 function openSplash() {
   //: 与主窗同一个来路（恢复的上次尺寸 / 按比例算）—— 交接那一刻不跳尺寸。
   const geo = resolveWindowGeometry("splash");
+  // 不置顶：启动窗只在启动那一刻出现，切去别的应用时不该一直压在
+  //   最上面（`alwaysOnTop` 会让动画阶段霸占最前）。
   splash = new BrowserWindow({
     width: geo.width, height: geo.height, show: true, frame: false, center: true,
     transparent: true, resizable: false, movable: false, minimizable: false,
-    maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true,
+    maximizable: false, fullscreenable: false, skipTaskbar: true,
     backgroundColor: "#00000000",
     webPreferences: {
       preload: path.join(__dirname, "splash-preload.cjs"),
@@ -1473,7 +1475,7 @@ function setTakeoverOverlay(on) {
     x: workArea.x - 1,
     y: workArea.y,
     //: `backgroundColor` 显式给全透明 —— 不写时某些 DWM/驱动组合会按默认
-    //: 白色合成，窗口变成一条白带（真机抓到过）。
+    //: 白色合成，窗口变成一条白带。
     frame: false, transparent: true, backgroundColor: "#00000000",
     resizable: false, movable: false,
     minimizable: false, maximizable: false, fullscreenable: false,
@@ -2026,7 +2028,7 @@ ipcMain.handle("clipboard:write", (event, text) => {
 //   而这里只回一个字符串、只给主窗口自己的渲染进程（判据同 write）。
 //: 渲染进程问"主窗现在显示着吗" —— 骨架屏在整页重载（换语言 / 刷新）后靠它
 //: 判断起点：`shell:reveal` 只在第一次 `show()` 时发，重载后不会再来，
-//: 没有这一问骨架会一直盖着（真机现场：一换语言就卡在骨架屏）。只回布尔。
+//: 没有这一问骨架会一直盖着（一换语言就卡在骨架屏）。只回布尔。
 ipcMain.handle("shell:is-revealed", (event) => {
   if (rejectForeign(event, mainWindow, ["app"], "shell:is-revealed")) return false;
   return !!(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible());

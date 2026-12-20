@@ -28,19 +28,21 @@
    这条是刻意的，`test_shell.py` 对那条路有大量断言。
 2. 被降级的命令回读不到 cwd —— `cwd` 是"命令结束时问 bash"问出来的，
    而它结束时我们早就不在那一轮了。后台作业里的 `cd` 不粘（写进了它的回执）。
-3. 进程真的会活过这一轮 —— 有寿限（`JOB_MAX_LIFETIME_MS`）兜底，
-   但框架退出时不一定能杀干净（Windows 上尤其）。这是"持有执行体"的固有代价，
-   与子 agent 一样：它买的不是安全，是"别白干"。
+3. 进程真的会活过这一轮 —— 不设墙钟寿限（长跑服务 / 下载 / 编译要能一直跑）。
+   停它的路是显式的：`task(action="cancel")`、`/clear` 的 `kill_all`、或进程
+   退出前的 `shutdown()`；框架被强杀时不一定能收干净（Windows 上尤其）。
+   这是"持有执行体"的固有代价，与子 agent 一样：它买的不是安全，是"别白干"。
 
 ## 线程模型
 
 每个作业一条读线程（stdout）+ 一条（stderr，合流到同一个缓冲区）+ 一条看门狗
-（到寿限就杀树）。读线程用 `read(4096)` 循环直到 EOF —— 这是两个管道都要排空的
-标准安全写法（只读一个会死锁在另一个写满时）。
+（等进程结束收尾；不设时限）。读线程用 `read(4096)` 循环直到 EOF —— 这是两个管道
+都要排空的标准安全写法（只读一个会死锁在另一个写满时）。
 """
 
 from __future__ import annotations
 
+import atexit
 import os
 import re
 import subprocess
@@ -50,9 +52,6 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
-
-#: 后台作业的寿限 —— 到点杀树。没有它，一条 `while true` 会活到重启。
-JOB_MAX_LIFETIME_MS = 30 * 60 * 1000        # 30 分钟
 
 #: 一条作业最多留多少字符（尾部的）。与 `run_command` 的裁剪同向：
 #: 保尾部（错在哪通常在最后）。上限之外的只记「丢了 N 字符」。
@@ -246,7 +245,7 @@ class Job:
     storage_id: str = ""           # 存储键（落库 / 输出目录）
     description: str = ""          # 一行摘要（UI / 完成通知）
     output_path: str = ""          # 完成时把 out/err 落盘
-    status: str = "running"        # running | done | timeout | failed | killed
+    status: str = "running"        # running | done | failed | killed
     exit_code: Optional[int] = None
     finished: float = 0.0
     notified: bool = False         # 完成通知只发一次（锁内 check-and-set）
@@ -402,7 +401,7 @@ def start(proc: subprocess.Popen, command: str, work_dir: str,
 
     不在这里起读线程 —— 它们从进程一起来就在跑（`core/shell._run` 里），
     读写的是同一个 `_Sink`。理由见 `_Sink` 的 docstring（`communicate()` 会把管道读掉）。
-这一支只做两件事：登记 + 到寿限杀树。
+这一支只做两件事：登记 + 等进程结束收尾（不设时限）。
     """
     reap()          # 顺手收掉早就结束的条目（防表无界增长）
     task_id = _new_id(kind)
@@ -415,24 +414,7 @@ def start(proc: subprocess.Popen, command: str, work_dir: str,
     _register(job)
 
     def _watch() -> None:
-        while True:
-            try:
-                code = proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                if job.elapsed_ms() >= JOB_MAX_LIFETIME_MS:
-                    job.status = "timeout"
-                    try:
-                        from core.shell import _kill_tree     # 懒导入：避免环
-                        _kill_tree(proc)
-                    except Exception:
-                        pass
-                    try:
-                        code = proc.wait(timeout=10)
-                    except Exception:
-                        code = None
-                    break
-                continue
-            break
+        code = proc.wait()
         job.exit_code = code
         job.finished = time.monotonic()
         if job.status == "running":
@@ -738,6 +720,23 @@ def kill_all(session_key: str = "") -> int:
     return n
 
 
+def shutdown() -> int:
+    """进程退出前收走所有后台任务（命令杀树、线程置取消令牌）。
+
+    与 `/clear` 的 `kill_all` 同一个动作；挂 `atexit`。Web 的 `/api/shutdown`
+    走 `os._exit`（不跑 atexit），所以那里也要显式调一次。不抛。
+    """
+    try:
+        return kill_all()
+    except Exception as exc:                          # noqa: BLE001
+        print("[jobs] shutdown cleanup failed (%s: %s)"
+              % (type(exc).__name__, exc))
+        return 0
+
+
+atexit.register(shutdown)
+
+
 def poll(job_id: str) -> Optional[dict]:
     """查一条作业。返回 `None` 表示这个 id 不存在（≠"在跑"）。"""
     reap()
@@ -765,7 +764,7 @@ def running_count() -> int:
 
 def clear() -> int:
     """清空作业表（`/clear` 与收尾用）。只清表，不杀进程 ——
-    进程该由寿限或系统收，不由我们"顺手"杀。"""
+    进程该由 `kill_all` 或进程退出前的 `shutdown` 收，不由我们"顺手"杀。"""
     with _lock:
         n = len(_jobs)
         _jobs.clear()

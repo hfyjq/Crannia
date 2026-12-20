@@ -162,7 +162,7 @@ ENV_WHITELIST: tuple[str, ...] = (
     "pythonioencoding", "pythonutf8", "pythonutf8mode",
     #: PowerShell 自己的模块搜索路径。不给它，PowerShell 要自己重建一份；
     #:   而"命令不存在"那一刻的命令发现会扫一遍模块目录 —— CI 的冷盘上
-    #:   能把这个查询拖过 20 秒（`test_powershell_really_runs` 的现场）。
+    #:   能把这个查询拖过 20 秒（`test_powershell_really_runs` 测过）。
     "psmodulepath",
     # ④ 身份与宿主信息（都不是秘密：用户名、主机名读 `os.environ` 就有）
     "user", "username", "logname", "hostname", "shell",
@@ -189,7 +189,7 @@ def clean_env() -> dict:
     # 会按控制台代码页走 —— 那正是本仓库 `check_gbk_safe.py` 在管的那件事。
     out.setdefault("PYTHONIOENCODING", "utf-8")
     # `python` / `pip` 必须先解析到跑框架的这个解释器。
-    #   不钉的话 PATH 上更早的那个会被用掉 —— 现场：`python -m pytest`
+    #   不钉的话 PATH 上更早的那个会被用掉 —— 例：`python -m pytest`
     #   报 `No module named pytest`，而它用的是另一个项目的旧虚拟环境。
     try:
         import sys as _sys
@@ -200,7 +200,7 @@ def clean_env() -> dict:
             return os.path.normcase(p.rstrip("\\/"))
 
         #: 必须是第一段，不是「在 PATH 里出现过就行」：它已经在 PATH 里但排在
-        #:   别处时，`python` 仍会解析到另一个项目那份（现场原样：`python -m pytest`
+        #:   别处时，`python` 仍会解析到另一个项目那份（`python -m pytest`
         #:   报 No module named pytest，而它跑的是旧虚拟环境）。
         for _k in list(out):
             if _k.lower() == "path":
@@ -407,7 +407,7 @@ def _cleanup_snapshot() -> None:
     """删本进程真的写出来的那一份（路径在生成时定死）。
 
     不能在这里再算一次相对路径：进程的工作目录可能已经变了（测试会 chdir），
-    那样删掉的是另一个目录里的同名文件 —— 真实现场就是把正在跑的那份删了。
+    那样删掉的会是另一个目录里的同名文件（甚至把正在跑的那份删了）。
     """
     target = _snapshot_file or str(_SNAPSHOT_DEST)
     try:
@@ -963,7 +963,6 @@ def _background_receipt(job, *, by_user: bool = False, timed_out: bool = False) 
     模型拿不到命令输出 —— 只有 task id + 输出文件路径 + 一句说明。
     完成时的详情走另一条路（`<background_task>` 通知），不在这里塞。
     """
-    from core import jobs as _jobs
     # 只有通知链真的接通了，回执才敢承诺"会收到回报"（标签不许说谎）。
     try:
         from core.tasks_notify import is_installed as _notify_on
@@ -976,7 +975,8 @@ def _background_receipt(job, *, by_user: bool = False, timed_out: bool = False) 
         note = (
             f"命令超过 {job.elapsed_ms() / 1000:.0f} 秒还没结束，**已经转到后台继续跑**"
             f"（没有杀它）。用 `run_command(job_id=\"{job.id}\")` 查它，"
-            f"或者先做别的事 —— 它最多活 {_jobs.JOB_MAX_LIFETIME_MS // 60000} 分钟。"
+            f"或者先做别的事 —— 它会一直在后台跑（不设自动超时）；要停就用 "
+            f"`task(task_id=\"{job.id}\", action=\"cancel\")` 或 `/clear`。"
             f"⚠️ 后台任务里的 `cd` **不粘**（回读不到 cwd），"
             f"要切目录请在**同一条命令里** `cd X && ...`。")
     elif by_user:
@@ -1126,7 +1126,7 @@ def _run(command: str, work_dir: Path, timeout_ms: int, *,
             )
             why = ("用户转后台" if by_user else
                    ("超时转后台" if timed_out_ else "按请求直接转后台"))
-            print(f"[shell] {why}: {job.id} (limit {jobs.JOB_MAX_LIFETIME_MS // 60000} min)")
+            print(f"[shell] {why}: {job.id}")
             # 产生后台任务的这一刻，把 `task` 工具挂进这个会话（按需发现；
             #   只追加、不改前缀）。回执里点名它，模型不用猜。
             if _cancel_key:
